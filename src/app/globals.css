@@ -1313,6 +1313,14 @@
   margin-top: 0.7em;
 }
 
+.tiptap-doc h1,
+.tiptap-doc h2,
+.tiptap-doc h3,
+.tiptap-doc p,
+.tiptap-doc li {
+  scroll-margin-top: 64px;
+}
+
 .tiptap-doc p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
   float: left;

@@ -11,6 +11,7 @@ import {
 } from "react";
 import type { EditorPaperStyle, FolderItem, NoteItem } from "@/types/notes";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
+import { TextSelection } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
 import Highlight from "@tiptap/extension-highlight";
 import TaskList from "@tiptap/extension-task-list";
@@ -115,6 +116,12 @@ interface SlashTriggerState {
   top: number;
 }
 
+interface SelectionBubbleState {
+  left: number;
+  top: number;
+  placement: "above" | "below";
+}
+
 interface SlashCommandOption {
   id: string;
   label: string;
@@ -196,12 +203,22 @@ export const RichDocumentEditor = forwardRef<
   const [slashTrigger, setSlashTrigger] = useState<SlashTriggerState | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
   const [modKeyHeld, setModKeyHeld] = useState(false);
+  const [toolbarStuck, setToolbarStuck] = useState(false);
+  const [selectionBubble, setSelectionBubble] =
+    useState<SelectionBubbleState | null>(null);
+  const [bubbleColorOpen, setBubbleColorOpen] = useState(false);
+  const [bubbleLinkOpen, setBubbleLinkOpen] = useState(false);
+  const [bubbleLinkInput, setBubbleLinkInput] = useState("");
   const [, setSelectionRevision] = useState(0);
 
   const pendingSyncTimerRef = useRef<number | null>(null);
   const lastEmittedMarkdownRef = useRef(initialMarkdown);
   const editorRef = useRef<Editor | null>(null);
+  const pointerSelectingRef = useRef(false);
 
+  const toolbarSentinelRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const bubbleRef = useRef<HTMLDivElement>(null);
   const colorMenuRef = useRef<HTMLDivElement>(null);
   const colorTriggerRef = useRef<HTMLButtonElement>(null);
   const insertMenuRef = useRef<HTMLDivElement>(null);
@@ -669,6 +686,7 @@ export const RichDocumentEditor = forwardRef<
         onFindMetricsRef.current(pluginState.matches.length, pluginState.activeIndex);
       }
       setSelectionRevision((v) => v + 1);
+      syncSelectionBubbleRef.current(instance);
       if (pendingSyncTimerRef.current !== null) {
         window.clearTimeout(pendingSyncTimerRef.current);
       }
@@ -680,6 +698,7 @@ export const RichDocumentEditor = forwardRef<
       editorRef.current = instance;
       detectWikiAtSelection(instance);
       setSelectionRevision((v) => v + 1);
+      syncSelectionBubbleRef.current(instance);
     },
     onBlur: ({ editor: instance }) => {
       flushMarkdownNow(instance);
@@ -687,9 +706,251 @@ export const RichDocumentEditor = forwardRef<
     },
   });
 
+  const dismissSelectionBubble = useCallback(() => {
+    setSelectionBubble(null);
+    setBubbleColorOpen(false);
+    setBubbleLinkOpen(false);
+  }, []);
+
+  const syncSelectionBubble = useCallback(
+    (instance: Editor | null = editorRef.current) => {
+      if (
+        !instance ||
+        instance.isDestroyed ||
+        pointerSelectingRef.current
+      ) {
+        if (!pointerSelectingRef.current) {
+          dismissSelectionBubble();
+        }
+        return;
+      }
+
+      const { selection, doc } = instance.state;
+      if (
+        !(selection instanceof TextSelection) ||
+        selection.empty ||
+        selection.$from.parent.type.name === "codeBlock"
+      ) {
+        dismissSelectionBubble();
+        return;
+      }
+
+      const selectedText = doc
+        .textBetween(selection.from, selection.to, " ", " ")
+        .trim();
+      if (!selectedText) {
+        dismissSelectionBubble();
+        return;
+      }
+
+      let leftEdge = 0;
+      let rightEdge = 0;
+      let topEdge = 0;
+      let bottomEdge = 0;
+      let hasRect = false;
+
+      const domSel = window.getSelection();
+      if (domSel && domSel.rangeCount > 0 && !domSel.isCollapsed) {
+        const range = domSel.getRangeAt(0);
+        const container = surfaceRef.current;
+        if (container && container.contains(range.commonAncestorContainer)) {
+          const rect = range.getBoundingClientRect();
+          if (rect.width > 0 || rect.height > 0) {
+            leftEdge = rect.left;
+            rightEdge = rect.right;
+            topEdge = rect.top;
+            bottomEdge = rect.bottom;
+            hasRect = true;
+          }
+        }
+      }
+
+      if (!hasRect) {
+        try {
+          const fromCoords = instance.view.coordsAtPos(selection.from);
+          const toCoords = instance.view.coordsAtPos(selection.to);
+          leftEdge = Math.min(fromCoords.left, toCoords.left);
+          rightEdge = Math.max(fromCoords.right, toCoords.right);
+          topEdge = Math.min(fromCoords.top, toCoords.top);
+          bottomEdge = Math.max(fromCoords.bottom, toCoords.bottom);
+          hasRect = true;
+        } catch {
+          hasRect = false;
+        }
+      }
+
+      if (!hasRect) {
+        dismissSelectionBubble();
+        return;
+      }
+
+      const scrollEl =
+        surfaceRef.current?.closest("#main-content") ??
+        toolbarRef.current?.closest("#main-content");
+      const scrollRect = scrollEl?.getBoundingClientRect();
+      const toolbarRect = toolbarRef.current?.getBoundingClientRect();
+      const visibleTop = Math.max(
+        scrollRect ? scrollRect.top : 0,
+        toolbarRect ? toolbarRect.bottom : 0
+      );
+      const visibleBottom = scrollRect
+        ? scrollRect.bottom
+        : window.innerHeight;
+
+      if (bottomEdge < visibleTop + 2 || topEdge > visibleBottom - 2) {
+        setSelectionBubble(null);
+        return;
+      }
+
+      const estimatedHalfWidth =
+        Math.min(
+          bubbleRef.current?.offsetWidth || 320,
+          Math.max(180, window.innerWidth - 24)
+        ) / 2;
+      const minCenter = 12 + estimatedHalfWidth;
+      const maxCenter = Math.max(
+        minCenter,
+        window.innerWidth - 12 - estimatedHalfWidth
+      );
+      const rawCenter = (leftEdge + rightEdge) / 2;
+      const clampedLeft = Math.min(maxCenter, Math.max(minCenter, rawCenter));
+
+      const preferAbove = topEdge >= visibleTop + 54;
+      setSelectionBubble({
+        left: clampedLeft,
+        top: preferAbove ? topEdge - 10 : bottomEdge + 10,
+        placement: preferAbove ? "above" : "below",
+      });
+    },
+    [dismissSelectionBubble]
+  );
+
+  const syncSelectionBubbleRef = useRef(syncSelectionBubble);
+  syncSelectionBubbleRef.current = syncSelectionBubble;
+
   useEffect(() => {
     editorRef.current = editor;
   }, [editor]);
+
+  // Observe whether the formatting toolbar has pinned at the top of #main-content
+  useEffect(() => {
+    const sentinel = toolbarSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === "undefined") return;
+    const scrollRoot = sentinel.closest("#main-content");
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        const rootTop = entry.rootBounds?.top ?? 0;
+        setToolbarStuck(
+          !entry.isIntersecting && entry.boundingClientRect.top <= rootTop + 1
+        );
+      },
+      {
+        root: scrollRoot,
+        threshold: 0,
+      }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, []);
+
+  // Keep floating selection menu responsive during drag, scroll, resize, and Escape
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    const scrollRoot = surface?.closest("#main-content") ?? null;
+    let scrollRaf = 0;
+
+    const handleSurfacePointerDown = () => {
+      pointerSelectingRef.current = true;
+      setSelectionBubble(null);
+      setBubbleColorOpen(false);
+      setBubbleLinkOpen(false);
+    };
+
+    const handleWindowPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (bubbleRef.current?.contains(target)) return;
+      if (surface?.contains(target)) return;
+      dismissSelectionBubble();
+    };
+
+    const handleWindowPointerUp = () => {
+      if (!pointerSelectingRef.current) return;
+      pointerSelectingRef.current = false;
+      requestAnimationFrame(() => {
+        syncSelectionBubbleRef.current();
+      });
+    };
+
+    const handleViewportUpdate = () => {
+      if (scrollRaf !== 0) return;
+      scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = 0;
+        syncSelectionBubbleRef.current();
+      });
+    };
+
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (bubbleColorOpen || bubbleLinkOpen) {
+        setBubbleColorOpen(false);
+        setBubbleLinkOpen(false);
+        return;
+      }
+      dismissSelectionBubble();
+    };
+
+    surface?.addEventListener("pointerdown", handleSurfacePointerDown, {
+      passive: true,
+    });
+    window.addEventListener("pointerdown", handleWindowPointerDown, {
+      passive: true,
+    });
+    window.addEventListener("pointerup", handleWindowPointerUp, {
+      passive: true,
+    });
+    window.addEventListener("resize", handleViewportUpdate, { passive: true });
+    scrollRoot?.addEventListener("scroll", handleViewportUpdate, {
+      passive: true,
+    });
+    window.addEventListener("keydown", handleEscape);
+
+    return () => {
+      if (scrollRaf !== 0) {
+        cancelAnimationFrame(scrollRaf);
+      }
+      surface?.removeEventListener("pointerdown", handleSurfacePointerDown);
+      window.removeEventListener("pointerdown", handleWindowPointerDown);
+      window.removeEventListener("pointerup", handleWindowPointerUp);
+      window.removeEventListener("resize", handleViewportUpdate);
+      scrollRoot?.removeEventListener("scroll", handleViewportUpdate);
+      window.removeEventListener("keydown", handleEscape);
+    };
+  }, [bubbleColorOpen, bubbleLinkOpen, dismissSelectionBubble]);
+
+  const bubbleVisible = Boolean(selectionBubble);
+
+  // Re-clamp horizontal bounds after opening/closing compact bubble sub-panels
+  useEffect(() => {
+    if (!bubbleVisible || !bubbleRef.current) return;
+    const raf = requestAnimationFrame(() => {
+      const el = bubbleRef.current;
+      if (!el) return;
+      const half = Math.min(el.offsetWidth, Math.max(180, window.innerWidth - 24)) / 2;
+      const minCenter = 12 + half;
+      const maxCenter = Math.max(minCenter, window.innerWidth - 12 - half);
+      setSelectionBubble((prev) => {
+        if (!prev) return prev;
+        const clamped = Math.min(maxCenter, Math.max(minCenter, prev.left));
+        return Math.abs(clamped - prev.left) < 0.5
+          ? prev
+          : { ...prev, left: clamped };
+      });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [bubbleVisible, bubbleColorOpen, bubbleLinkOpen]);
 
   useEffect(() => {
     return () => {
@@ -962,16 +1223,58 @@ export const RichDocumentEditor = forwardRef<
     }
   }
 
+  const handleApplyBubbleHeading = (level: 1 | 2 | 3) => {
+    if (!editor || editor.isDestroyed) return;
+    editor.chain().focus().toggleHeading({ level }).run();
+    requestAnimationFrame(() => syncSelectionBubbleRef.current(editor));
+  };
+
+  const handleOpenBubbleLink = () => {
+    if (!editor || editor.isDestroyed) return;
+    const existing = editor.getAttributes("link").href as string | undefined;
+    setBubbleLinkInput(existing ?? "https://");
+    setBubbleLinkOpen((v) => !v);
+    setBubbleColorOpen(false);
+  };
+
+  const handleConfirmBubbleLink = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editor || editor.isDestroyed) return;
+    const raw = bubbleLinkInput.trim();
+    if (!raw || raw === "https://") {
+      editor.chain().focus().unsetLink().run();
+      setBubbleLinkOpen(false);
+      return;
+    }
+    const normalized = sanitizeLinkHref(raw);
+    if (normalized) {
+      editor.chain().focus().setLink({ href: normalized }).run();
+    }
+    setBubbleLinkOpen(false);
+    requestAnimationFrame(() => syncSelectionBubbleRef.current(editor));
+  };
+
   const blockStyle = getActiveBlockStyle(editor);
 
   return (
     <div className="flex flex-col">
-      {/* Unified single-row Word formatting ribbon */}
+      <div ref={toolbarSentinelRef} aria-hidden="true" className="h-px w-full" />
+      {/* Unified single-row Word formatting ribbon (pins cleanly while scrolling long notes) */}
       <div
+        ref={toolbarRef}
         role="toolbar"
         aria-label="Document formatting toolbar"
-        className="relative mb-3 flex items-center justify-between gap-2 border-y py-1.5"
-        style={{ borderColor: "var(--border-subtle)" }}
+        data-stuck={toolbarStuck ? "true" : "false"}
+        className={`sticky top-0 z-30 mb-3 flex items-center justify-between gap-2 border-y py-1.5 transition-shadow duration-150 ${
+          toolbarStuck ? "-mx-1 px-1" : ""
+        }`}
+        style={{
+          backgroundColor: "var(--bg-canvas)",
+          borderColor: "var(--border-subtle)",
+          boxShadow: toolbarStuck
+            ? "0 8px 18px -14px rgba(0, 0, 0, 0.55)"
+            : undefined,
+        }}
       >
         <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-0.5 overflow-x-auto pb-0.5 sm:pb-0">
           <select
@@ -1608,6 +1911,290 @@ export const RichDocumentEditor = forwardRef<
           >
             Delete Table
           </button>
+        </div>
+      )}
+
+      {/* Floating selection menu (quick access when highlighting text anywhere in long notes) */}
+      {selectionBubble && !slashTrigger && !wikiTrigger && (
+        <div
+          ref={bubbleRef}
+          role="toolbar"
+          aria-label="Selection formatting toolbar"
+          data-testid="selection-floating-toolbar"
+          data-placement={selectionBubble.placement}
+          className="surface-pop no-print fixed z-50 flex max-w-[calc(100vw-24px)] flex-col gap-1.5 rounded-lg border p-1 shadow-xl"
+          style={{
+            left: `${selectionBubble.left}px`,
+            top: `${selectionBubble.top}px`,
+            transform:
+              selectionBubble.placement === "above"
+                ? "translate3d(-50%, -100%, 0)"
+                : "translate3d(-50%, 0, 0)",
+            backgroundColor: "var(--bg-elevated)",
+            borderColor: "var(--border-control)",
+          }}
+        >
+          <div className="flex flex-wrap items-center gap-0.5">
+            {([1, 2, 3] as const).map((level) => {
+              const active = editor?.isActive("heading", { level }) ?? false;
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  aria-label={`Heading ${level}`}
+                  title={`Heading ${level}`}
+                  aria-pressed={active}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleApplyBubbleHeading(level)}
+                  className="ui-press min-h-[30px] min-w-[28px] rounded px-1.5 text-[11.5px] font-bold hover:bg-[var(--surface-hover)]"
+                  style={{
+                    backgroundColor: active
+                      ? "var(--surface-selected)"
+                      : "transparent",
+                    color: active ? "var(--accent)" : "var(--text-primary)",
+                  }}
+                >
+                  H{level}
+                </button>
+              );
+            })}
+
+            <span
+              aria-hidden="true"
+              className="mx-0.5 h-4 w-px shrink-0"
+              style={{ backgroundColor: "var(--border-subtle)" }}
+            />
+
+            <button
+              type="button"
+              aria-label="Selection bold"
+              title="Bold (Ctrl+B)"
+              aria-pressed={editor?.isActive("bold") ?? false}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => editor?.chain().focus().toggleBold().run()}
+              className="ui-press min-h-[30px] min-w-[28px] rounded px-1.5 text-[12.5px] font-bold hover:bg-[var(--surface-hover)]"
+              style={{
+                backgroundColor: editor?.isActive("bold")
+                  ? "var(--surface-selected)"
+                  : "transparent",
+                color: editor?.isActive("bold")
+                  ? "var(--accent)"
+                  : "var(--text-primary)",
+              }}
+            >
+              B
+            </button>
+
+            <button
+              type="button"
+              aria-label="Selection italic"
+              title="Italic (Ctrl+I)"
+              aria-pressed={editor?.isActive("italic") ?? false}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => editor?.chain().focus().toggleItalic().run()}
+              className="ui-press min-h-[30px] min-w-[28px] rounded px-1.5 font-serif text-[13px] italic hover:bg-[var(--surface-hover)]"
+              style={{
+                backgroundColor: editor?.isActive("italic")
+                  ? "var(--surface-selected)"
+                  : "transparent",
+                color: editor?.isActive("italic")
+                  ? "var(--accent)"
+                  : "var(--text-primary)",
+              }}
+            >
+              I
+            </button>
+
+            <button
+              type="button"
+              aria-label="Selection underline"
+              title="Underline (Ctrl+U)"
+              aria-pressed={editor?.isActive("underline") ?? false}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => editor?.chain().focus().toggleUnderline().run()}
+              className="ui-press flex min-h-[30px] min-w-[28px] items-center justify-center rounded px-1 hover:bg-[var(--surface-hover)]"
+              style={{
+                backgroundColor: editor?.isActive("underline")
+                  ? "var(--surface-selected)"
+                  : "transparent",
+                color: editor?.isActive("underline")
+                  ? "var(--accent)"
+                  : "var(--text-primary)",
+              }}
+            >
+              <UnderlineGlyph size={13} />
+            </button>
+
+            <button
+              type="button"
+              aria-label="Selection highlight"
+              title="Highlight"
+              aria-pressed={editor?.isActive("highlight") ?? false}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => editor?.chain().focus().toggleHighlight().run()}
+              className="ui-press flex min-h-[30px] min-w-[28px] items-center justify-center rounded px-1 hover:bg-[var(--surface-hover)]"
+              style={{
+                backgroundColor: editor?.isActive("highlight")
+                  ? "var(--surface-selected)"
+                  : "transparent",
+                color: editor?.isActive("highlight")
+                  ? "var(--accent)"
+                  : "var(--text-primary)",
+              }}
+            >
+              <HighlightGlyph size={13} />
+            </button>
+
+            <button
+              type="button"
+              aria-label="Selection text color"
+              title="Text color"
+              aria-expanded={bubbleColorOpen}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setBubbleColorOpen((v) => !v);
+                setBubbleLinkOpen(false);
+              }}
+              className="ui-press flex min-h-[30px] min-w-[28px] items-center justify-center rounded px-1 hover:bg-[var(--surface-hover)]"
+              style={{
+                backgroundColor: bubbleColorOpen
+                  ? "var(--surface-selected)"
+                  : "transparent",
+                color: bubbleColorOpen ? "var(--accent)" : "var(--text-primary)",
+              }}
+            >
+              <TextColorGlyph size={13} />
+            </button>
+
+            <button
+              type="button"
+              aria-label="Selection inline code"
+              title="Inline code"
+              aria-pressed={editor?.isActive("code") ?? false}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => editor?.chain().focus().toggleCode().run()}
+              className="ui-press flex min-h-[30px] min-w-[28px] items-center justify-center rounded px-1 hover:bg-[var(--surface-hover)]"
+              style={{
+                backgroundColor: editor?.isActive("code")
+                  ? "var(--surface-selected)"
+                  : "transparent",
+                color: editor?.isActive("code")
+                  ? "var(--accent)"
+                  : "var(--text-primary)",
+              }}
+            >
+              <SourceCodeGlyph size={13} />
+            </button>
+
+            <button
+              type="button"
+              aria-label="Selection link"
+              title={editor?.isActive("link") ? "Edit link" : "Add link"}
+              aria-expanded={bubbleLinkOpen}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleOpenBubbleLink}
+              className="ui-press flex min-h-[30px] min-w-[28px] items-center justify-center rounded px-1 hover:bg-[var(--surface-hover)]"
+              style={{
+                backgroundColor:
+                  bubbleLinkOpen || editor?.isActive("link")
+                    ? "var(--surface-selected)"
+                    : "transparent",
+                color:
+                  bubbleLinkOpen || editor?.isActive("link")
+                    ? "var(--accent)"
+                    : "var(--text-primary)",
+              }}
+            >
+              <LinkGlyph size={13} />
+            </button>
+          </div>
+
+          {bubbleColorOpen && (
+            <div
+              className="flex flex-wrap items-center gap-1 border-t pt-1"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              {INK_COLORS.map((ink) => (
+                <button
+                  key={ink.id}
+                  type="button"
+                  aria-label={`Color ${ink.label}`}
+                  title={ink.label}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    editor?.chain().focus().setInkColor(ink.id).run();
+                    setBubbleColorOpen(false);
+                  }}
+                  className="flex h-7 w-7 items-center justify-center rounded hover:bg-[var(--surface-hover)]"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 rounded-[3px]"
+                    style={{ backgroundColor: `var(--ink-${ink.id})` }}
+                  />
+                </button>
+              ))}
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  editor?.chain().focus().unsetInkColor().run();
+                  setBubbleColorOpen(false);
+                }}
+                className="ml-auto h-7 rounded px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              >
+                Reset
+              </button>
+            </div>
+          )}
+
+          {bubbleLinkOpen && (
+            <form
+              onSubmit={handleConfirmBubbleLink}
+              className="flex items-center gap-1.5 border-t pt-1"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <input
+                id="selection-bubble-link-url-input"
+                name="selectionLinkUrl"
+                type="url"
+                aria-label="Selection link URL"
+                value={bubbleLinkInput}
+                onChange={(e) => setBubbleLinkInput(e.target.value)}
+                placeholder="https://example.com"
+                autoFocus
+                className="min-h-[30px] w-44 min-w-0 flex-1 rounded border px-2 text-[12px] text-[var(--text-primary)]"
+                style={{
+                  backgroundColor: "var(--bg-canvas)",
+                  borderColor: "var(--border-control)",
+                }}
+              />
+              {editor?.isActive("link") && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    editor.chain().focus().unsetLink().run();
+                    setBubbleLinkOpen(false);
+                  }}
+                  className="min-h-[30px] rounded px-2 text-[11.5px] font-medium hover:bg-[var(--danger-hover-bg)]"
+                  style={{ color: "var(--danger)" }}
+                >
+                  Unlink
+                </button>
+              )}
+              <button
+                type="submit"
+                className="min-h-[30px] rounded px-2.5 text-[11.5px] font-semibold"
+                style={{
+                  backgroundColor: "var(--accent)",
+                  color: "var(--accent-fg)",
+                }}
+              >
+                Apply
+              </button>
+            </form>
+          )}
         </div>
       )}
 
