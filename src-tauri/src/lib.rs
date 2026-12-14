@@ -241,8 +241,82 @@ const MIN_WINDOW_WIDTH: f64 = 360.0;
 const MAX_WINDOW_WIDTH: f64 = 7680.0;
 const MIN_WINDOW_HEIGHT: f64 = 480.0;
 const MAX_WINDOW_HEIGHT: f64 = 4320.0;
+const MEDIUM_WINDOW_WIDTH: f64 = 1040.0;
+const MEDIUM_WINDOW_HEIGHT: f64 = 700.0;
+
+fn compute_medium_window_size(monitor_logical: Option<(f64, f64)>) -> (f64, f64) {
+    if let Some((mw, mh)) = monitor_logical {
+        if mw.is_finite() && mh.is_finite() && mw > 0.0 && mh > 0.0 {
+            let max_w = (mw - 64.0).max(MIN_WINDOW_WIDTH);
+            let max_h = (mh - 80.0).max(MIN_WINDOW_HEIGHT);
+            return (
+                MEDIUM_WINDOW_WIDTH.min(max_w),
+                MEDIUM_WINDOW_HEIGHT.min(max_h),
+            );
+        }
+    }
+    (MEDIUM_WINDOW_WIDTH, MEDIUM_WINDOW_HEIGHT)
+}
+
+fn monitor_logical_size(window: &tauri::WebviewWindow) -> Option<(f64, f64)> {
+    window.current_monitor().ok().flatten().map(|m| {
+        let scale = m.scale_factor().max(0.5);
+        let size = m.size();
+        (
+            f64::from(size.width) / scale,
+            f64::from(size.height) / scale,
+        )
+    })
+}
+
+fn is_near_fullscreen(
+    logical_width: f64,
+    logical_height: f64,
+    monitor_logical: Option<(f64, f64)>,
+) -> bool {
+    match monitor_logical {
+        Some((mw, mh)) if mw > 0.0 && mh > 0.0 => {
+            logical_width >= mw * 0.94 && logical_height >= mh * 0.92
+        }
+        _ => false,
+    }
+}
+
+fn resize_window_to_medium(window: &tauri::WebviewWindow) -> Result<(), String> {
+    let (target_w, target_h) = compute_medium_window_size(monitor_logical_size(window));
+    if window.is_minimized().unwrap_or(false) {
+        let _ = window.unminimize();
+    }
+    if window.is_maximized().unwrap_or(false) {
+        window
+            .unmaximize()
+            .map_err(|e| format!("Failed to unmaximize window: {e}"))?;
+    }
+    window
+        .set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+            target_w, target_h,
+        )))
+        .map_err(|e| format!("Failed to resize window: {e}"))?;
+    let _ = window.center();
+    let _ = window.set_focus();
+    Ok(())
+}
+
+fn has_maximized_frame_offset(pos_x: Option<f64>, pos_y: Option<f64>) -> bool {
+    pos_x.is_some_and(|x| x <= -4.0) && pos_y.is_some_and(|y| y <= -4.0)
+}
 
 fn normalize_window_state(parsed: WindowState) -> WindowState {
+    if !parsed.maximized && has_maximized_frame_offset(parsed.x, parsed.y) {
+        return WindowState {
+            width: MEDIUM_WINDOW_WIDTH,
+            height: MEDIUM_WINDOW_HEIGHT,
+            x: None,
+            y: None,
+            maximized: false,
+        };
+    }
+
     let width = if parsed.width.is_finite() {
         parsed.width.clamp(MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH)
     } else {
@@ -300,6 +374,10 @@ fn compute_next_window_state(
             y: prev.y,
             maximized: true,
         });
+    }
+
+    if has_maximized_frame_offset(pos_x, pos_y) {
+        return None;
     }
 
     Some(normalize_window_state(WindowState {
@@ -512,12 +590,95 @@ pub fn run() {
             let open_url_cb: Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync> =
                 Arc::new(|url: &str| open_external_url_in_os(url));
 
+            let action_slot = Arc::clone(&window_slot);
+            let action_state_path = window_state_file.clone();
+            let action_state_lock = Arc::clone(&live_window_state);
+            let action_flush_lock = Arc::clone(&last_window_flush);
+            let action_save_ready = Arc::clone(&save_ready);
+            let window_action_cb: Arc<dyn Fn(&str) -> Result<bool, String> + Send + Sync> =
+                Arc::new(move |action: &str| {
+                    let Some(w) = action_slot.get() else {
+                        return Ok(false);
+                    };
+                    match action {
+                        "state" => Ok(w.is_maximized().unwrap_or(false)),
+                        "medium" => {
+                            resize_window_to_medium(w)?;
+                            save_window_state(
+                                &action_state_path,
+                                w,
+                                &action_state_lock,
+                                &action_flush_lock,
+                                &action_save_ready,
+                                true,
+                            );
+                            Ok(false)
+                        }
+                        "minimize" => {
+                            w.minimize()
+                                .map_err(|e| format!("Failed to minimize window: {e}"))?;
+                            Ok(w.is_maximized().unwrap_or(false))
+                        }
+                        "toggle-maximize" => {
+                            if w.is_maximized().unwrap_or(false) {
+                                w.unmaximize()
+                                    .map_err(|e| format!("Failed to restore window: {e}"))?;
+                                let mon = monitor_logical_size(w);
+                                let scale = w.scale_factor().unwrap_or(1.0).max(0.5);
+                                let restored_near_full = w
+                                    .inner_size()
+                                    .ok()
+                                    .map(|s| {
+                                        is_near_fullscreen(
+                                            f64::from(s.width) / scale,
+                                            f64::from(s.height) / scale,
+                                            mon,
+                                        )
+                                    })
+                                    .unwrap_or(false);
+                                let prev_near_full = action_state_lock
+                                    .lock()
+                                    .ok()
+                                    .map(|g| is_near_fullscreen(g.width, g.height, mon))
+                                    .unwrap_or(false);
+                                if restored_near_full || prev_near_full {
+                                    resize_window_to_medium(w)?;
+                                }
+                                save_window_state(
+                                    &action_state_path,
+                                    w,
+                                    &action_state_lock,
+                                    &action_flush_lock,
+                                    &action_save_ready,
+                                    true,
+                                );
+                            } else {
+                                w.maximize()
+                                    .map_err(|e| format!("Failed to maximize window: {e}"))?;
+                            }
+                            Ok(w.is_maximized().unwrap_or(false))
+                        }
+                        "close" => {
+                            w.close()
+                                .map_err(|e| format!("Failed to close window: {e}"))?;
+                            Ok(false)
+                        }
+                        "start-drag" => {
+                            w.start_dragging()
+                                .map_err(|e| format!("Failed to drag window: {e}"))?;
+                            Ok(w.is_maximized().unwrap_or(false))
+                        }
+                        _ => Err("Unknown window action.".to_string()),
+                    }
+                });
+
             let app_router = server::build_router_with_callbacks(
                 db_state.clone(),
                 Some(focus_cb),
                 Some(Arc::clone(&ready_cb)),
                 Some(save_picker_cb),
                 Some(open_url_cb),
+                Some(window_action_cb),
             );
             let auto_backup_db = db_state.clone();
             tauri::async_runtime::spawn(async move {
@@ -541,6 +702,8 @@ pub fn run() {
 
             let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("puggyNote")
+                .decorations(false)
+                .shadow(true)
                 .inner_size(initial_bounds.width, initial_bounds.height)
                 .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
                 .visible(false)
@@ -675,6 +838,44 @@ mod tests {
 
         assert!(
             compute_next_window_state(&while_max, false, true, 160.0, 28.0, None, None).is_none()
+        );
+    }
+
+    #[test]
+    fn medium_size_clamps_to_smaller_monitors() {
+        assert_eq!(
+            compute_medium_window_size(None),
+            (MEDIUM_WINDOW_WIDTH, MEDIUM_WINDOW_HEIGHT)
+        );
+        assert_eq!(
+            compute_medium_window_size(Some((1920.0, 1080.0))),
+            (MEDIUM_WINDOW_WIDTH, MEDIUM_WINDOW_HEIGHT)
+        );
+        assert_eq!(
+            compute_medium_window_size(Some((900.0, 620.0))),
+            (836.0, 540.0)
+        );
+    }
+
+    #[test]
+    fn ignores_maximized_frame_offset_and_recovers_corrupted_bounds() {
+        let corrupted = normalize_window_state(WindowState {
+            width: 1536.0,
+            height: 888.8,
+            x: Some(-7.2),
+            y: Some(-7.2),
+            maximized: false,
+        });
+        assert_eq!(corrupted.width, MEDIUM_WINDOW_WIDTH);
+        assert_eq!(corrupted.height, MEDIUM_WINDOW_HEIGHT);
+        assert_eq!(corrupted.x, None);
+        assert_eq!(corrupted.y, None);
+        assert!(!corrupted.maximized);
+
+        let prev = WindowState::default();
+        assert!(
+            compute_next_window_state(&prev, false, false, 1536.0, 888.8, Some(-7.2), Some(-7.2))
+                .is_none()
         );
     }
 }

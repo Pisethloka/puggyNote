@@ -23,11 +23,17 @@ pub struct AppState {
     pub on_ready: Option<Arc<dyn Fn() + Send + Sync>>,
     pub pick_save_path: Option<Arc<dyn Fn(&str) -> Option<std::path::PathBuf> + Send + Sync>>,
     pub on_open_url: Option<Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>>,
+    pub on_window_action: Option<Arc<dyn Fn(&str) -> Result<bool, String> + Send + Sync>>,
 }
 
 #[derive(Deserialize)]
 struct OpenUrlBody {
     url: String,
+}
+
+#[derive(Deserialize)]
+struct WindowActionBody {
+    action: String,
 }
 
 #[derive(Deserialize)]
@@ -209,7 +215,7 @@ fn validate_items(raw: Option<Vec<SelectionEntry>>) -> Result<Vec<SelectionEntry
 
 #[cfg(test)]
 pub fn build_router(db: DbState) -> Router {
-    build_router_with_callbacks(db, None, None, None, None)
+    build_router_with_callbacks(db, None, None, None, None, None)
 }
 
 pub fn build_router_with_callbacks(
@@ -218,6 +224,7 @@ pub fn build_router_with_callbacks(
     on_ready: Option<Arc<dyn Fn() + Send + Sync>>,
     pick_save_path: Option<Arc<dyn Fn(&str) -> Option<std::path::PathBuf> + Send + Sync>>,
     on_open_url: Option<Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>>,
+    on_window_action: Option<Arc<dyn Fn(&str) -> Result<bool, String> + Send + Sync>>,
 ) -> Router {
     let state = AppState {
         db,
@@ -225,6 +232,7 @@ pub fn build_router_with_callbacks(
         on_ready,
         pick_save_path,
         on_open_url,
+        on_window_action,
     };
     Router::new()
         .route("/api/workspace", get(get_workspace))
@@ -293,6 +301,8 @@ pub fn build_router_with_callbacks(
         .route("/api/internal/focus", post(focus_window))
         .route("/api/internal/ready", post(mark_window_ready))
         .route("/api/internal/open-url", post(open_external_url))
+        .route("/api/internal/window/state", get(get_window_state_route))
+        .route("/api/internal/window/action", post(window_action_route))
         .fallback(static_asset_handler)
         .with_state(state)
 }
@@ -351,6 +361,54 @@ async fn open_external_url(
         }
     }
     (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+}
+
+fn is_allowed_window_action(action: &str) -> bool {
+    matches!(
+        action,
+        "medium" | "minimize" | "toggle-maximize" | "close" | "start-drag"
+    )
+}
+
+async fn get_window_state_route(State(state): State<AppState>) -> Response {
+    let maximized = match state.on_window_action {
+        Some(ref cb) => cb("state").unwrap_or(false),
+        None => false,
+    };
+    (StatusCode::OK, Json(json!({ "maximized": maximized }))).into_response()
+}
+
+async fn window_action_route(
+    State(state): State<AppState>,
+    Json(body): Json<WindowActionBody>,
+) -> Response {
+    let action = body.action.trim();
+    if !is_allowed_window_action(action) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Unknown window action." })),
+        )
+            .into_response();
+    }
+    let maximized = if let Some(ref cb) = state.on_window_action {
+        match cb(action) {
+            Ok(is_max) => is_max,
+            Err(err) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": err })),
+                )
+                    .into_response();
+            }
+        }
+    } else {
+        false
+    };
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "maximized": maximized })),
+    )
+        .into_response()
 }
 
 async fn get_workspace(State(state): State<AppState>) -> Response {
@@ -1965,6 +2023,7 @@ mod tests {
                 Some(target_clone.clone())
             })),
             None,
+            None,
         );
 
         let save_res = picker_app
@@ -1991,6 +2050,7 @@ mod tests {
             None,
             None,
             Some(Arc::new(|_suggested: &str| None)),
+            None,
             None,
         );
         let cancel_res = cancel_app
@@ -2382,7 +2442,7 @@ mod tests {
                 cap_clone.lock().unwrap().push(url.to_string());
                 Ok(())
             });
-        let app = build_router_with_callbacks(db, None, None, None, Some(open_cb));
+        let app = build_router_with_callbacks(db, None, None, None, Some(open_cb), None);
 
         let ok_res = app
             .clone()
@@ -2419,6 +2479,85 @@ mod tests {
                 .unwrap();
             assert_eq!(bad_res.status(), StatusCode::BAD_REQUEST);
         }
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn internal_window_action_validates_and_dispatches() {
+        let dir = std::env::temp_dir().join(format!("notes_win_act_{}", Uuid::new_v4()));
+        let db = DbState::open(&dir).expect("open db");
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let calls_clone = std::sync::Arc::clone(&calls);
+        let action_cb: Arc<dyn Fn(&str) -> Result<bool, String> + Send + Sync> =
+            Arc::new(move |action: &str| {
+                calls_clone.lock().unwrap().push(action.to_string());
+                Ok(action == "toggle-maximize")
+            });
+        let app = build_router_with_callbacks(db, None, None, None, None, Some(action_cb));
+
+        let state_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/internal/window/state")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(state_res.status(), StatusCode::OK);
+        let state_json: serde_json::Value =
+            serde_json::from_slice(&to_bytes(state_res.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(state_json["maximized"], json!(false));
+
+        for action in ["medium", "toggle-maximize", "minimize", "start-drag", "close"] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/internal/window/action")
+                        .header("content-type", "application/json")
+                        .body(Body::from(json!({ "action": action }).to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let body: serde_json::Value =
+                serde_json::from_slice(&to_bytes(res.into_body(), 1024 * 1024).await.unwrap())
+                    .unwrap();
+            assert_eq!(body["ok"], json!(true));
+            assert_eq!(body["maximized"], json!(action == "toggle-maximize"));
+        }
+
+        let bad_res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/internal/window/action")
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "action": "invalid-op" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_res.status(), StatusCode::BAD_REQUEST);
+
+        assert_eq!(
+            calls.lock().unwrap().as_slice(),
+            &[
+                "state".to_string(),
+                "medium".to_string(),
+                "toggle-maximize".to_string(),
+                "minimize".to_string(),
+                "start-drag".to_string(),
+                "close".to_string(),
+            ]
+        );
 
         let _ = std::fs::remove_dir_all(dir);
     }

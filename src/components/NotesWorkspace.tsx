@@ -34,6 +34,7 @@ import { formatTimerClock, useFocusTimer } from "@/lib/useFocusTimer";
 import { installGlobalClickMotion, spawnClickRipple } from "@/lib/motion";
 import { StyledSelect, type StyledSelectOption } from "@/components/StyledSelect";
 import { Sidebar, type DragPayload } from "@/components/Sidebar";
+import { DesktopTitlebar } from "@/components/DesktopTitlebar";
 import { AppWaterDropEntrance } from "@/components/AppWaterDropEntrance";
 import { FileGrid } from "@/components/FileGrid";
 import { ContextMenu, type ContextTarget } from "@/components/ContextMenu";
@@ -2024,8 +2025,10 @@ export function NotesWorkspace() {
         onComplete={handleEntranceComplete}
       />
       <div
-        className={`app-shell-root theme-canvas flex h-full w-full overflow-hidden${entranceActive ? " water-drop-workspace-reveal" : ""}`}
+        className={`app-shell-root theme-canvas flex h-full w-full flex-col overflow-hidden${entranceActive ? " water-drop-workspace-reveal" : ""}`}
       >
+      <DesktopTitlebar />
+      <div className="app-shell-body flex min-h-0 flex-1 overflow-hidden">
       <Sidebar
         folders={folders}
         notes={notes}
@@ -3782,6 +3785,7 @@ export function NotesWorkspace() {
 
       <div aria-live="polite" aria-atomic="true" className="sr-only">
         {announcement}
+      </div>
       </div>
       </div>
     </>

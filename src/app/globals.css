@@ -1969,6 +1969,7 @@ figure.group:hover .tiptap-image-resize-handle,
   body,
   #root,
   .app-shell-root,
+  .app-shell-body,
   .app-shell-column,
   #main-content {
     background: #ffffff !important;
