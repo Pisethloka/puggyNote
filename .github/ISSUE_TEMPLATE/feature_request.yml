@@ -1,0 +1,17 @@
+name: Feature Request
+description: Suggest an improvement or new study tool for puggyNote.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What would you like to add or improve?
+      description: Explain what you want to do and why it helps your workflow.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: How should it work?
+      description: Optional notes on shortcuts, UI placement, or Markdown compatibility.

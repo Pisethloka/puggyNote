@@ -217,6 +217,18 @@ pub struct DbState {
     backups_dir: PathBuf,
 }
 
+fn resolve_preferred_appdata_dir(base: &Path) -> PathBuf {
+    let new_dir = base.join("puggyNote").join("data");
+    let legacy_dir = base.join("PersonalNotes").join("data");
+    if new_dir.exists() {
+        new_dir
+    } else if legacy_dir.exists() {
+        legacy_dir
+    } else {
+        new_dir
+    }
+}
+
 pub fn resolve_data_dir() -> PathBuf {
     if let Some(env_dir) = std::env::var_os("NOTES_DATA_DIR") {
         let p = PathBuf::from(env_dir);
@@ -234,7 +246,25 @@ pub fn resolve_data_dir() -> PathBuf {
     if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
         let p = PathBuf::from(local_app_data);
         if !p.as_os_str().is_empty() {
-            return p.join("PersonalNotes").join("data");
+            return resolve_preferred_appdata_dir(&p);
+        }
+    }
+
+    if let Some(xdg_data) = std::env::var_os("XDG_DATA_HOME") {
+        let p = PathBuf::from(xdg_data);
+        if !p.as_os_str().is_empty() {
+            return resolve_preferred_appdata_dir(&p);
+        }
+    }
+
+    if let Some(home) = std::env::var_os("HOME") {
+        let p = PathBuf::from(home);
+        if !p.as_os_str().is_empty() {
+            #[cfg(target_os = "macos")]
+            let base = p.join("Library").join("Application Support");
+            #[cfg(not(target_os = "macos"))]
+            let base = p.join(".local").join("share");
+            return resolve_preferred_appdata_dir(&base);
         }
     }
 
@@ -4408,5 +4438,29 @@ mod tests {
         assert_eq!(stats.last7_days[6].date_key, "2026-12-13");
 
         let _ = fs::remove_dir_all(base_dir);
+    }
+
+    #[test]
+    fn resolve_appdata_prefers_puggynote_or_legacy_fallback() {
+        let root = std::env::temp_dir().join(format!("puggynote_appdata_{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).expect("create root");
+
+        // Fresh install uses puggyNote/data
+        assert_eq!(
+            resolve_preferred_appdata_dir(&root),
+            root.join("puggyNote").join("data")
+        );
+
+        // Existing legacy folder is preserved until puggyNote/data exists
+        let legacy = root.join("PersonalNotes").join("data");
+        fs::create_dir_all(&legacy).expect("create legacy");
+        assert_eq!(resolve_preferred_appdata_dir(&root), legacy);
+
+        // Explicit puggyNote/data wins once created
+        let modern = root.join("puggyNote").join("data");
+        fs::create_dir_all(&modern).expect("create modern");
+        assert_eq!(resolve_preferred_appdata_dir(&root), modern);
+
+        let _ = fs::remove_dir_all(root);
     }
 }

@@ -1,0 +1,39 @@
+name: Bug Report
+description: Report something that broke or behaved unexpectedly in puggyNote.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly and include any error message shown in the app.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open...
+        2. Click...
+        3. See error...
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: Environment
+      options:
+        - Windows Desktop App (puggyNote.exe / installer)
+        - Next.js Web App (npm run dev / npm start)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version & OS
+      placeholder: "e.g. v1.0.0 on Windows 11"
+    validations:
+      required: true
