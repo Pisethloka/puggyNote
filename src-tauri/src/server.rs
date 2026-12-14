@@ -22,6 +22,12 @@ pub struct AppState {
     pub on_focus: Option<Arc<dyn Fn() + Send + Sync>>,
     pub on_ready: Option<Arc<dyn Fn() + Send + Sync>>,
     pub pick_save_path: Option<Arc<dyn Fn(&str) -> Option<std::path::PathBuf> + Send + Sync>>,
+    pub on_open_url: Option<Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>>,
+}
+
+#[derive(Deserialize)]
+struct OpenUrlBody {
+    url: String,
 }
 
 #[derive(Deserialize)]
@@ -203,7 +209,7 @@ fn validate_items(raw: Option<Vec<SelectionEntry>>) -> Result<Vec<SelectionEntry
 
 #[cfg(test)]
 pub fn build_router(db: DbState) -> Router {
-    build_router_with_callbacks(db, None, None, None)
+    build_router_with_callbacks(db, None, None, None, None)
 }
 
 pub fn build_router_with_callbacks(
@@ -211,12 +217,14 @@ pub fn build_router_with_callbacks(
     on_focus: Option<Arc<dyn Fn() + Send + Sync>>,
     on_ready: Option<Arc<dyn Fn() + Send + Sync>>,
     pick_save_path: Option<Arc<dyn Fn(&str) -> Option<std::path::PathBuf> + Send + Sync>>,
+    on_open_url: Option<Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>>,
 ) -> Router {
     let state = AppState {
         db,
         on_focus,
         on_ready,
         pick_save_path,
+        on_open_url,
     };
     Router::new()
         .route("/api/workspace", get(get_workspace))
@@ -284,6 +292,7 @@ pub fn build_router_with_callbacks(
         )
         .route("/api/internal/focus", post(focus_window))
         .route("/api/internal/ready", post(mark_window_ready))
+        .route("/api/internal/open-url", post(open_external_url))
         .fallback(static_asset_handler)
         .with_state(state)
 }
@@ -298,6 +307,48 @@ async fn focus_window(State(state): State<AppState>) -> Response {
 async fn mark_window_ready(State(state): State<AppState>) -> Response {
     if let Some(ref cb) = state.on_ready {
         cb();
+    }
+    (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+}
+
+fn is_allowed_external_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 2048
+        || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:")
+    {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+async fn open_external_url(
+    State(state): State<AppState>,
+    Json(body): Json<OpenUrlBody>,
+) -> Response {
+    let Some(safe_url) = is_allowed_external_url(&body.url) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Only http, https, and mailto URLs can be opened." })),
+        )
+            .into_response();
+    };
+    if let Some(ref cb) = state.on_open_url {
+        if let Err(err) = cb(&safe_url) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": err })),
+            )
+                .into_response();
+        }
     }
     (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
 }
@@ -1913,6 +1964,7 @@ mod tests {
                 assert_eq!(suggested, "Save As Test.md");
                 Some(target_clone.clone())
             })),
+            None,
         );
 
         let save_res = picker_app
@@ -1939,6 +1991,7 @@ mod tests {
             None,
             None,
             Some(Arc::new(|_suggested: &str| None)),
+            None,
         );
         let cancel_res = cancel_app
             .oneshot(
@@ -2316,5 +2369,57 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(dir_focus);
         let _ = std::fs::remove_dir_all(base_dir);
+    }
+
+    #[tokio::test]
+    async fn internal_open_url_validates_scheme_and_invokes_callback() {
+        let dir = std::env::temp_dir().join(format!("notes_open_url_{}", Uuid::new_v4()));
+        let db = DbState::open(&dir).expect("open db");
+        let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let cap_clone = std::sync::Arc::clone(&captured);
+        let open_cb: Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync> =
+            Arc::new(move |url: &str| {
+                cap_clone.lock().unwrap().push(url.to_string());
+                Ok(())
+            });
+        let app = build_router_with_callbacks(db, None, None, None, Some(open_cb));
+
+        let ok_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/internal/open-url")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "url": "https://roadmap.sh/flutter" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok_res.status(), StatusCode::OK);
+        assert_eq!(
+            captured.lock().unwrap().as_slice(),
+            &["https://roadmap.sh/flutter".to_string()]
+        );
+
+        for bad in ["javascript:alert(1)", "file:///C:/Windows/win.ini", "data:text/html,hi"] {
+            let bad_res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/internal/open-url")
+                        .header("content-type", "application/json")
+                        .body(Body::from(json!({ "url": bad }).to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(bad_res.status(), StatusCode::BAD_REQUEST);
+        }
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

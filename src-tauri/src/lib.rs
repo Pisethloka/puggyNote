@@ -146,6 +146,57 @@ mod win_picker_tests {
 }
 
 #[cfg(target_os = "windows")]
+fn open_external_url_in_os(url: &str) -> Result<(), String> {
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: isize,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> isize;
+    }
+    const SW_SHOWNORMAL: i32 = 1;
+    let op = to_wide_null("open");
+    let target = to_wide_null(url);
+    let result = unsafe {
+        ShellExecuteW(
+            0,
+            op.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result > 32 {
+        Ok(())
+    } else {
+        Err(format!("Failed to open URL in system browser (code {result})."))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn open_external_url_in_os(url: &str) -> Result<(), String> {
+    std::process::Command::new("open")
+        .arg(url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Failed to launch browser: {e}"))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn open_external_url_in_os(url: &str) -> Result<(), String> {
+    std::process::Command::new("xdg-open")
+        .arg(url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Failed to launch browser: {e}"))
+}
+
+#[cfg(target_os = "windows")]
 fn trim_process_memory() {
     #[link(name = "kernel32")]
     extern "system" {
@@ -458,11 +509,15 @@ pub fn run() {
                     pick_save_markdown_path(hwnd, suggested)
                 });
 
+            let open_url_cb: Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync> =
+                Arc::new(|url: &str| open_external_url_in_os(url));
+
             let app_router = server::build_router_with_callbacks(
                 db_state.clone(),
                 Some(focus_cb),
                 Some(Arc::clone(&ready_cb)),
                 Some(save_picker_cb),
+                Some(open_url_cb),
             );
             let auto_backup_db = db_state.clone();
             tauri::async_runtime::spawn(async move {

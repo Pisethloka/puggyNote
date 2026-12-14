@@ -42,6 +42,7 @@ import {
 } from "@/lib/wiki-links";
 import { extractFlashcards } from "@/lib/flashcards";
 import { getLoadedKatex, loadKatex } from "@/lib/math-render";
+import { openExternalUrl } from "@/lib/external-links";
 import { renderStaticNoteHtml } from "@/lib/static-markdown-render";
 import { FlashcardStudyModal } from "@/components/FlashcardStudyModal";
 import {
@@ -3509,6 +3510,24 @@ function NoteEditorInner({
                   >
                     <div
                       className={`tiptap-doc ${fontClass}`}
+                      onClick={(e) => {
+                        const target = e.target as HTMLElement | null;
+                        const anchor = target?.closest?.(
+                          "a[href]"
+                        ) as HTMLAnchorElement | null;
+                        if (!anchor) return;
+                        const href = anchor.getAttribute("href") || "";
+                        if (!href) return;
+                        e.preventDefault();
+                        if (href.startsWith("/api/attachments/")) {
+                          handleOpenAttachmentUrl(
+                            href,
+                            anchor.textContent || "attachment"
+                          );
+                          return;
+                        }
+                        void openExternalUrl(href);
+                      }}
                       dangerouslySetInnerHTML={{ __html: splitNoteHtml }}
                     />
                   </div>

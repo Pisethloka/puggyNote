@@ -313,7 +313,11 @@ export function sanitizeLinkHref(raw: string): string | null {
   }
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+    if (
+      parsed.protocol === "http:" ||
+      parsed.protocol === "https:" ||
+      parsed.protocol === "mailto:"
+    ) {
       return parsed.href;
     }
     return null;

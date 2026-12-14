@@ -25,6 +25,7 @@ import Placeholder from "@tiptap/extension-placeholder";
 import { createLazyLowlight } from "@/lib/code-highlight";
 import { markdownToTiptapHtml, tiptapJsonToMarkdown } from "@/lib/markdown-doc";
 import { sanitizeLinkHref } from "@/lib/markdown";
+import { openExternalUrl } from "@/lib/external-links";
 import {
   AppCodeBlock,
   Callout,
@@ -194,6 +195,7 @@ export const RichDocumentEditor = forwardRef<
   const [wikiIndex, setWikiIndex] = useState(0);
   const [slashTrigger, setSlashTrigger] = useState<SlashTriggerState | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
+  const [modKeyHeld, setModKeyHeld] = useState(false);
   const [, setSelectionRevision] = useState(0);
 
   const pendingSyncTimerRef = useRef<number | null>(null);
@@ -225,6 +227,21 @@ export const RichDocumentEditor = forwardRef<
     onOpenImageLightboxRef.current = onOpenImageLightbox;
     onFindMetricsRef.current = onFindMetrics;
   });
+
+  useEffect(() => {
+    const syncModifier = (event: KeyboardEvent) => {
+      setModKeyHeld(event.ctrlKey || event.metaKey);
+    };
+    const clearModifier = () => setModKeyHeld(false);
+    window.addEventListener("keydown", syncModifier);
+    window.addEventListener("keyup", syncModifier);
+    window.addEventListener("blur", clearModifier);
+    return () => {
+      window.removeEventListener("keydown", syncModifier);
+      window.removeEventListener("keyup", syncModifier);
+      window.removeEventListener("blur", clearModifier);
+    };
+  }, []);
 
   const folderNameMap = useMemo(
     () => new Map(folders.map((f) => [f.id, f.name])),
@@ -496,9 +513,11 @@ export const RichDocumentEditor = forwardRef<
         link: {
           openOnClick: false,
           autolink: true,
+          linkOnPaste: true,
           HTMLAttributes: {
             rel: "noopener noreferrer",
             target: "_blank",
+            title: "Ctrl+Click to open link",
           },
         },
       }),
@@ -911,7 +930,7 @@ export const RichDocumentEditor = forwardRef<
     setLinkMenuOpen(false);
   }
 
-  function handleSurfaceClick(e: React.MouseEvent<HTMLDivElement>) {
+  function handleSurfaceClickCapture(e: React.MouseEvent<HTMLDivElement>) {
     const targetEl = e.target as HTMLElement | null;
     if (!targetEl) return;
 
@@ -932,12 +951,13 @@ export const RichDocumentEditor = forwardRef<
       if (!href) return;
       e.preventDefault();
       if (href.startsWith("/api/attachments/")) {
+        e.stopPropagation();
         onOpenAttachmentUrl(href, anchor.textContent || "attachment");
         return;
       }
-      const safe = sanitizeLinkHref(href);
-      if (safe) {
-        window.open(safe, "_blank", "noopener,noreferrer");
+      if (e.ctrlKey || e.metaKey) {
+        e.stopPropagation();
+        void openExternalUrl(href);
       }
     }
   }
@@ -1703,7 +1723,8 @@ export const RichDocumentEditor = forwardRef<
 
         <div
           ref={surfaceRef}
-          onClick={handleSurfaceClick}
+          onClickCapture={handleSurfaceClickCapture}
+          data-mod-key={modKeyHeld ? "true" : "false"}
           data-paper-style={paperStyle}
           className={`smooth-scroll-pane min-h-[460px] rounded-md border px-5 py-5 sm:px-8 sm:py-7 ${fontClass} ${
             widthMode === "page" ? "doc-page-sheet" : ""

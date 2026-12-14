@@ -1453,6 +1453,15 @@
   cursor: pointer;
 }
 
+[data-mod-key="false"] .tiptap-doc a {
+  cursor: text;
+}
+
+[data-mod-key="true"] .tiptap-doc a {
+  cursor: pointer;
+  text-decoration-thickness: 2px;
+}
+
 .tiptap-doc a[href^="/api/attachments/"] {
   display: inline-flex;
   align-items: center;
