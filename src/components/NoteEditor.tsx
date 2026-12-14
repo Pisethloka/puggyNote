@@ -568,7 +568,7 @@ function NoteEditorInner({
           }
           setFindOpen(true);
           requestAnimationFrame(() => {
-            findInputRef.current?.focus();
+            findInputRef.current?.focus({ preventScroll: true });
             findInputRef.current?.select();
           });
           return;
@@ -579,9 +579,9 @@ function NoteEditorInner({
           setReplaceOpen(true);
           requestAnimationFrame(() => {
             if (findQuery.trim()) {
-              replaceInputRef.current?.focus();
+              replaceInputRef.current?.focus({ preventScroll: true });
             } else {
-              findInputRef.current?.focus();
+              findInputRef.current?.focus({ preventScroll: true });
             }
           });
           return;
@@ -615,54 +615,60 @@ function NoteEditorInner({
           applyContentZoom(1);
           return;
         }
-      } else if (e.key === "Escape") {
-        if (flashcardsOpen) {
-          e.preventDefault();
-          setFlashcardsOpen(false);
-        } else if (pdfPreviewAttachment) {
-          e.preventDefault();
-          setPdfPreviewAttachment(null);
-        } else if (splitPickerOpen) {
-          e.preventDefault();
-          setSplitPickerOpen(false);
-          splitTriggerRef.current?.focus();
-        } else if (splitNoteId) {
-          e.preventDefault();
-          setSplitNoteId(null);
-          splitTriggerRef.current?.focus();
-        } else if (lightboxAttachment) {
-          e.preventDefault();
-          setLightboxAttachment(null);
-        } else if (wikiTrigger) {
-          e.preventDefault();
-          setWikiTrigger(null);
-        } else if (historyOpen) {
-          e.preventDefault();
-          setHistoryOpen(false);
-        } else if (templateModalOpen) {
-          e.preventDefault();
-          setTemplateModalOpen(false);
-        } else if (displayMenuOpen) {
-          e.preventDefault();
-          setDisplayMenuOpen(false);
-        } else if (compactNoteMenuOpen) {
-          e.preventDefault();
-          setCompactNoteMenuOpen(false);
-          compactNoteTriggerRef.current?.focus();
-        } else if (exportMenuOpen) {
-          e.preventDefault();
-          setExportMenuOpen(false);
-          exportTriggerRef.current?.focus();
-        } else if (findOpen) {
-          e.preventDefault();
-          setFindOpen(false);
-          if (rawMarkdownMode) rawTextareaRef.current?.focus();
-          else richEditorRef.current?.focus();
-        }
+      }
+    };
+    const handleBubbleEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (flashcardsOpen) {
+        e.preventDefault();
+        setFlashcardsOpen(false);
+      } else if (pdfPreviewAttachment) {
+        e.preventDefault();
+        setPdfPreviewAttachment(null);
+      } else if (splitPickerOpen) {
+        e.preventDefault();
+        setSplitPickerOpen(false);
+        splitTriggerRef.current?.focus();
+      } else if (splitNoteId) {
+        e.preventDefault();
+        setSplitNoteId(null);
+        splitTriggerRef.current?.focus();
+      } else if (lightboxAttachment) {
+        e.preventDefault();
+        setLightboxAttachment(null);
+      } else if (wikiTrigger) {
+        e.preventDefault();
+        setWikiTrigger(null);
+      } else if (historyOpen) {
+        e.preventDefault();
+        setHistoryOpen(false);
+      } else if (templateModalOpen) {
+        e.preventDefault();
+        setTemplateModalOpen(false);
+      } else if (displayMenuOpen) {
+        e.preventDefault();
+        setDisplayMenuOpen(false);
+      } else if (compactNoteMenuOpen) {
+        e.preventDefault();
+        setCompactNoteMenuOpen(false);
+        compactNoteTriggerRef.current?.focus();
+      } else if (exportMenuOpen) {
+        e.preventDefault();
+        setExportMenuOpen(false);
+        exportTriggerRef.current?.focus();
+      } else if (findOpen) {
+        e.preventDefault();
+        setFindOpen(false);
+        if (rawMarkdownMode) rawTextareaRef.current?.focus();
+        else richEditorRef.current?.focus();
       }
     };
     window.addEventListener("keydown", handleKeyDown, true);
-    return () => window.removeEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("keydown", handleBubbleEscape);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("keydown", handleBubbleEscape);
+    };
   }, [
     applyContentZoom,
     compactNoteMenuOpen,
@@ -1424,7 +1430,9 @@ function NoteEditorInner({
           setFindOpen((prev) => {
             const next = !prev;
             if (next) {
-              requestAnimationFrame(() => findInputRef.current?.focus());
+              requestAnimationFrame(() =>
+                findInputRef.current?.focus({ preventScroll: true })
+              );
             }
             return next;
           });
@@ -2264,7 +2272,9 @@ function NoteEditorInner({
                   onClick={() => {
                     setCompactNoteMenuOpen(false);
                     setFindOpen(true);
-                    requestAnimationFrame(() => findInputRef.current?.focus());
+                    requestAnimationFrame(() =>
+                      findInputRef.current?.focus({ preventScroll: true })
+                    );
                   }}
                   className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] sm:hidden"
                 >
@@ -2598,202 +2608,210 @@ function NoteEditorInner({
           </form>
         </div>
 
-        {/* Collapsible Find & Replace bar */}
-        {findOpen && (
-          <div
-            role="search"
-            aria-label="Find and replace inside note"
-            className="surface-pop mb-3 flex flex-wrap items-center gap-2 rounded-md border px-3 py-2"
-            style={{
-              backgroundColor: "var(--bg-chrome)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
-            <input
-              ref={findInputRef}
-              id="note-find-query-input"
-              name="findQuery"
-              type="text"
-              value={findQuery}
-              onChange={(e) => {
-                setFindQuery(e.target.value);
-                setActiveMatchIdx(0);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  jumpToMatch(
-                    e.shiftKey ? safeActiveMatchIdx - 1 : safeActiveMatchIdx + 1
-                  );
-                }
-              }}
-              placeholder="Find in note..."
-              aria-label="Find text"
-              className="min-h-[34px] w-44 rounded border px-2.5 text-[13px] text-[var(--text-primary)]"
+        {/* Collapsible Find & Replace bar element (pinned inside sticky toolbar) */}
+        {(() => {
+          const findBarElement = findOpen ? (
+            <div
+              role="search"
+              aria-label="Find and replace inside note"
+              className="surface-pop flex flex-wrap items-center gap-2 rounded-md border px-3 py-2"
               style={{
-                backgroundColor: "var(--bg-canvas)",
-                borderColor: "var(--border-control)",
-              }}
-            />
-            <span className="min-w-[64px] text-[12px] font-medium tabular-nums text-[var(--text-secondary)]">
-              {findQuery.trim()
-                ? totalMatches > 0
-                  ? `${safeActiveMatchIdx + 1} of ${totalMatches}`
-                  : "0 matches"
-                : "Type to find"}
-            </span>
-            <button
-              type="button"
-              disabled={totalMatches === 0}
-              onClick={() => jumpToMatch(safeActiveMatchIdx - 1)}
-              aria-label="Previous match"
-              className="min-h-[34px] rounded border px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-40"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              Prev
-            </button>
-            <button
-              type="button"
-              disabled={totalMatches === 0}
-              onClick={() => jumpToMatch(safeActiveMatchIdx + 1)}
-              aria-label="Next match"
-              className="min-h-[34px] rounded border px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-40"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              Next
-            </button>
-
-            <button
-              type="button"
-              aria-expanded={replaceOpen}
-              onClick={() => setReplaceOpen((v) => !v)}
-              className="min-h-[34px] rounded border px-2.5 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              {replaceOpen ? "Hide Replace" : "Replace"}
-            </button>
-
-            {replaceOpen && (
-              <>
-                <input
-                  ref={replaceInputRef}
-                  id="note-replace-query-input"
-                  name="replaceQuery"
-                  type="text"
-                  value={replaceQuery}
-                  onChange={(e) => setReplaceQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      replaceCurrentMatch();
-                    }
-                  }}
-                  placeholder="Replace with..."
-                  aria-label="Replacement text"
-                  className="min-h-[34px] w-40 rounded border px-2.5 text-[13px] text-[var(--text-primary)]"
-                  style={{
-                    backgroundColor: "var(--bg-canvas)",
-                    borderColor: "var(--border-control)",
-                  }}
-                />
-                <button
-                  type="button"
-                  disabled={totalMatches === 0}
-                  onClick={replaceCurrentMatch}
-                  className="min-h-[34px] rounded border px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-40"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  Replace
-                </button>
-                <button
-                  type="button"
-                  disabled={totalMatches === 0}
-                  onClick={replaceAllMatches}
-                  className="min-h-[34px] rounded border px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-40"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  All
-                </button>
-              </>
-            )}
-
-            <button
-              type="button"
-              aria-label="Close find bar"
-              onClick={() => setFindOpen(false)}
-              className="ml-auto flex h-8 w-8 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-            >
-              <CloseGlyph size={14} />
-            </button>
-          </div>
-        )}
-
-        {/* Outline + unified document editor */}
-        <div className="flex flex-col gap-4 lg:flex-row">
-          {outlineOpen && (
-            <aside
-              aria-label="Document outline"
-              className="smooth-scroll-pane w-full shrink-0 overflow-y-auto rounded-md border p-3 lg:sticky lg:top-4 lg:max-h-[70vh] lg:w-56"
-              style={{
-                borderColor: "var(--border-subtle)",
                 backgroundColor: "var(--bg-chrome)",
+                borderColor: "var(--border-subtle)",
               }}
             >
-              <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
-                Outline ({outline.length})
-              </p>
-              {outline.length === 0 ? (
-                <p className="text-[12.5px] text-[var(--text-secondary)]">
-                  Add a Heading 1-3 block to see an outline.
-                </p>
-              ) : (
-                <ul className="space-y-1">
-                  {outline.map((h, idx) => (
-                    <li key={h.id}>
-                      <button
-                        type="button"
-                        onClick={() => jumpToHeading(idx, h.charOffset)}
-                        className="w-full truncate rounded px-2 py-1 text-left text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                        style={{
-                          paddingLeft: `${8 + (h.level - 1) * 10}px`,
-                        }}
-                        title={h.text}
-                      >
-                        {h.text}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </aside>
-          )}
+              <input
+                ref={findInputRef}
+                id="note-find-query-input"
+                name="findQuery"
+                type="text"
+                value={findQuery}
+                onChange={(e) => {
+                  setFindQuery(e.target.value);
+                  setActiveMatchIdx(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    jumpToMatch(
+                      e.shiftKey ? safeActiveMatchIdx - 1 : safeActiveMatchIdx + 1
+                    );
+                  }
+                }}
+                placeholder="Find in note..."
+                aria-label="Find text"
+                className="min-h-[34px] w-44 rounded border px-2.5 text-[13px] text-[var(--text-primary)]"
+                style={{
+                  backgroundColor: "var(--bg-canvas)",
+                  borderColor: "var(--border-control)",
+                }}
+              />
+              <span className="min-w-[64px] text-[12px] font-medium tabular-nums text-[var(--text-secondary)]">
+                {findQuery.trim()
+                  ? totalMatches > 0
+                    ? `${safeActiveMatchIdx + 1} of ${totalMatches}`
+                    : "0 matches"
+                  : "Type to find"}
+              </span>
+              <button
+                type="button"
+                disabled={totalMatches === 0}
+                onClick={() => jumpToMatch(safeActiveMatchIdx - 1)}
+                aria-label="Previous match"
+                className="min-h-[34px] rounded border px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-40"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                Prev
+              </button>
+              <button
+                type="button"
+                disabled={totalMatches === 0}
+                onClick={() => jumpToMatch(safeActiveMatchIdx + 1)}
+                aria-label="Next match"
+                className="min-h-[34px] rounded border px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-40"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                Next
+              </button>
 
-          <div className="min-w-0 flex-1">
-            {rawMarkdownMode ? (
-              <div className="relative flex flex-col">
-                <div
-                  className="mb-3 flex flex-wrap items-center justify-between gap-2 border-y py-1.5"
-                  style={{ borderColor: "var(--border-subtle)" }}
+              <button
+                type="button"
+                aria-expanded={replaceOpen}
+                onClick={() => setReplaceOpen((v) => !v)}
+                className="min-h-[34px] rounded border px-2.5 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                {replaceOpen ? "Hide Replace" : "Replace"}
+              </button>
+
+              {replaceOpen && (
+                <>
+                  <input
+                    ref={replaceInputRef}
+                    id="note-replace-query-input"
+                    name="replaceQuery"
+                    type="text"
+                    value={replaceQuery}
+                    onChange={(e) => setReplaceQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        replaceCurrentMatch();
+                      }
+                    }}
+                    placeholder="Replace with..."
+                    aria-label="Replacement text"
+                    className="min-h-[34px] w-40 rounded border px-2.5 text-[13px] text-[var(--text-primary)]"
+                    style={{
+                      backgroundColor: "var(--bg-canvas)",
+                      borderColor: "var(--border-control)",
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={totalMatches === 0}
+                    onClick={replaceCurrentMatch}
+                    className="min-h-[34px] rounded border px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-40"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    Replace
+                  </button>
+                  <button
+                    type="button"
+                    disabled={totalMatches === 0}
+                    onClick={replaceAllMatches}
+                    className="min-h-[34px] rounded border px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-40"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    All
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                aria-label="Close find bar"
+                onClick={() => setFindOpen(false)}
+                className="ml-auto flex h-8 w-8 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              >
+                <CloseGlyph size={14} />
+              </button>
+            </div>
+          ) : null;
+
+          return (
+            /* Outline + unified document editor */
+            <div className="flex flex-col gap-4 lg:flex-row">
+              {outlineOpen && (
+                <aside
+                  aria-label="Document outline"
+                  className="smooth-scroll-pane w-full shrink-0 overflow-y-auto rounded-md border p-3 lg:sticky lg:top-4 lg:max-h-[70vh] lg:w-56"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-chrome)",
+                  }}
                 >
-                  <div className="flex items-center gap-2 text-[12.5px] font-medium text-[var(--text-secondary)]">
-                    <SourceCodeGlyph size={14} className="text-[var(--accent)]" />
-                    <span>Raw Markdown Source (.md)</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {editorUtilityControls}
-                    <button
-                      type="button"
-                      onClick={() => setRawMarkdownMode(false)}
-                      className="min-h-[34px] rounded-md px-2.5 text-[12px] font-semibold"
-                      style={{
-                        backgroundColor: "var(--accent)",
-                        color: "var(--accent-fg)",
-                      }}
+                  <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                    Outline ({outline.length})
+                  </p>
+                  {outline.length === 0 ? (
+                    <p className="text-[12.5px] text-[var(--text-secondary)]">
+                      Add a Heading 1-3 block to see an outline.
+                    </p>
+                  ) : (
+                    <ul className="space-y-1">
+                      {outline.map((h, idx) => (
+                        <li key={h.id}>
+                          <button
+                            type="button"
+                            onClick={() => jumpToHeading(idx, h.charOffset)}
+                            className="w-full truncate rounded px-2 py-1 text-left text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                            style={{
+                              paddingLeft: `${8 + (h.level - 1) * 10}px`,
+                            }}
+                            title={h.text}
+                          >
+                            {h.text}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </aside>
+              )}
+
+              <div className="min-w-0 flex-1">
+                {rawMarkdownMode ? (
+                  <div className="relative flex flex-col">
+                    <div
+                      className="sticky top-0 z-30 mb-3 flex flex-col gap-2 py-1.5"
+                      style={{ backgroundColor: "var(--bg-canvas)" }}
                     >
-                      Done Editing Source
-                    </button>
-                  </div>
-                </div>
+                      <div
+                        className="flex flex-wrap items-center justify-between gap-2 border-y py-1.5"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        <div className="flex items-center gap-2 text-[12.5px] font-medium text-[var(--text-secondary)]">
+                          <SourceCodeGlyph size={14} className="text-[var(--accent)]" />
+                          <span>Raw Markdown Source (.md)</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {editorUtilityControls}
+                          <button
+                            type="button"
+                            onClick={() => setRawMarkdownMode(false)}
+                            className="min-h-[34px] rounded-md px-2.5 text-[12px] font-semibold"
+                            style={{
+                              backgroundColor: "var(--accent)",
+                              color: "var(--accent-fg)",
+                            }}
+                          >
+                            Done Editing Source
+                          </button>
+                        </div>
+                      </div>
+                      {findBarElement}
+                    </div>
 
                 {wikiTrigger && (
                   <div
@@ -2950,11 +2968,20 @@ function NoteEditorInner({
                   onOpenAttachmentUrl={handleOpenAttachmentUrl}
                   onOpenImageLightbox={handleOpenImageLightbox}
                   utilityControls={editorUtilityControls}
+                  findBarSlot={findBarElement}
+                  saveState={saveState}
+                  onScrollToTop={() => {
+                    editorRootRef.current
+                      ?.closest("#main-content")
+                      ?.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
                 />
               </Suspense>
             )}
           </div>
         </div>
+          );
+        })()}
 
         {/* Status & Zoom footer bar */}
         <div

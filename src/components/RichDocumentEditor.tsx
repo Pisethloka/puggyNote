@@ -100,12 +100,17 @@ interface RichDocumentEditorProps {
   onOpenAttachmentUrl: (url: string, filename: string) => void;
   onOpenImageLightbox: (url: string, alt: string) => void;
   utilityControls?: React.ReactNode;
+  findBarSlot?: React.ReactNode;
+  saveState?: "saved" | "saving" | "unsaved" | "error";
+  onScrollToTop?: () => void;
 }
 
 interface WikiTriggerState {
   from: number;
   to: number;
   query: string;
+  left: number;
+  top: number;
 }
 
 interface SlashTriggerState {
@@ -183,6 +188,9 @@ export const RichDocumentEditor = forwardRef<
     onOpenAttachmentUrl,
     onOpenImageLightbox,
     utilityControls,
+    findBarSlot,
+    saveState,
+    onScrollToTop,
   },
   ref
 ) {
@@ -219,6 +227,8 @@ export const RichDocumentEditor = forwardRef<
   const toolbarSentinelRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const bubbleRef = useRef<HTMLDivElement>(null);
+  const selectionBubbleRef = useRef<SelectionBubbleState | null>(null);
+  selectionBubbleRef.current = selectionBubble;
   const colorMenuRef = useRef<HTMLDivElement>(null);
   const colorTriggerRef = useRef<HTMLButtonElement>(null);
   const insertMenuRef = useRef<HTMLDivElement>(null);
@@ -485,8 +495,23 @@ export const RichDocumentEditor = forwardRef<
           !fragment.includes("\ufffc")
         ) {
           const from = $from.pos - (fragment.length + 2);
+          const surfRect = surfaceRef.current?.getBoundingClientRect();
+          let left = 12;
+          let top = 44;
+          if (surfRect) {
+            try {
+              const coords = instance.view.coordsAtPos($from.pos);
+              left = Math.max(
+                8,
+                Math.min(coords.left - surfRect.left, Math.max(8, surfRect.width - 296))
+              );
+              top = Math.max(12, coords.bottom - surfRect.top + 6);
+            } catch {
+              // Fallback to default offset when coordinates are unavailable
+            }
+          }
           setSlashTrigger(null);
-          setWikiTrigger({ from, to: $from.pos, query: fragment });
+          setWikiTrigger({ from, to: $from.pos, query: fragment, left, top });
           setWikiIndex(0);
           return;
         }
@@ -619,6 +644,10 @@ export const RichDocumentEditor = forwardRef<
             setWikiTrigger(null);
             return true;
           }
+        } else if (activeTrigger && event.key === "Escape") {
+          event.preventDefault();
+          setWikiTrigger(null);
+          return true;
         }
 
         const activeSlash = slashTriggerRef.current;
@@ -895,11 +924,15 @@ export const RichDocumentEditor = forwardRef<
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (bubbleColorOpen || bubbleLinkOpen) {
+        e.preventDefault();
         setBubbleColorOpen(false);
         setBubbleLinkOpen(false);
         return;
       }
-      dismissSelectionBubble();
+      if (selectionBubbleRef.current) {
+        e.preventDefault();
+        dismissSelectionBubble();
+      }
     };
 
     surface?.addEventListener("pointerdown", handleSurfacePointerDown, {
@@ -1006,6 +1039,7 @@ export const RichDocumentEditor = forwardRef<
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
         setColorMenuOpen(false);
         setInsertMenuOpen(false);
         setLinkMenuOpen(false);
@@ -1259,21 +1293,27 @@ export const RichDocumentEditor = forwardRef<
   return (
     <div className="flex flex-col">
       <div ref={toolbarSentinelRef} aria-hidden="true" className="h-px w-full" />
-      {/* Unified single-row Word formatting ribbon (pins cleanly while scrolling long notes) */}
+      {/* Unified sticky stack: formatting ribbon + optional Find bar + optional Table bar */}
       <div
         ref={toolbarRef}
-        role="toolbar"
-        aria-label="Document formatting toolbar"
         data-stuck={toolbarStuck ? "true" : "false"}
-        className={`sticky top-0 z-30 mb-3 flex items-center justify-between gap-2 border-y py-1.5 transition-shadow duration-150 ${
+        className={`no-print sticky top-0 z-30 mb-3 flex flex-col transition-shadow duration-150 ${
           toolbarStuck ? "-mx-1 px-1" : ""
         }`}
         style={{
           backgroundColor: "var(--bg-canvas)",
-          borderColor: "var(--border-subtle)",
           boxShadow: toolbarStuck
             ? "0 8px 18px -14px rgba(0, 0, 0, 0.55)"
             : undefined,
+        }}
+      >
+      <div
+        role="toolbar"
+        aria-label="Document formatting toolbar"
+        data-stuck={toolbarStuck ? "true" : "false"}
+        className="relative flex items-center justify-between gap-2 border-y py-1.5"
+        style={{
+          borderColor: "var(--border-subtle)",
         }}
       >
         <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-0.5 overflow-x-auto pb-0.5 sm:pb-0">
@@ -1508,9 +1548,59 @@ export const RichDocumentEditor = forwardRef<
           </button>
         </div>
 
-        {utilityControls && (
+        {(utilityControls || toolbarStuck) && (
           <div className="flex shrink-0 items-center gap-1">
+            {toolbarStuck && saveState && (
+              <span
+                aria-hidden="true"
+                className="hidden px-1.5 text-[11px] font-medium sm:inline"
+                style={{
+                  color:
+                    saveState === "error"
+                      ? "var(--danger)"
+                      : "var(--text-secondary)",
+                }}
+              >
+                {saveState === "saving" && "Saving..."}
+                {saveState === "unsaved" && "Unsaved"}
+                {saveState === "saved" && "Saved"}
+                {saveState === "error" && "Error"}
+              </span>
+            )}
             {utilityControls}
+            {toolbarStuck && (
+              <button
+                type="button"
+                aria-label="Scroll to top"
+                title="Back to top"
+                onClick={() => {
+                  if (onScrollToTop) {
+                    onScrollToTop();
+                  } else {
+                    const scroller =
+                      toolbarRef.current?.closest("#main-content");
+                    scroller?.scrollTo({ top: 0, behavior: "smooth" });
+                  }
+                }}
+                className="ui-press ui-ripple-host flex min-h-[34px] min-w-[32px] items-center justify-center rounded px-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 14 14"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M7 11.5V3M7 3L3.5 6.5M7 3L10.5 6.5"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </button>
+            )}
           </div>
         )}
 
@@ -1854,12 +1944,15 @@ export const RichDocumentEditor = forwardRef<
         )}
       </div>
 
+      {/* Sticky Find & Replace bar slot when scrolled */}
+      {findBarSlot && <div className="pt-2">{findBarSlot}</div>}
+
       {/* Contextual Table Bar (only shown while cursor is inside a table) */}
       {editor?.isActive("table") && (
         <div
           role="toolbar"
           aria-label="Table controls"
-          className="mb-2.5 flex flex-wrap items-center gap-1 rounded-md border px-2 py-1 text-[11.5px] font-medium"
+          className="mt-2 flex flex-wrap items-center gap-1 rounded-md border px-2 py-1 text-[11.5px] font-medium"
           style={{
             backgroundColor: "var(--bg-chrome)",
             borderColor: "var(--border-subtle)",
@@ -1913,6 +2006,7 @@ export const RichDocumentEditor = forwardRef<
           </button>
         </div>
       )}
+      </div>
 
       {/* Floating selection menu (quick access when highlighting text anywhere in long notes) */}
       {selectionBubble && !slashTrigger && !wikiTrigger && (
@@ -2259,8 +2353,10 @@ export const RichDocumentEditor = forwardRef<
           <div
             role="listbox"
             aria-label="Link note suggestions"
-            className="surface-pop absolute left-2 top-2 z-30 w-72 max-w-[calc(100%-16px)] rounded-md border p-1 shadow-xl"
+            className="surface-pop smooth-scroll-pane absolute z-30 max-h-64 w-72 max-w-[calc(100%-16px)] overflow-y-auto rounded-md border p-1 shadow-xl"
             style={{
+              left: `${wikiTrigger.left}px`,
+              top: `${wikiTrigger.top}px`,
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--accent)",
             }}

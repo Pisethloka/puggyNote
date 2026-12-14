@@ -395,7 +395,7 @@ function FileGridInner({
         {renderParentDropBar()}
 
         <div
-          className="grid grid-cols-[minmax(0,1fr)_120px_140px] items-center gap-3 border-b px-3 py-2 text-[11.5px] font-semibold uppercase tracking-[0.05em] text-[var(--text-secondary)]"
+          className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b px-3 py-2 text-[11.5px] font-semibold uppercase tracking-[0.05em] text-[var(--text-secondary)] sm:grid-cols-[minmax(0,1fr)_120px_140px]"
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <span>Name</span>
@@ -449,7 +449,7 @@ function FileGridInner({
                 }
                 onContextMenuFolder(folder, e.clientX, e.clientY);
               }}
-              className={`ui-press ui-ripple-host grid min-h-[46px] w-full grid-cols-[minmax(0,1fr)_120px_140px] items-center gap-3 rounded-md px-3 py-1.5 text-left select-none hover:bg-[var(--surface-hover)] ${
+              className={`ui-press ui-ripple-host grid min-h-[46px] w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md px-3 py-1.5 text-left select-none hover:bg-[var(--surface-hover)] sm:grid-cols-[minmax(0,1fr)_120px_140px] ${
                 isDraggingSelf ? "opacity-45" : ""
               }`}
               style={{
@@ -574,7 +574,7 @@ function FileGridInner({
                 }
                 onContextMenuNote(note, e.clientX, e.clientY);
               }}
-              className={`ui-press ui-ripple-host grid min-h-[46px] w-full grid-cols-[minmax(0,1fr)_120px_140px] items-center gap-3 rounded-md px-3 py-1.5 text-left select-none hover:bg-[var(--surface-hover)] ${
+              className={`ui-press ui-ripple-host grid min-h-[46px] w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md px-3 py-1.5 text-left select-none hover:bg-[var(--surface-hover)] sm:grid-cols-[minmax(0,1fr)_120px_140px] ${
                 isDraggingSelf ? "opacity-45" : ""
               }`}
               style={{

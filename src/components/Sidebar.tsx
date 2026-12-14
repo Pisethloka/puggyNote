@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type {
   FocusStatsSummary,
   FolderItem,
@@ -91,6 +91,18 @@ interface SidebarProps {
   triggerRef?: React.RefObject<HTMLButtonElement | null>;
 }
 
+const emptySubscribe = () => () => {};
+
+function getIsDesktopClient(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    Boolean(
+      (window as Window & { __PERSONAL_NOTES_DESKTOP__?: boolean })
+        .__PERSONAL_NOTES_DESKTOP__
+    )
+  );
+}
+
 export function Sidebar({
   folders,
   notes,
@@ -120,6 +132,11 @@ export function Sidebar({
   onCloseMobile,
   triggerRef,
 }: SidebarProps) {
+  const isDesktopRuntime = useSyncExternalStore(
+    emptySubscribe,
+    getIsDesktopClient,
+    () => false
+  );
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const drawerRef = useRef<HTMLDivElement>(null);
   const desktopNavRef = useRef<HTMLElement>(null);
@@ -321,7 +338,11 @@ export function Sidebar({
   const canDropRoot = draggedItem !== null && canDropOnFolder(null);
   const isRootDropActive = activeDropTarget === "root" && canDropRoot;
 
-  function renderNavBody(navRef?: React.RefObject<HTMLElement | null>) {
+  function renderNavBody(
+    navRef?: React.RefObject<HTMLElement | null>,
+    isMobileDrawer = false
+  ) {
+    const showSidebarBrandHeader = !isDesktopRuntime || isMobileDrawer;
     return (
       <div
         className="theme-sidebar flex h-full flex-col border-r"
@@ -329,30 +350,32 @@ export function Sidebar({
           borderColor: "var(--border-subtle)",
         }}
       >
-        <div
-          className="flex items-center justify-between border-b px-4 py-3"
-          style={{ borderColor: "var(--border-subtle)" }}
-        >
-          <div className="flex items-center gap-2.5">
-            <PuggyBrandMark size={22} />
-            <span className="text-[15.5px] font-bold tracking-tight text-[var(--text-primary)]">
-              puggyNote
-            </span>
+        {showSidebarBrandHeader && (
+          <div
+            className="flex items-center justify-between border-b px-4 py-3"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <div className="flex items-center gap-2.5">
+              <PuggyBrandMark size={22} />
+              <span className="text-[15.5px] font-bold tracking-tight text-[var(--text-primary)]">
+                puggyNote
+              </span>
+            </div>
+            {mobileOpen && (
+              <button
+                type="button"
+                onClick={() => {
+                  onCloseMobile();
+                  triggerRef?.current?.focus();
+                }}
+                aria-label="Close sidebar"
+                className="flex h-11 w-11 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] lg:hidden"
+              >
+                <CloseGlyph size={16} />
+              </button>
+            )}
           </div>
-          {mobileOpen && (
-            <button
-              type="button"
-              onClick={() => {
-                onCloseMobile();
-                triggerRef?.current?.focus();
-              }}
-              aria-label="Close sidebar"
-              className="flex h-11 w-11 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] lg:hidden"
-            >
-              <CloseGlyph size={16} />
-            </button>
-          )}
-        </div>
+        )}
 
         <nav
           ref={navRef}
@@ -737,7 +760,7 @@ export function Sidebar({
             aria-label="Workspace folders"
             className="drawer-slide relative z-10 h-full w-[272px] max-w-[85vw] shadow-xl"
           >
-            {renderNavBody()}
+            {renderNavBody(undefined, true)}
           </div>
         </div>
       )}
