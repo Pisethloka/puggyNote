@@ -1,0 +1,47 @@
+{
+  "name": "personal-notes",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "build:desktop-ui": "vite build --config vite.config.desktop.mts",
+    "start": "next start",
+    "lint": "eslint"
+  },
+  "dependencies": {
+    "@tiptap/extension-code-block-lowlight": "^3.35.2",
+    "@tiptap/extension-highlight": "^3.35.2",
+    "@tiptap/extension-image": "^3.35.2",
+    "@tiptap/extension-placeholder": "^3.35.2",
+    "@tiptap/extension-table": "^3.35.2",
+    "@tiptap/extension-task-item": "^3.35.2",
+    "@tiptap/extension-task-list": "^3.35.2",
+    "@tiptap/pm": "^3.35.2",
+    "@tiptap/react": "^3.35.2",
+    "@tiptap/starter-kit": "^3.35.2",
+    "highlight.js": "^11.12.0",
+    "jszip": "^3.10.2",
+    "katex": "^0.19.1",
+    "lowlight": "^3.3.0",
+    "next": "16.4.6",
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  },
+  "devDependencies": {
+    "@fontsource/ibm-plex-mono": "^5.3.0",
+    "@fontsource/ibm-plex-sans": "^5.3.0",
+    "@tailwindcss/turbopack": "4.3.3",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/katex": "^0.16.8",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^6.3.0",
+    "eslint": "^9",
+    "eslint-config-next": "16.4.6",
+    "tailwindcss": "4.3.3",
+    "typescript": "^5",
+    "vite": "^8.4.0"
+  }
+}

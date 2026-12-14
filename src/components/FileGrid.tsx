@@ -1,0 +1,912 @@
+"use client";
+
+import { memo } from "react";
+import type {
+  FolderItem,
+  LayoutMode,
+  NoteItem,
+  SelectionEntry,
+  ViewMode,
+} from "@/types/notes";
+import type { DragPayload } from "@/components/Sidebar";
+import { FolderIcon } from "@/components/icons/FolderIcon";
+import { NoteIcon } from "@/components/icons/NoteIcon";
+import {
+  AlertGlyph,
+  ArrowLeftGlyph,
+  CheckGlyph,
+  LockGlyph,
+  PinGlyph,
+  PlusGlyph,
+  UnlockGlyph,
+} from "@/components/icons/UiGlyphs";
+
+interface FileGridProps {
+  folders: FolderItem[];
+  notes: NoteItem[];
+  loading: boolean;
+  error: string | null;
+  viewMode: ViewMode;
+  layoutMode: LayoutMode;
+  unlockedFolderIds: Set<string>;
+  unlockedNoteIds: Set<string>;
+  currentFolder: FolderItem | null;
+  parentFolder: FolderItem | null;
+  searchQuery: string;
+  selectedItems: SelectionEntry[];
+  draggedItem: DragPayload | null;
+  activeDropTarget: string | "root" | null;
+  canDropOnFolder: (
+    targetFolderId: string | null,
+    override?: DragPayload | null
+  ) => boolean;
+  onRetryLoad: () => void;
+  onSelectItem: (
+    item: SelectionEntry | null,
+    modifiers?: { ctrlKey: boolean; shiftKey: boolean }
+  ) => void;
+  onNavigateParent: () => void;
+  onOpenFolder: (folder: FolderItem) => void;
+  onOpenNote: (note: NoteItem) => void;
+  onContextMenuFolder: (folder: FolderItem, x: number, y: number) => void;
+  onContextMenuNote: (note: NoteItem, x: number, y: number) => void;
+  onContextMenuWorkspace: (x: number, y: number) => void;
+  onStartPointerDrag: (payload: DragPayload, startX: number, startY: number) => void;
+  onCreateNote: () => void;
+  onCreateFolder: () => void;
+  onClearSearch: () => void;
+}
+
+function formatShortDate(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function FileGridInner({
+  folders,
+  notes,
+  loading,
+  error,
+  viewMode,
+  layoutMode,
+  unlockedFolderIds,
+  unlockedNoteIds,
+  currentFolder,
+  parentFolder,
+  searchQuery,
+  selectedItems,
+  draggedItem,
+  activeDropTarget,
+  canDropOnFolder,
+  onRetryLoad,
+  onSelectItem,
+  onNavigateParent,
+  onOpenFolder,
+  onOpenNote,
+  onContextMenuFolder,
+  onContextMenuNote,
+  onContextMenuWorkspace,
+  onStartPointerDrag,
+  onCreateNote,
+  onCreateFolder,
+  onClearSearch,
+}: FileGridProps) {
+  const isTrashView = viewMode === "trash";
+
+  const isSelectedItem = (type: "folder" | "note", id: string) =>
+    selectedItems.some((item) => item.type === type && item.id === id);
+
+  const isBeingDragged = (type: "folder" | "note", id: string) => {
+    if (!draggedItem) return false;
+    const list = draggedItem.items ?? [{ type: draggedItem.type, id: draggedItem.id }];
+    return list.some((it) => it.type === type && it.id === id);
+  };
+
+  function makeDragPayload(
+    type: "folder" | "note",
+    id: string,
+    label: string
+  ): DragPayload {
+    const alreadySelected = isSelectedItem(type, id);
+    if (alreadySelected && selectedItems.length > 1) {
+      return { type, id, label, items: selectedItems };
+    }
+    return { type, id, label, items: [{ type, id }] };
+  }
+
+  const trimmedQuery = searchQuery.trim();
+  const showParentBar =
+    viewMode === "browse" && currentFolder !== null && !trimmedQuery;
+  const parentTargetId = parentFolder?.id ?? null;
+  const parentTargetKey = parentFolder ? parentFolder.id : "root";
+  const parentLabel = parentFolder ? parentFolder.name : "All Notes";
+  const canDropParent = draggedItem !== null && canDropOnFolder(parentTargetId);
+  const isParentHovered = activeDropTarget === parentTargetKey && canDropParent;
+
+  function renderParentDropBar() {
+    if (!showParentBar) return null;
+
+    return (
+      <button
+        type="button"
+        data-parent-drop-zone="true"
+        data-drop-folder-id={parentFolder ? parentFolder.id : "__root__"}
+        onClick={(e) => {
+          e.stopPropagation();
+          onNavigateParent();
+        }}
+        className="mb-4 flex min-h-[42px] w-full items-center gap-2 rounded-md border px-3 py-2 text-left text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+        style={{
+          backgroundColor: isParentHovered
+            ? "var(--surface-selected)"
+            : canDropParent
+              ? "var(--bg-chrome)"
+              : "transparent",
+          borderColor:
+            isParentHovered || canDropParent ? "var(--accent)" : "var(--border-subtle)",
+          borderStyle: canDropParent && !isParentHovered ? "dashed" : "solid",
+          boxShadow: isParentHovered ? "inset 0 0 0 1px var(--accent)" : undefined,
+        }}
+      >
+        <ArrowLeftGlyph size={14} className="shrink-0 text-[var(--accent)]" />
+        <span className="truncate">
+          {canDropParent
+            ? `Drop here to move out to ${parentLabel}`
+            : `Up to ${parentLabel}`}
+        </span>
+      </button>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex min-h-[320px] flex-col items-center justify-center px-4 text-center"
+      >
+        <p className="text-[14px] font-medium text-[var(--text-secondary)]">
+          Loading your folders and notes...
+        </p>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div
+        role="alert"
+        className="flex min-h-[320px] flex-col items-center justify-center gap-3 px-4 text-center"
+      >
+        <AlertGlyph size={24} className="text-[var(--danger)]" />
+        <p className="max-w-md text-[14px] font-medium text-[var(--text-primary)]">
+          {error}
+        </p>
+        <button
+          type="button"
+          onClick={onRetryLoad}
+          className="min-h-[44px] rounded-md px-4 text-[13.5px] font-semibold transition-colors"
+          style={{
+            backgroundColor: "var(--accent)",
+            color: "var(--accent-fg)",
+          }}
+        >
+          Retry loading
+        </button>
+      </div>
+    );
+  }
+
+  if (folders.length === 0 && notes.length === 0) {
+    if (trimmedQuery) {
+      return (
+        <div className="flex min-h-[320px] flex-col items-center justify-center gap-3 px-4 text-center">
+          <p className="text-[15px] font-semibold text-[var(--text-primary)]">
+            No matching folders or notes
+          </p>
+          <p className="max-w-sm text-[13.5px] text-[var(--text-secondary)]">
+            Nothing matched &ldquo;{trimmedQuery}&rdquo;. Try another keyword or clear the search filter.
+          </p>
+          <button
+            type="button"
+            onClick={onClearSearch}
+            className="ui-press ui-ripple-host min-h-[44px] rounded-md border px-4 text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+            style={{ borderColor: "var(--border-control)" }}
+          >
+            Clear search
+          </button>
+        </div>
+      );
+    }
+
+    if (isTrashView) {
+      return (
+        <div className="flex min-h-[320px] flex-col items-center justify-center gap-2 px-4 text-center">
+          <FolderIcon size={52} empty />
+          <p className="mt-2 text-[15px] font-semibold text-[var(--text-primary)]">
+            Trash is empty
+          </p>
+          <p className="max-w-sm text-[13.5px] text-[var(--text-secondary)]">
+            Deleted folders and notes stay here so you can restore them anytime or clear them permanently.
+          </p>
+        </div>
+      );
+    }
+
+    if (viewMode === "favorites") {
+      return (
+        <div
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onContextMenuWorkspace(e.clientX, e.clientY);
+          }}
+          className="flex min-h-[320px] flex-col items-center justify-center gap-2 px-4 text-center"
+        >
+          <NoteIcon size={52} isFavorite />
+          <p className="mt-2 text-[15px] font-semibold text-[var(--text-primary)]">
+            No favorite notes yet
+          </p>
+          <p className="max-w-sm text-[13.5px] text-[var(--text-secondary)]">
+            Right-click any note or open it and mark it as a favorite to keep it pinned here.
+          </p>
+        </div>
+      );
+    }
+
+    if (viewMode === "tag") {
+      return (
+        <div
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onContextMenuWorkspace(e.clientX, e.clientY);
+          }}
+          className="flex min-h-[320px] flex-col items-center justify-center gap-2 px-4 text-center"
+        >
+          <NoteIcon size={52} />
+          <p className="mt-2 text-[15px] font-semibold text-[var(--text-primary)]">
+            No notes with this tag
+          </p>
+          <p className="max-w-sm text-[13.5px] text-[var(--text-secondary)]">
+            Open any note to add or update its tags.
+          </p>
+        </div>
+      );
+    }
+
+    if (currentFolder) {
+      return (
+        <div
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onContextMenuWorkspace(e.clientX, e.clientY);
+          }}
+          className="space-y-4 pb-8"
+        >
+          {renderParentDropBar()}
+          <div className="flex min-h-[260px] flex-col items-center justify-center gap-3 px-4 text-center">
+            <FolderIcon size={52} empty tabColor={currentFolder.tabColor} />
+            <div className="space-y-1">
+              <p className="text-[15px] font-semibold text-[var(--text-primary)]">
+                &ldquo;{currentFolder.name}&rdquo; is empty
+              </p>
+              <p className="max-w-sm text-[13.5px] text-[var(--text-secondary)]">
+                Create a new note or subfolder here, drag items in, or drop onto the bar above to move out.
+              </p>
+            </div>
+            <div className="mt-1 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={onCreateNote}
+                className="flex min-h-[44px] items-center gap-1.5 rounded-md px-4 text-[13.5px] font-semibold"
+                style={{
+                  backgroundColor: "var(--accent)",
+                  color: "var(--accent-fg)",
+                }}
+              >
+                <PlusGlyph size={15} />
+                <span>New Note</span>
+              </button>
+              <button
+                type="button"
+                onClick={onCreateFolder}
+                className="flex min-h-[44px] items-center gap-1.5 rounded-md border px-4 text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                style={{ borderColor: "var(--border-control)" }}
+              >
+                <PlusGlyph size={15} />
+                <span>New Subfolder</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onContextMenuWorkspace(e.clientX, e.clientY);
+        }}
+        className="flex min-h-[320px] flex-col items-center justify-center gap-3 px-4 text-center"
+      >
+        <FolderIcon size={52} empty />
+        <div className="space-y-1">
+          <p className="text-[15px] font-semibold text-[var(--text-primary)]">
+            No folders or notes yet
+          </p>
+          <p className="max-w-sm text-[13.5px] text-[var(--text-secondary)]">
+            Start by creating a note or organizing your workspace with a folder.
+          </p>
+        </div>
+        <div className="mt-1 flex flex-wrap items-center justify-center gap-2.5">
+          <button
+            type="button"
+            onClick={onCreateNote}
+            className="flex min-h-[44px] items-center gap-1.5 rounded-md px-4 text-[13.5px] font-semibold"
+            style={{
+              backgroundColor: "var(--accent)",
+              color: "var(--accent-fg)",
+            }}
+          >
+            <PlusGlyph size={15} />
+            <span>New Note</span>
+          </button>
+          <button
+            type="button"
+            onClick={onCreateFolder}
+            className="flex min-h-[44px] items-center gap-1.5 rounded-md border px-4 text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+            style={{ borderColor: "var(--border-control)" }}
+          >
+            <PlusGlyph size={15} />
+            <span>New Folder</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const showSectionLabels = folders.length > 0 && notes.length > 0;
+  const multiSelectActive = selectedItems.length > 1;
+
+  if (layoutMode === "list") {
+    return (
+      <div
+        className="space-y-1 pb-8"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) {
+            onSelectItem(null);
+          }
+        }}
+        onContextMenu={(e) => {
+          if (isTrashView) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onContextMenuWorkspace(e.clientX, e.clientY);
+        }}
+      >
+        {renderParentDropBar()}
+
+        <div
+          className="grid grid-cols-[minmax(0,1fr)_120px_140px] items-center gap-3 border-b px-3 py-2 text-[11.5px] font-semibold uppercase tracking-[0.05em] text-[var(--text-secondary)]"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <span>Name</span>
+          <span className="hidden sm:block">Details</span>
+          <span className="text-right">
+            {isTrashView ? "Deleted" : "Updated"}
+          </span>
+        </div>
+
+        {folders.map((folder) => {
+          const isSelected = isSelectedItem("folder", folder.id);
+          const isDropTarget = activeDropTarget === folder.id;
+          const isDraggingSelf = isBeingDragged("folder", folder.id);
+          const isEmpty = folder.noteCount === 0 && folder.subfolderCount === 0;
+          const details = `${folder.subfolderCount} folders, ${folder.noteCount} notes`;
+
+          return (
+            <button
+              key={folder.id}
+              type="button"
+              data-grid-item="true"
+              data-item-type="folder"
+              data-item-id={folder.id}
+              data-drop-folder-id={!isTrashView ? folder.id : undefined}
+              aria-pressed={isSelected}
+              aria-label={`Folder ${folder.name}`}
+              onPointerDown={(e) => {
+                if (isTrashView || e.button !== 0 || e.pointerType === "touch") return;
+                onStartPointerDrag(
+                  makeDragPayload("folder", folder.id, folder.name),
+                  e.clientX,
+                  e.clientY
+                );
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectItem(
+                  { type: "folder", id: folder.id },
+                  { ctrlKey: e.ctrlKey || e.metaKey, shiftKey: e.shiftKey }
+                );
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                if (!isTrashView) onOpenFolder(folder);
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!isSelected) {
+                  onSelectItem({ type: "folder", id: folder.id });
+                }
+                onContextMenuFolder(folder, e.clientX, e.clientY);
+              }}
+              className={`ui-press ui-ripple-host grid min-h-[46px] w-full grid-cols-[minmax(0,1fr)_120px_140px] items-center gap-3 rounded-md px-3 py-1.5 text-left select-none hover:bg-[var(--surface-hover)] ${
+                isDraggingSelf ? "opacity-45" : ""
+              }`}
+              style={{
+                backgroundColor:
+                  isDropTarget || isSelected ? "var(--surface-selected)" : undefined,
+                boxShadow: isDropTarget
+                  ? "inset 0 0 0 2px var(--accent)"
+                  : isSelected
+                    ? "inset 0 0 0 1px var(--accent)"
+                    : undefined,
+              }}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <FolderIcon
+                  size={20}
+                  empty={isEmpty}
+                  selected={isSelected}
+                  dropTarget={isDropTarget}
+                  tabColor={folder.tabColor}
+                  coverStamp={folder.coverStamp}
+                  className="shrink-0"
+                />
+                <span className="truncate text-[13.5px] font-semibold text-[var(--text-primary)]">
+                  {folder.name}
+                </span>
+                {(folder.isLocked || folder.inheritedLockFolderId) && (
+                  <span
+                    className="shrink-0 text-[var(--accent)]"
+                    title={
+                      unlockedFolderIds.has(folder.id) ||
+                      (folder.inheritedLockFolderId !== null &&
+                        unlockedFolderIds.has(folder.inheritedLockFolderId))
+                        ? "Unlocked"
+                        : "Locked"
+                    }
+                  >
+                    {unlockedFolderIds.has(folder.id) ||
+                    (folder.inheritedLockFolderId !== null &&
+                      unlockedFolderIds.has(folder.inheritedLockFolderId)) ? (
+                      <UnlockGlyph size={13} />
+                    ) : (
+                      <LockGlyph size={13} />
+                    )}
+                  </span>
+                )}
+              </span>
+              <span className="hidden truncate text-[12px] text-[var(--text-secondary)] sm:block">
+                {details}
+              </span>
+              <span className="truncate text-right text-[12px] text-[var(--text-secondary)] tabular-nums">
+                {formatShortDate(folder.deletedAt ?? folder.updatedAt)}
+              </span>
+            </button>
+          );
+        })}
+
+        {notes.map((note) => {
+          const isSelected = isSelectedItem("note", note.id);
+          const isDraggingSelf = isBeingDragged("note", note.id);
+          const detailsParts: string[] = [];
+          if (note.isPinned) detailsParts.push("Pinned");
+          if (note.attachmentCount > 0) {
+            const hasFiles = note.attachments.some(
+              (a) => !a.mimeType.toLowerCase().startsWith("image/")
+            );
+            detailsParts.push(
+              `${note.attachmentCount} ${hasFiles ? "file" : "image"}${
+                note.attachmentCount > 1 ? "s" : ""
+              }`
+            );
+          }
+          if (note.tags.length > 0) {
+            detailsParts.push(
+              note.tags
+                .slice(0, 2)
+                .map((t) => `#${t}`)
+                .join(" ")
+            );
+          }
+          const details =
+            detailsParts.length > 0
+              ? detailsParts.join(" / ")
+              : note.isFavorite
+                ? "Favorite"
+                : "Note";
+
+          return (
+            <button
+              key={note.id}
+              type="button"
+              data-grid-item="true"
+              data-item-type="note"
+              data-item-id={note.id}
+              aria-pressed={isSelected}
+              aria-label={`Note ${note.title}${note.isPinned ? ", pinned" : ""}${
+                note.isFavorite ? ", favorite" : ""
+              }${note.attachmentCount > 0 ? ", has images" : ""}`}
+              onPointerDown={(e) => {
+                if (isTrashView || e.button !== 0 || e.pointerType === "touch") return;
+                onStartPointerDrag(
+                  makeDragPayload("note", note.id, note.title),
+                  e.clientX,
+                  e.clientY
+                );
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectItem(
+                  { type: "note", id: note.id },
+                  { ctrlKey: e.ctrlKey || e.metaKey, shiftKey: e.shiftKey }
+                );
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                if (!isTrashView) onOpenNote(note);
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!isSelected) {
+                  onSelectItem({ type: "note", id: note.id });
+                }
+                onContextMenuNote(note, e.clientX, e.clientY);
+              }}
+              className={`ui-press ui-ripple-host grid min-h-[46px] w-full grid-cols-[minmax(0,1fr)_120px_140px] items-center gap-3 rounded-md px-3 py-1.5 text-left select-none hover:bg-[var(--surface-hover)] ${
+                isDraggingSelf ? "opacity-45" : ""
+              }`}
+              style={{
+                backgroundColor: isSelected ? "var(--surface-selected)" : undefined,
+                boxShadow: isSelected ? "inset 0 0 0 1px var(--accent)" : undefined,
+              }}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <NoteIcon
+                  size={20}
+                  hasImages={note.attachmentCount > 0}
+                  isFavorite={note.isFavorite}
+                  selected={isSelected}
+                  coverStamp={note.coverStamp}
+                  className="shrink-0"
+                />
+                <span className="truncate text-[13.5px] font-semibold text-[var(--text-primary)]">
+                  {note.title}
+                </span>
+                {(note.isLocked || note.inheritedLockFolderId) && (
+                  <span
+                    className="shrink-0 text-[var(--accent)]"
+                    title={
+                      unlockedNoteIds.has(note.id) ||
+                      (note.inheritedLockFolderId !== null &&
+                        unlockedFolderIds.has(note.inheritedLockFolderId))
+                        ? "Unlocked"
+                        : "Locked"
+                    }
+                  >
+                    {unlockedNoteIds.has(note.id) ||
+                    (note.inheritedLockFolderId !== null &&
+                      unlockedFolderIds.has(note.inheritedLockFolderId)) ? (
+                      <UnlockGlyph size={13} />
+                    ) : (
+                      <LockGlyph size={13} />
+                    )}
+                  </span>
+                )}
+                {note.isPinned && (
+                  <PinGlyph
+                    size={13}
+                    filled
+                    className="shrink-0 text-[var(--accent)]"
+                  />
+                )}
+              </span>
+              <span className="hidden truncate text-[12px] text-[var(--text-secondary)] sm:block">
+                {details}
+              </span>
+              <span className="truncate text-right text-[12px] text-[var(--text-secondary)] tabular-nums">
+                {formatShortDate(note.deletedAt ?? note.updatedAt)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="space-y-7 pb-8"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onSelectItem(null);
+        }
+      }}
+      onContextMenu={(e) => {
+        if (isTrashView) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onContextMenuWorkspace(e.clientX, e.clientY);
+      }}
+    >
+      {renderParentDropBar()}
+
+      {folders.length > 0 && (
+        <section aria-label="Folders">
+          {showSectionLabels && (
+            <div className="mb-3 flex items-baseline gap-2">
+              <h2 className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                Folders
+              </h2>
+              <span className="text-[12px] text-[var(--text-secondary)] tabular-nums">
+                {folders.length}
+              </span>
+            </div>
+          )}
+          <div className="desktop-grid">
+            {folders.map((folder) => {
+              const isSelected = isSelectedItem("folder", folder.id);
+              const isDropTarget = activeDropTarget === folder.id;
+              const isDraggingSelf = isBeingDragged("folder", folder.id);
+              const isEmpty = folder.noteCount === 0 && folder.subfolderCount === 0;
+
+              return (
+                <button
+                  key={folder.id}
+                  type="button"
+                  data-grid-item="true"
+                  data-item-type="folder"
+                  data-item-id={folder.id}
+                  data-drop-folder-id={!isTrashView ? folder.id : undefined}
+                  aria-pressed={isSelected}
+                  aria-label={`Folder ${folder.name}`}
+                  onPointerDown={(e) => {
+                    if (isTrashView || e.button !== 0) return;
+                    onStartPointerDrag(
+                      makeDragPayload("folder", folder.id, folder.name),
+                      e.clientX,
+                      e.clientY
+                    );
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectItem(
+                      { type: "folder", id: folder.id },
+                      { ctrlKey: e.ctrlKey || e.metaKey, shiftKey: e.shiftKey }
+                    );
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    if (!isTrashView) onOpenFolder(folder);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!isSelected) {
+                      onSelectItem({ type: "folder", id: folder.id });
+                    }
+                    onContextMenuFolder(folder, e.clientX, e.clientY);
+                  }}
+                  className={`ui-ripple-host group relative flex min-h-[104px] flex-col items-center justify-start rounded-lg px-2 py-2.5 text-center select-none hover:bg-[var(--surface-hover)] ${
+                    isDraggingSelf ? "opacity-45" : "tile-interactive"
+                  }`}
+                  style={{
+                    backgroundColor:
+                      isDropTarget || isSelected ? "var(--surface-selected)" : undefined,
+                    boxShadow: isDropTarget
+                      ? "inset 0 0 0 2px var(--accent)"
+                      : isSelected
+                        ? "inset 0 0 0 1px var(--accent)"
+                        : undefined,
+                  }}
+                >
+                  {(folder.isLocked || folder.inheritedLockFolderId) && !(multiSelectActive && isSelected) && (
+                    <span
+                      aria-label="Locked folder"
+                      title={
+                        unlockedFolderIds.has(folder.id) ||
+                        (folder.inheritedLockFolderId !== null &&
+                          unlockedFolderIds.has(folder.inheritedLockFolderId))
+                          ? "Unlocked folder"
+                          : "Locked folder"
+                      }
+                      className="absolute right-2 top-2 text-[var(--accent)]"
+                    >
+                      {unlockedFolderIds.has(folder.id) ||
+                      (folder.inheritedLockFolderId !== null &&
+                        unlockedFolderIds.has(folder.inheritedLockFolderId)) ? (
+                        <UnlockGlyph size={12} />
+                      ) : (
+                        <LockGlyph size={12} />
+                      )}
+                    </span>
+                  )}
+                  {multiSelectActive && isSelected && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
+                    >
+                      <CheckGlyph size={10} />
+                    </span>
+                  )}
+                  <span className="flex h-[56px] w-[56px] items-center justify-center transition-transform group-hover:-translate-y-0.5 group-active:translate-y-0">
+                    <FolderIcon
+                      size={52}
+                      empty={isEmpty}
+                      selected={isSelected}
+                      dropTarget={isDropTarget}
+                      tabColor={folder.tabColor}
+                      coverStamp={folder.coverStamp}
+                    />
+                  </span>
+                  <span className="mt-1.5 w-full clamp-2 text-[13px] font-semibold leading-[1.3] text-[var(--text-primary)]">
+                    {folder.name}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {notes.length > 0 && (
+        <section aria-label="Notes">
+          {showSectionLabels && (
+            <div className="mb-3 flex items-baseline gap-2">
+              <h2 className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                Notes
+              </h2>
+              <span className="text-[12px] text-[var(--text-secondary)] tabular-nums">
+                {notes.length}
+              </span>
+            </div>
+          )}
+          <div className="desktop-grid">
+            {notes.map((note) => {
+              const isSelected = isSelectedItem("note", note.id);
+              const isDraggingSelf = isBeingDragged("note", note.id);
+
+              return (
+                <button
+                  key={note.id}
+                  type="button"
+                  data-grid-item="true"
+                  data-item-type="note"
+                  data-item-id={note.id}
+                  aria-pressed={isSelected}
+                  aria-label={`Note ${note.title}${note.isPinned ? ", pinned" : ""}${
+                    note.isFavorite ? ", favorite" : ""
+                  }${note.attachmentCount > 0 ? ", has images" : ""}`}
+                  onPointerDown={(e) => {
+                    if (isTrashView || e.button !== 0) return;
+                    onStartPointerDrag(
+                      makeDragPayload("note", note.id, note.title),
+                      e.clientX,
+                      e.clientY
+                    );
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectItem(
+                      { type: "note", id: note.id },
+                      { ctrlKey: e.ctrlKey || e.metaKey, shiftKey: e.shiftKey }
+                    );
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    if (!isTrashView) onOpenNote(note);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!isSelected) {
+                      onSelectItem({ type: "note", id: note.id });
+                    }
+                    onContextMenuNote(note, e.clientX, e.clientY);
+                  }}
+                  className={`ui-ripple-host group relative flex min-h-[104px] flex-col items-center justify-start rounded-lg px-2 py-2.5 text-center select-none hover:bg-[var(--surface-hover)] ${
+                    isDraggingSelf ? "opacity-45" : "tile-interactive"
+                  }`}
+                  style={{
+                    backgroundColor: isSelected ? "var(--surface-selected)" : undefined,
+                    boxShadow: isSelected ? "inset 0 0 0 1px var(--accent)" : undefined,
+                  }}
+                >
+                  {(note.isLocked || note.inheritedLockFolderId) && !(multiSelectActive && isSelected) && (
+                    <span
+                      aria-label="Locked note"
+                      title={
+                        unlockedNoteIds.has(note.id) ||
+                        (note.inheritedLockFolderId !== null &&
+                          unlockedFolderIds.has(note.inheritedLockFolderId))
+                          ? "Unlocked note"
+                          : "Locked note"
+                      }
+                      className="absolute left-2 top-2 text-[var(--accent)]"
+                    >
+                      {unlockedNoteIds.has(note.id) ||
+                      (note.inheritedLockFolderId !== null &&
+                        unlockedFolderIds.has(note.inheritedLockFolderId)) ? (
+                        <UnlockGlyph size={12} />
+                      ) : (
+                        <LockGlyph size={12} />
+                      )}
+                    </span>
+                  )}
+                  {note.isPinned && !(multiSelectActive && isSelected) && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute right-2 top-2 text-[var(--accent)]"
+                      title="Pinned"
+                    >
+                      <PinGlyph size={12} filled />
+                    </span>
+                  )}
+                  {multiSelectActive && isSelected && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
+                    >
+                      <CheckGlyph size={10} />
+                    </span>
+                  )}
+                  <span className="flex h-[56px] w-[56px] items-center justify-center transition-transform group-hover:-translate-y-0.5 group-active:translate-y-0">
+                    <NoteIcon
+                      size={52}
+                      hasImages={note.attachmentCount > 0}
+                      isFavorite={note.isFavorite}
+                      selected={isSelected}
+                      coverStamp={note.coverStamp}
+                    />
+                  </span>
+                  <span className="mt-1.5 w-full clamp-2 text-[13px] font-semibold leading-[1.3] text-[var(--text-primary)]">
+                    {note.title}
+                  </span>
+                  {note.tags.length > 0 && (
+                    <span className="mt-0.5 max-w-full truncate text-[11px] text-[var(--text-secondary)]">
+                      {note.tags
+                        .slice(0, 2)
+                        .map((t) => `#${t}`)
+                        .join(" ")}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+export const FileGrid = memo(FileGridInner);
