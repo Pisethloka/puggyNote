@@ -58,6 +58,7 @@ import {
   AlertGlyph,
   AllNotesGlyph,
   ArrowLeftGlyph,
+  ChecklistGlyph,
   ChevronDownGlyph,
   CloseGlyph,
   DownloadGlyph,
@@ -65,6 +66,7 @@ import {
   FileDocGlyph,
   FlashcardsGlyph,
   FolderMoveGlyph,
+  HighlightGlyph,
   HistoryGlyph,
   KeyboardGlyph,
   LinkGlyph,
@@ -73,16 +75,20 @@ import {
   OutlineGlyph,
   PaperclipGlyph,
   PinGlyph,
+  PlusGlyph,
   PrintGlyph,
+  RedoGlyph,
   SearchGlyph,
   SourceCodeGlyph,
   SplitPaneGlyph,
   StarGlyph,
+  StylusPenGlyph,
   SyncGlyph,
   TagGlyph,
   TemplateGlyph,
   TrashGlyph,
   TypeGlyph,
+  UndoGlyph,
   UnlockGlyph,
 } from "@/components/icons/UiGlyphs";
 
@@ -349,6 +355,10 @@ function NoteEditorInner({
   const [title, setTitle] = useState(note.title);
   const [content, setContent] = useState(note.content);
   const [rawMarkdownMode, setRawMarkdownMode] = useState(false);
+  const [historyState, setHistoryState] = useState<{
+    canUndo: boolean;
+    canRedo: boolean;
+  }>({ canUndo: false, canRedo: false });
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -1809,10 +1819,13 @@ function NoteEditorInner({
       }}
       onDrop={handleDrop}
     >
-      {/* Unified Editor Top Bar */}
+      {/* Unified Editor Top Bar (sticky on phone/small tablet so Back/Undo/Redo stay anchored) */}
       <div
-        className="no-print flex flex-nowrap items-center justify-between gap-2 border-b px-3 py-2 sm:flex-wrap sm:px-6 sm:py-2.5"
-        style={{ borderColor: "var(--border-subtle)" }}
+        className="no-print sticky top-0 z-30 flex flex-nowrap items-center justify-between gap-2 border-b px-3 py-2 sm:flex-wrap sm:px-6 sm:py-2.5 md:static"
+        style={{
+          borderColor: "var(--border-subtle)",
+          backgroundColor: "var(--bg-canvas)",
+        }}
       >
         <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
           <span className="hidden sm:contents">{sidebarToggle}</span>
@@ -2062,6 +2075,39 @@ function NoteEditorInner({
             )}
           </div>
 
+          {!rawMarkdownMode && (
+            <div className="flex items-center gap-1 sm:gap-1.5">
+              <button
+                type="button"
+                disabled={!historyState.canUndo}
+                aria-label="Undo"
+                title="Undo"
+                onClick={(e) => {
+                  spawnClickRipple(e);
+                  richEditorRef.current?.undo();
+                }}
+                className="ui-press ui-ripple-host flex h-10 w-10 items-center justify-center rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-40 sm:h-11 sm:w-11"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <UndoGlyph size={15} />
+              </button>
+              <button
+                type="button"
+                disabled={!historyState.canRedo}
+                aria-label="Redo"
+                title="Redo"
+                onClick={(e) => {
+                  spawnClickRipple(e);
+                  richEditorRef.current?.redo();
+                }}
+                className="ui-press ui-ripple-host flex h-10 w-10 items-center justify-center rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-40 sm:h-11 sm:w-11"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <RedoGlyph size={15} />
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
             aria-pressed={note.isFavorite}
@@ -2075,7 +2121,7 @@ function NoteEditorInner({
               spawnClickRipple(e);
               void onSaveNote(note.id, { isFavorite: !note.isFavorite });
             }}
-            className="ui-press ui-ripple-host flex h-11 w-11 items-center justify-center rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+            className="ui-press ui-ripple-host flex h-10 w-10 items-center justify-center rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)] sm:h-11 sm:w-11"
             style={{
               borderColor: note.isFavorite
                 ? "var(--accent)"
@@ -2247,7 +2293,7 @@ function NoteEditorInner({
                 spawnClickRipple(e);
                 setCompactNoteMenuOpen((prev) => !prev);
               }}
-              className="ui-press ui-ripple-host flex h-11 w-11 items-center justify-center rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+              className="ui-press ui-ripple-host flex h-10 w-10 items-center justify-center rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)] sm:h-11 sm:w-11"
               style={{
                 borderColor: compactNoteMenuOpen
                   ? "var(--accent)"
@@ -3185,6 +3231,7 @@ function NoteEditorInner({
                   findOpen={findOpen}
                   findQuery={findQuery}
                   activeMatchIdx={safeActiveMatchIdx}
+                  onHistoryStateChange={setHistoryState}
                   onFindMetrics={handleFindMetrics}
                   onMarkdownChange={handleDocumentMarkdownChange}
                   onBlurSave={() => void flushSave()}
@@ -3789,6 +3836,96 @@ function NoteEditorInner({
           </>
         )}
       </div>
+
+      {/* Samsung Notes-inspired mobile bottom tool dock above soft keyboard */}
+      {!rawMarkdownMode && (
+        <div
+          role="toolbar"
+          aria-label="Quick formatting and stylus dock"
+          className="no-print sticky bottom-0 z-30 mt-auto flex items-center justify-around gap-1 border-t px-1.5 py-1.5 md:hidden"
+          style={{
+            backgroundColor: "var(--bg-canvas)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <button
+            type="button"
+            aria-label="Quick insert sketch canvas"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => richEditorRef.current?.insertSketch()}
+            className="ui-press flex h-11 min-w-[44px] flex-1 flex-col items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+          >
+            <StylusPenGlyph size={15} className="text-[var(--accent)]" />
+            <span className="mt-0.5 text-[10px] font-medium">Sketch</span>
+          </button>
+
+          <button
+            type="button"
+            aria-label="Quick toggle checklist"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => richEditorRef.current?.toggleTaskList()}
+            className="ui-press flex h-11 min-w-[44px] flex-1 flex-col items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+          >
+            <ChecklistGlyph size={15} />
+            <span className="mt-0.5 text-[10px] font-medium">Tasks</span>
+          </button>
+
+          <button
+            type="button"
+            aria-label="Cycle heading size"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => richEditorRef.current?.cycleHeading()}
+            className="ui-press flex h-11 min-w-[44px] flex-1 flex-col items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+          >
+            <span className="text-[13px] font-bold leading-none">H</span>
+            <span className="mt-0.5 text-[10px] font-medium">Style</span>
+          </button>
+
+          <button
+            type="button"
+            aria-label="Quick toggle bold"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => richEditorRef.current?.toggleBold()}
+            className="ui-press flex h-11 min-w-[44px] flex-1 flex-col items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+          >
+            <span className="text-[13.5px] font-bold leading-none">B</span>
+            <span className="mt-0.5 text-[10px] font-medium">Bold</span>
+          </button>
+
+          <button
+            type="button"
+            aria-label="Quick toggle highlight"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => richEditorRef.current?.toggleHighlight()}
+            className="ui-press flex h-11 min-w-[44px] flex-1 flex-col items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+          >
+            <HighlightGlyph size={15} />
+            <span className="mt-0.5 text-[10px] font-medium">Mark</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={uploading}
+            aria-label="Attach file or photo"
+            onClick={() => fileInputRef.current?.click()}
+            className="ui-press flex h-11 min-w-[44px] flex-1 flex-col items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-50"
+          >
+            <PaperclipGlyph size={15} />
+            <span className="mt-0.5 text-[10px] font-medium">File</span>
+          </button>
+
+          <button
+            type="button"
+            aria-label="Open insert menu"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => richEditorRef.current?.openInsertMenu()}
+            className="ui-press flex h-11 min-w-[44px] flex-1 flex-col items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+          >
+            <PlusGlyph size={15} />
+            <span className="mt-0.5 text-[10px] font-medium">More</span>
+          </button>
+        </div>
+      )}
 
       {/* Clean print-only formatted document */}
       <article className="print-only mx-auto max-w-3xl space-y-3 p-6 text-[15px] leading-[1.65] text-[#1c1b1a]">

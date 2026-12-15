@@ -25,6 +25,7 @@ interface FocusTimerProps {
   ambientVolume?: number;
   completedSessions: number;
   focusStats?: FocusStatsSummary;
+  variant?: "sidebar" | "banner";
   onToggle: () => void;
   onReset: () => void;
   onSkip: () => void;
@@ -124,6 +125,7 @@ export function FocusTimer({
   ambientVolume = 0.45,
   completedSessions,
   focusStats,
+  variant = "sidebar",
   onToggle,
   onReset,
   onSkip,
@@ -213,17 +215,30 @@ export function FocusTimer({
     <section
       aria-label="Study Focus Timer"
       onKeyDown={handleSectionKeyDown}
-      className="border-t px-2 py-2"
-      style={{
-        borderColor: "var(--border-subtle)",
-        backgroundColor: "var(--bg-chrome)",
-      }}
+      className={variant === "banner" ? "w-full" : "border-t px-2 py-2"}
+      style={
+        variant === "banner"
+          ? undefined
+          : {
+              borderColor: "var(--border-subtle)",
+              backgroundColor: "var(--bg-chrome)",
+            }
+      }
     >
       <div
-        className="timer-instrument-card p-2.5"
+        className={`timer-instrument-card ${variant === "banner" ? "p-3" : "p-2.5"}`}
         data-running={running ? "true" : "false"}
         data-phase={phase}
         data-applied={appliedPulse ? "true" : "false"}
+        style={
+          variant === "banner"
+            ? {
+                border: "none",
+                backgroundColor: "transparent",
+                boxShadow: "none",
+              }
+            : undefined
+        }
       >
         {/* Instrument top row: radial progress ring, phase badge, session milestones & settings toggle */}
         <div className="flex items-center justify-between gap-2">
@@ -316,7 +331,9 @@ export function FocusTimer({
               setBreakDraft(String(breakMinutes));
               setSettingsOpen((o) => !o);
             }}
-            className="ui-press ui-ripple-host flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded border text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+            className={`ui-press ui-ripple-host flex shrink-0 cursor-pointer items-center justify-center rounded border text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] ${
+              variant === "banner" ? "h-9 w-9" : "h-7 w-7"
+            }`}
             style={{
               borderColor: settingsOpen ? "var(--accent)" : "var(--border-subtle)",
               backgroundColor: settingsOpen ? "var(--surface-selected)" : "transparent",
@@ -360,7 +377,9 @@ export function FocusTimer({
               }}
               aria-label={running ? "Pause focus timer" : "Start focus timer"}
               title={running ? "Pause" : "Start"}
-              className="ui-press ui-ripple-host flex h-8 min-w-[68px] cursor-pointer items-center justify-center gap-1 rounded px-2 text-[12px] font-semibold transition-colors"
+              className={`ui-press ui-ripple-host flex cursor-pointer items-center justify-center gap-1 rounded px-2.5 text-[12px] font-semibold transition-colors ${
+                variant === "banner" ? "h-9 min-w-[74px]" : "h-8 min-w-[68px]"
+              }`}
               style={{
                 backgroundColor: running ? "var(--surface-selected)" : "var(--accent)",
                 color: running ? "var(--accent)" : "var(--accent-fg)",
@@ -376,7 +395,9 @@ export function FocusTimer({
               onClick={handleResetClick}
               aria-label="Reset timer"
               title="Reset timer"
-              className="ui-press ui-ripple-host flex h-8 w-8 cursor-pointer items-center justify-center rounded border text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              className={`ui-press ui-ripple-host flex cursor-pointer items-center justify-center rounded border text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] ${
+                variant === "banner" ? "h-9 w-9" : "h-8 w-8"
+              }`}
               style={{ borderColor: "var(--border-subtle)" }}
             >
               <span
@@ -395,7 +416,9 @@ export function FocusTimer({
               }}
               aria-label={phase === "focus" ? "Finish focus session now" : "Skip break"}
               title={phase === "focus" ? "Complete session" : "Skip break"}
-              className="ui-press ui-ripple-host flex h-8 w-8 cursor-pointer items-center justify-center rounded border text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              className={`ui-press ui-ripple-host flex cursor-pointer items-center justify-center rounded border text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] ${
+                variant === "banner" ? "h-9 w-9" : "h-8 w-8"
+              }`}
               style={{ borderColor: "var(--border-subtle)" }}
             >
               <SkipForwardGlyph size={13} />

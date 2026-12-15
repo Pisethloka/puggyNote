@@ -34,6 +34,7 @@ import { formatTimerClock, useFocusTimer } from "@/lib/useFocusTimer";
 import { installGlobalClickMotion, spawnClickRipple } from "@/lib/motion";
 import { StyledSelect, type StyledSelectOption } from "@/components/StyledSelect";
 import { Sidebar, type DragPayload } from "@/components/Sidebar";
+import { WorkspaceCompanionBanner } from "@/components/WorkspaceCompanionBanner";
 import { DesktopTitlebar } from "@/components/DesktopTitlebar";
 import { AppWaterDropEntrance } from "@/components/AppWaterDropEntrance";
 import { FileGrid } from "@/components/FileGrid";
@@ -2157,29 +2158,7 @@ export function NotesWorkspace() {
         activeTag={activeTag}
         collapsed={sidebarCollapsed}
         mobileOpen={mobileMenuOpen}
-        theme={theme}
         unlockedFolderIds={unlockedFolderIds}
-        focusTimer={{
-          phase: focusTimer.phase,
-          secondsLeft: focusTimer.secondsLeft,
-          progress: focusTimer.progress,
-          running: focusTimer.running,
-          focusMinutes: focusTimer.focusMinutes,
-          breakMinutes: focusTimer.breakMinutes,
-          soundEnabled: focusTimer.soundEnabled,
-          ambientSound: focusTimer.ambientSound,
-          ambientVolume: focusTimer.ambientVolume,
-          completedSessions: focusTimer.completedSessions,
-          focusStats: focusTimer.focusStats,
-          pugCheer: focusTimer.pugCheer,
-          onToggle: focusTimer.toggle,
-          onReset: focusTimer.reset,
-          onSkip: focusTimer.skipPhase,
-          onUpdateDurations: focusTimer.updateDurations,
-          onToggleSound: focusTimer.toggleSound,
-          onChangeAmbientSound: focusTimer.updateAmbientSound,
-          onChangeAmbientVolume: focusTimer.updateAmbientVolume,
-        }}
         draggedItem={draggedItem}
         activeDropTarget={activeDropTarget}
         canDropOnFolder={(targetId, override) => canDropOnFolder(targetId, override)}
@@ -3482,6 +3461,107 @@ export function NotesWorkspace() {
                 setContextTarget({ type: "workspace", x: e.clientX, y: e.clientY });
               }}
             >
+              {viewMode !== "trash" && (
+                <WorkspaceCompanionBanner
+                  theme={theme}
+                  focusTimer={{
+                    phase: focusTimer.phase,
+                    secondsLeft: focusTimer.secondsLeft,
+                    progress: focusTimer.progress,
+                    running: focusTimer.running,
+                    focusMinutes: focusTimer.focusMinutes,
+                    breakMinutes: focusTimer.breakMinutes,
+                    soundEnabled: focusTimer.soundEnabled,
+                    ambientSound: focusTimer.ambientSound,
+                    ambientVolume: focusTimer.ambientVolume,
+                    completedSessions: focusTimer.completedSessions,
+                    focusStats: focusTimer.focusStats,
+                    pugCheer: focusTimer.pugCheer,
+                    onToggle: focusTimer.toggle,
+                    onReset: focusTimer.reset,
+                    onSkip: focusTimer.skipPhase,
+                    onUpdateDurations: focusTimer.updateDurations,
+                    onToggleSound: focusTimer.toggleSound,
+                    onChangeAmbientSound: focusTimer.updateAmbientSound,
+                    onChangeAmbientVolume: focusTimer.updateAmbientVolume,
+                  }}
+                />
+              )}
+
+              {!currentFolder &&
+                !searchQuery.trim() &&
+                viewMode !== "trash" &&
+                viewMode !== "tag" && (
+                  <div
+                    role="tablist"
+                    aria-label="Quick library views"
+                    className="no-print mb-4 flex flex-nowrap items-center gap-2 overflow-x-auto pb-0.5"
+                  >
+                    {(
+                      [
+                        { id: "browse", label: "All Notes", count: notes.length },
+                        {
+                          id: "favorites",
+                          label: "Favorites",
+                          count: notes.filter((n) => n.isFavorite).length,
+                        },
+                        {
+                          id: "recent",
+                          label: "Recent",
+                          count: Math.min(notes.length, 12),
+                        },
+                        {
+                          id: "calendar",
+                          label: "Calendar",
+                          count: pendingTaskCount,
+                        },
+                      ] as const
+                    ).map((tab) => {
+                      const active = viewMode === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={(e) => {
+                            spawnClickRipple(e);
+                            setViewMode(tab.id);
+                            setCurrentFolderId(null);
+                            setActiveTag(null);
+                            setSelectedItems([]);
+                            setAnchorKey(null);
+                          }}
+                          className="ui-press ui-ripple-host flex min-h-[40px] shrink-0 items-center gap-2 rounded-[var(--theme-radius)] border px-3.5 text-[13px] font-semibold transition-colors"
+                          style={{
+                            backgroundColor: active
+                              ? "var(--surface-selected)"
+                              : "var(--bg-elevated)",
+                            borderColor: active
+                              ? "var(--accent)"
+                              : "var(--border-subtle)",
+                            color: active
+                              ? "var(--accent)"
+                              : "var(--text-primary)",
+                          }}
+                        >
+                          <span>{tab.label}</span>
+                          <span
+                            className="text-[11.5px] font-medium tabular-nums"
+                            style={{
+                              color: active
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                            }}
+                          >
+                            {tab.count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
               {importFileDragOver && (
                 <div
                   className="mb-4 rounded-md border-2 border-dashed px-4 py-3 text-center text-[13.5px] font-medium"

@@ -418,19 +418,29 @@ function RunPugSprite({
 function PixelSpeechBubble({
   message,
   side,
+  variant = "sidebar",
 }: {
   message: string;
   side: "left" | "right";
+  variant?: "sidebar" | "banner";
 }) {
   return (
     <div
       key={`${side}:${message}`}
-      className={`pug-pixel-bubble pug-bubble-pop pointer-events-none absolute bottom-[38px] z-20 flex max-w-[228px] items-center gap-1.5 px-2.5 py-1.5 ${
-        side === "left" ? "left-1.5" : "right-1.5"
-      }`}
+      className={`pug-pixel-bubble pug-bubble-pop pointer-events-none absolute z-20 flex items-center gap-1.5 px-2.5 py-1.5 ${
+        variant === "banner"
+          ? "top-2 max-w-[240px]"
+          : "bottom-[38px] max-w-[228px]"
+      } ${side === "left" ? "left-2" : "right-2"}`}
       style={{
         transformOrigin:
-          side === "left" ? "18px bottom" : "calc(100% - 18px) bottom",
+          variant === "banner"
+            ? side === "left"
+              ? "18px top"
+              : "calc(100% - 18px) top"
+            : side === "left"
+              ? "18px bottom"
+              : "calc(100% - 18px) bottom",
       }}
       role="status"
       aria-live="polite"
@@ -796,6 +806,7 @@ export function SidebarPugRunner({
   focusRunning = false,
   completedSessions = 0,
   ambientSound = "off",
+  variant = "sidebar",
 }: {
   externalCheer?: { id: number; message: string } | null;
   theme?: ThemeId;
@@ -803,6 +814,7 @@ export function SidebarPugRunner({
   focusRunning?: boolean;
   completedSessions?: number;
   ambientSound?: AmbientSoundId;
+  variant?: "sidebar" | "banner";
 } = {}) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [maxX, setMaxX] = useState(160);
@@ -1043,9 +1055,13 @@ export function SidebarPugRunner({
       data-meadow-blooms={bloomCount}
       data-pug-bubble-visible={showBubble ? "true" : "false"}
       data-pug-message={bubbleMessage ?? ""}
-      className="relative h-[82px] w-full shrink-0 overflow-visible border-t"
+      className={
+        variant === "banner"
+          ? "relative h-[92px] w-full shrink-0 overflow-hidden md:h-full md:min-h-[108px]"
+          : "relative h-[82px] w-full shrink-0 overflow-visible border-t"
+      }
       style={{
-        borderColor: "var(--border-subtle)",
+        borderColor: variant === "banner" ? undefined : "var(--border-subtle)",
         backgroundColor: "var(--bg-chrome)",
       }}
     >
@@ -1061,7 +1077,11 @@ export function SidebarPugRunner({
       />
 
       {showBubble && bubbleMessage && (
-        <PixelSpeechBubble message={bubbleMessage} side={bubbleSide} />
+        <PixelSpeechBubble
+          message={bubbleMessage}
+          side={bubbleSide}
+          variant={variant}
+        />
       )}
       <button
         type="button"

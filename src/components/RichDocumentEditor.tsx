@@ -81,6 +81,14 @@ export interface RichDocumentHandle {
   replaceCurrentMatch: (replacement: string) => void;
   replaceAllMatches: (replacement: string) => void;
   focus: () => void;
+  undo: () => void;
+  redo: () => void;
+  insertSketch: () => void;
+  toggleBold: () => void;
+  toggleHighlight: () => void;
+  toggleTaskList: () => void;
+  cycleHeading: () => void;
+  openInsertMenu: () => void;
 }
 
 interface RichDocumentEditorProps {
@@ -106,6 +114,7 @@ interface RichDocumentEditorProps {
   findBarSlot?: React.ReactNode;
   saveState?: "saved" | "saving" | "unsaved" | "error";
   onScrollToTop?: () => void;
+  onHistoryStateChange?: (state: { canUndo: boolean; canRedo: boolean }) => void;
 }
 
 interface WikiTriggerState {
@@ -195,6 +204,7 @@ export const RichDocumentEditor = forwardRef<
     findBarSlot,
     saveState,
     onScrollToTop,
+    onHistoryStateChange,
   },
   ref
 ) {
@@ -248,6 +258,11 @@ export const RichDocumentEditor = forwardRef<
   const onOpenAttachmentUrlRef = useRef(onOpenAttachmentUrl);
   const onOpenImageLightboxRef = useRef(onOpenImageLightbox);
   const onFindMetricsRef = useRef(onFindMetrics);
+  const onHistoryStateChangeRef = useRef(onHistoryStateChange);
+  const lastHistoryRef = useRef<{ canUndo: boolean; canRedo: boolean }>({
+    canUndo: false,
+    canRedo: false,
+  });
 
   useEffect(() => {
     onMarkdownChangeRef.current = onMarkdownChange;
@@ -257,7 +272,21 @@ export const RichDocumentEditor = forwardRef<
     onOpenAttachmentUrlRef.current = onOpenAttachmentUrl;
     onOpenImageLightboxRef.current = onOpenImageLightbox;
     onFindMetricsRef.current = onFindMetrics;
+    onHistoryStateChangeRef.current = onHistoryStateChange;
   });
+
+  const syncHistoryState = useCallback((instance: Editor | null) => {
+    if (!instance || instance.isDestroyed) return;
+    const canUndo = instance.can().undo();
+    const canRedo = instance.can().redo();
+    if (
+      canUndo !== lastHistoryRef.current.canUndo ||
+      canRedo !== lastHistoryRef.current.canRedo
+    ) {
+      lastHistoryRef.current = { canUndo, canRedo };
+      onHistoryStateChangeRef.current?.({ canUndo, canRedo });
+    }
+  }, []);
 
   useEffect(() => {
     const syncModifier = (event: KeyboardEvent) => {
@@ -715,9 +744,14 @@ export const RichDocumentEditor = forwardRef<
         return false;
       },
     },
+    onCreate: ({ editor: instance }) => {
+      editorRef.current = instance;
+      syncHistoryState(instance);
+    },
     onUpdate: ({ editor: instance }) => {
       editorRef.current = instance;
       detectWikiAtSelection(instance);
+      syncHistoryState(instance);
       const pluginState = findReplacePluginKey.getState(instance.state);
       if (pluginState) {
         onFindMetricsRef.current(pluginState.matches.length, pluginState.activeIndex);
@@ -730,6 +764,9 @@ export const RichDocumentEditor = forwardRef<
       pendingSyncTimerRef.current = window.setTimeout(() => {
         flushMarkdownNow(instance);
       }, 160);
+    },
+    onTransaction: ({ editor: instance }) => {
+      syncHistoryState(instance);
     },
     onSelectionUpdate: ({ editor: instance }) => {
       editorRef.current = instance;
@@ -1184,8 +1221,44 @@ export const RichDocumentEditor = forwardRef<
       focus: () => {
         editor?.commands.focus();
       },
+      undo: () => {
+        editor?.chain().focus().undo().run();
+      },
+      redo: () => {
+        editor?.chain().focus().redo().run();
+      },
+      insertSketch: () => {
+        executeSlashCommand("sketch");
+      },
+      toggleBold: () => {
+        editor?.chain().focus().toggleBold().run();
+      },
+      toggleHighlight: () => {
+        editor?.chain().focus().toggleHighlight().run();
+      },
+      toggleTaskList: () => {
+        editor?.chain().focus().toggleTaskList().run();
+      },
+      cycleHeading: () => {
+        if (!editor || editor.isDestroyed) return;
+        const chain = editor.chain().focus();
+        if (editor.isActive("heading", { level: 1 })) {
+          chain.setHeading({ level: 2 }).run();
+        } else if (editor.isActive("heading", { level: 2 })) {
+          chain.setHeading({ level: 3 }).run();
+        } else if (editor.isActive("heading", { level: 3 })) {
+          chain.setParagraph().run();
+        } else {
+          chain.setHeading({ level: 1 }).run();
+        }
+      },
+      openInsertMenu: () => {
+        setColorMenuOpen(false);
+        setLinkMenuOpen(false);
+        setInsertMenuOpen((prev) => !prev);
+      },
     }),
-    [editor, findQuery, flushMarkdownNow, scrollRangeIntoView]
+    [editor, executeSlashCommand, findQuery, flushMarkdownNow, scrollRangeIntoView]
   );
 
   function insertWikiCandidate(cand: NoteItem) {
@@ -1305,7 +1378,7 @@ export const RichDocumentEditor = forwardRef<
       <div
         ref={toolbarRef}
         data-stuck={toolbarStuck ? "true" : "false"}
-        className={`no-print sticky top-0 z-30 mb-3 flex flex-col transition-shadow duration-150 ${
+        className={`no-print static z-30 mb-3 flex flex-col transition-shadow duration-150 md:sticky md:top-0 ${
           toolbarStuck ? "-mx-1 px-1" : ""
         }`}
         style={{

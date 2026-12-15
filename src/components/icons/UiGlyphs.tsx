@@ -787,3 +787,43 @@ export function StylusPenGlyph({ size = 14, className = "" }: GlyphProps) {
     </svg>
   );
 }
+
+export function UndoGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M6.8 5.2L3.5 8.2L6.8 11.2"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M3.8 8.2H10.5C12.9 8.2 14.5 9.8 14.5 12C14.5 13.4 13.7 14.5 12.2 14.8"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function RedoGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M11.2 5.2L14.5 8.2L11.2 11.2"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M14.2 8.2H7.5C5.1 8.2 3.5 9.8 3.5 12C3.5 13.4 4.3 14.5 5.8 14.8"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}

@@ -2,22 +2,13 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type {
-  FocusStatsSummary,
   FolderItem,
   NoteItem,
   SelectionEntry,
-  ThemeId,
   ViewMode,
 } from "@/types/notes";
 import { FolderIcon } from "@/components/icons/FolderIcon";
 import { PuggyBrandMark } from "@/components/icons/PuggyBrandMark";
-import { FocusTimer } from "@/components/FocusTimer";
-import { SidebarPugRunner } from "@/components/SidebarPugRunner";
-import type {
-  AmbientSoundId,
-  FocusPhase,
-  PugCheerEvent,
-} from "@/lib/useFocusTimer";
 import {
   AllNotesGlyph,
   BackupGlyph,
@@ -53,29 +44,7 @@ interface SidebarProps {
   activeTag: string | null;
   collapsed: boolean;
   mobileOpen: boolean;
-  theme: ThemeId;
   unlockedFolderIds: Set<string>;
-  focusTimer: {
-    phase: FocusPhase;
-    secondsLeft: number;
-    progress: number;
-    running: boolean;
-    focusMinutes: number;
-    breakMinutes: number;
-    soundEnabled: boolean;
-    ambientSound: AmbientSoundId;
-    ambientVolume: number;
-    completedSessions: number;
-    focusStats: FocusStatsSummary;
-    pugCheer: PugCheerEvent | null;
-    onToggle: () => void;
-    onReset: () => void;
-    onSkip: () => void;
-    onUpdateDurations: (focusMins: number, breakMins: number) => void;
-    onToggleSound: () => void;
-    onChangeAmbientSound: (mode: AmbientSoundId) => void;
-    onChangeAmbientVolume: (vol: number) => void;
-  };
   draggedItem: DragPayload | null;
   activeDropTarget: string | "root" | null;
   canDropOnFolder: (targetFolderId: string | null, override?: DragPayload | null) => boolean;
@@ -115,9 +84,7 @@ export function Sidebar({
   activeTag,
   collapsed,
   mobileOpen,
-  theme,
   unlockedFolderIds,
-  focusTimer,
   draggedItem,
   activeDropTarget,
   canDropOnFolder,
@@ -667,36 +634,6 @@ export function Sidebar({
             </div>
           )}
         </nav>
-
-        <FocusTimer
-          phase={focusTimer.phase}
-          secondsLeft={focusTimer.secondsLeft}
-          progress={focusTimer.progress}
-          running={focusTimer.running}
-          focusMinutes={focusTimer.focusMinutes}
-          breakMinutes={focusTimer.breakMinutes}
-          soundEnabled={focusTimer.soundEnabled}
-          ambientSound={focusTimer.ambientSound}
-          ambientVolume={focusTimer.ambientVolume}
-          completedSessions={focusTimer.completedSessions}
-          focusStats={focusTimer.focusStats}
-          onToggle={focusTimer.onToggle}
-          onReset={focusTimer.onReset}
-          onSkip={focusTimer.onSkip}
-          onUpdateDurations={focusTimer.onUpdateDurations}
-          onToggleSound={focusTimer.onToggleSound}
-          onChangeAmbientSound={focusTimer.onChangeAmbientSound}
-          onChangeAmbientVolume={focusTimer.onChangeAmbientVolume}
-        />
-
-        <SidebarPugRunner
-          externalCheer={focusTimer.pugCheer}
-          theme={theme}
-          focusPhase={focusTimer.phase}
-          focusRunning={focusTimer.running}
-          completedSessions={focusTimer.completedSessions}
-          ambientSound={focusTimer.ambientSound}
-        />
 
         <div
           className="flex items-center gap-2 border-t p-2.5"

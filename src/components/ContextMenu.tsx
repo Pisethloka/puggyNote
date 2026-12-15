@@ -214,21 +214,54 @@ export function ContextMenu({
           ? `Actions for ${currentFolder.name}`
           : "Workspace folder actions";
 
+  const targetLabel =
+    target.type === "folder"
+      ? target.folder.name
+      : target.type === "note"
+        ? target.note.title
+        : currentFolder
+          ? currentFolder.name
+          : "Workspace";
+
   return (
-    <div
-      ref={menuRef}
-      role="menu"
-      aria-label={ariaLabel}
-      className={`surface-pop fixed z-50 rounded-lg border py-1.5 shadow-lg ${
-        target.type === "workspace" ? "w-[252px]" : "w-[228px]"
-      }`}
-      style={{
-        left: `${position.left}px`,
-        top: `${position.top}px`,
-        backgroundColor: "var(--bg-elevated)",
-        borderColor: "var(--border-subtle)",
-      }}
-    >
+    <>
+      <div
+        className="backdrop-fade fixed inset-0 z-40 bg-black/45 sm:hidden"
+        aria-hidden="true"
+        onClick={onClose}
+      />
+      <div
+        ref={menuRef}
+        role="menu"
+        aria-label={ariaLabel}
+        className={`context-menu-floating surface-pop smooth-scroll-pane fixed inset-x-3 bottom-3 z-50 max-h-[75dvh] overflow-y-auto rounded-xl border py-2 shadow-2xl sm:inset-auto sm:max-h-none sm:overflow-visible sm:rounded-lg sm:py-1.5 sm:shadow-lg ${
+          target.type === "workspace" ? "sm:w-[252px]" : "sm:w-[228px]"
+        }`}
+        style={
+          {
+            "--cm-left": `${position.left}px`,
+            "--cm-top": `${position.top}px`,
+            backgroundColor: "var(--bg-elevated)",
+            borderColor: "var(--border-subtle)",
+          } as React.CSSProperties
+        }
+      >
+        <div
+          className="mb-1.5 flex items-center justify-between border-b px-3 pb-2 sm:hidden"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <span className="min-w-0 truncate text-[13px] font-semibold text-[var(--text-primary)]">
+            {targetLabel}
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close actions menu"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+          >
+            <CloseGlyph size={15} />
+          </button>
+        </div>
       {isTrashView && target.type !== "workspace" ? (
         <>
           <button
@@ -987,6 +1020,7 @@ export function ContextMenu({
           </button>
         </>
       )}
-    </div>
+      </div>
+    </>
   );
 }
