@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>puggyNote</title>
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <style>
@@ -34,7 +34,14 @@
     </style>
     <script>
       (function () {
-        window.__PERSONAL_NOTES_DESKTOP__ = true;
+        var isMobileShell =
+          typeof navigator !== "undefined" &&
+          /Android|HarmonyOS|OpenHarmony/i.test(navigator.userAgent);
+        window.__PERSONAL_NOTES_MOBILE__ = isMobileShell;
+        window.__PERSONAL_NOTES_DESKTOP__ = !isMobileShell;
+        document.documentElement.dataset.platform = isMobileShell
+          ? "mobile"
+          : "desktop";
         try {
           var saved = localStorage.getItem("notes-theme");
           var theme =

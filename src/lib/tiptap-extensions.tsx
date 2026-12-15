@@ -21,6 +21,8 @@ import {
   renderLatexToHtml,
 } from "@/lib/math-render";
 import { CopyGlyph, TrashGlyph } from "@/components/icons/UiGlyphs";
+import { SketchCanvas } from "@/components/SketchCanvas";
+import { serializeSketchPayload, createEmptySketchDocument } from "@/lib/sketch";
 
 export type InkColorId =
   | "burgundy"
@@ -50,6 +52,9 @@ declare module "@tiptap/core" {
     };
     mathBlock: {
       insertMathBlock: (latex?: string) => ReturnType;
+    };
+    sketchBlock: {
+      insertSketchBlock: (data?: string) => ReturnType;
     };
   }
 }
@@ -1257,5 +1262,76 @@ export const FindReplaceExtension = Extension.create<{
         },
       }),
     ];
+  },
+});
+
+function SketchBlockView({
+  node,
+  selected,
+  updateAttributes,
+  deleteNode,
+}: NodeViewProps) {
+  const rawPayload = String(node.attrs.data || "");
+
+  return (
+    <NodeViewWrapper>
+      <SketchCanvas
+        rawPayload={rawPayload}
+        selected={selected}
+        onChangePayload={(nextJson) => updateAttributes({ data: nextJson })}
+        onDeleteBlock={() => deleteNode()}
+      />
+    </NodeViewWrapper>
+  );
+}
+
+export const SketchBlock = Node.create({
+  name: "sketchBlock",
+  group: "block",
+  atom: true,
+  selectable: true,
+  draggable: false,
+
+  addAttributes() {
+    return {
+      data: {
+        default: serializeSketchPayload(createEmptySketchDocument()),
+        parseHTML: (element) => element.getAttribute("data-sketch") || "",
+        renderHTML: (attributes) => ({
+          "data-sketch-block": "true",
+          "data-sketch": String(attributes.data || ""),
+        }),
+      },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'div[data-sketch-block="true"]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ["div", mergeAttributes(HTMLAttributes)];
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(SketchBlockView);
+  },
+
+  addCommands() {
+    return {
+      insertSketchBlock:
+        (data = serializeSketchPayload(createEmptySketchDocument())) =>
+        ({ commands }) => {
+          return commands.insertContent([
+            {
+              type: this.name,
+              attrs: { data },
+            },
+            {
+              type: "paragraph",
+            },
+          ]);
+        },
+    };
   },
 });

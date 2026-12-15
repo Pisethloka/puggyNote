@@ -2,15 +2,28 @@ mod db;
 mod lock;
 mod server;
 
+#[cfg(any(desktop, test))]
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+#[cfg(any(desktop, test))]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(any(desktop, test))]
+use std::sync::Arc;
 use std::time::Duration;
-use tauri::{WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{WebviewUrl, WebviewWindowBuilder};
+#[cfg(desktop)]
+use std::io::{Read, Write};
+#[cfg(desktop)]
+use std::net::{SocketAddr, TcpListener, TcpStream};
+#[cfg(not(desktop))]
+use std::net::TcpListener;
+#[cfg(desktop)]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(desktop)]
+use std::sync::Mutex;
+#[cfg(desktop)]
+use tauri::WindowEvent;
 
 #[cfg(target_os = "windows")]
 #[repr(C)]
@@ -187,13 +200,19 @@ fn open_external_url_in_os(url: &str) -> Result<(), String> {
         .map_err(|e| format!("Failed to launch browser: {e}"))
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
 fn open_external_url_in_os(url: &str) -> Result<(), String> {
     std::process::Command::new("xdg-open")
         .arg(url)
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("Failed to launch browser: {e}"))
+}
+
+#[cfg(target_os = "android")]
+#[allow(dead_code)]
+fn open_external_url_in_os(_url: &str) -> Result<(), String> {
+    Err("External links open directly inside mobile WebView window.".to_string())
 }
 
 #[cfg(target_os = "windows")]
@@ -215,6 +234,7 @@ fn trim_process_memory() {
 #[cfg(not(target_os = "windows"))]
 fn trim_process_memory() {}
 
+#[cfg(any(desktop, test))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WindowState {
@@ -227,6 +247,7 @@ struct WindowState {
     always_on_top: bool,
 }
 
+#[cfg(any(desktop, test))]
 impl Default for WindowState {
     fn default() -> Self {
         Self {
@@ -240,13 +261,20 @@ impl Default for WindowState {
     }
 }
 
+#[cfg(any(desktop, test))]
 const MIN_WINDOW_WIDTH: f64 = 360.0;
+#[cfg(any(desktop, test))]
 const MAX_WINDOW_WIDTH: f64 = 7680.0;
+#[cfg(any(desktop, test))]
 const MIN_WINDOW_HEIGHT: f64 = 480.0;
+#[cfg(any(desktop, test))]
 const MAX_WINDOW_HEIGHT: f64 = 4320.0;
+#[cfg(any(desktop, test))]
 const MEDIUM_WINDOW_WIDTH: f64 = 1040.0;
+#[cfg(any(desktop, test))]
 const MEDIUM_WINDOW_HEIGHT: f64 = 700.0;
 
+#[cfg(any(desktop, test))]
 fn compute_medium_window_size(monitor_logical: Option<(f64, f64)>) -> (f64, f64) {
     if let Some((mw, mh)) = monitor_logical {
         if mw.is_finite() && mh.is_finite() && mw > 0.0 && mh > 0.0 {
@@ -261,6 +289,7 @@ fn compute_medium_window_size(monitor_logical: Option<(f64, f64)>) -> (f64, f64)
     (MEDIUM_WINDOW_WIDTH, MEDIUM_WINDOW_HEIGHT)
 }
 
+#[cfg(desktop)]
 fn monitor_logical_size(window: &tauri::WebviewWindow) -> Option<(f64, f64)> {
     window.current_monitor().ok().flatten().map(|m| {
         let scale = m.scale_factor().max(0.5);
@@ -272,6 +301,7 @@ fn monitor_logical_size(window: &tauri::WebviewWindow) -> Option<(f64, f64)> {
     })
 }
 
+#[cfg(desktop)]
 fn is_near_fullscreen(
     logical_width: f64,
     logical_height: f64,
@@ -285,6 +315,7 @@ fn is_near_fullscreen(
     }
 }
 
+#[cfg(desktop)]
 fn resize_window_to_medium(window: &tauri::WebviewWindow) -> Result<(), String> {
     let (target_w, target_h) = compute_medium_window_size(monitor_logical_size(window));
     if window.is_minimized().unwrap_or(false) {
@@ -305,10 +336,12 @@ fn resize_window_to_medium(window: &tauri::WebviewWindow) -> Result<(), String> 
     Ok(())
 }
 
+#[cfg(any(desktop, test))]
 fn has_maximized_frame_offset(pos_x: Option<f64>, pos_y: Option<f64>) -> bool {
     pos_x.is_some_and(|x| x <= -4.0) && pos_y.is_some_and(|y| y <= -4.0)
 }
 
+#[cfg(any(desktop, test))]
 fn normalize_window_state(parsed: WindowState) -> WindowState {
     if !parsed.maximized && has_maximized_frame_offset(parsed.x, parsed.y) {
         return WindowState {
@@ -348,6 +381,7 @@ fn normalize_window_state(parsed: WindowState) -> WindowState {
     }
 }
 
+#[cfg(desktop)]
 fn load_window_state(path: &Path) -> WindowState {
     let Ok(raw) = fs::read_to_string(path) else {
         return WindowState::default();
@@ -358,6 +392,7 @@ fn load_window_state(path: &Path) -> WindowState {
     normalize_window_state(parsed)
 }
 
+#[cfg(any(desktop, test))]
 fn compute_next_window_state(
     prev: &WindowState,
     maximized: bool,
@@ -397,6 +432,7 @@ fn compute_next_window_state(
     }))
 }
 
+#[cfg(desktop)]
 fn save_window_state(
     path: &Path,
     window: &tauri::WebviewWindow,
@@ -475,6 +511,7 @@ fn save_window_state(
     }
 }
 
+#[cfg(desktop)]
 fn try_focus_existing_instance(port_file: &Path) -> bool {
     let Ok(raw) = fs::read_to_string(port_file) else {
         return false;
@@ -508,6 +545,7 @@ fn try_focus_existing_instance(port_file: &Path) -> bool {
     head.contains("200")
 }
 
+#[cfg(desktop)]
 pub fn run() {
     let data_dir = db::resolve_data_dir();
     let _ = fs::create_dir_all(&data_dir);
@@ -879,6 +917,71 @@ pub fn run() {
         .expect("error while running puggyNote desktop application");
 
     let _ = fs::remove_file(port_file);
+}
+
+#[cfg(not(desktop))]
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    use tauri::Manager;
+
+    let _rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(2)
+        .enable_all()
+        .build()
+        .expect("failed to build mobile async runtime");
+    tauri::async_runtime::set(_rt.handle().clone());
+
+    tauri::Builder::default()
+        .setup(|app| {
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| db::resolve_data_dir());
+            let _ = fs::create_dir_all(&data_dir);
+            let db_state =
+                db::DbState::open(&data_dir).expect("failed to initialize SQLite database");
+
+            let std_listener = TcpListener::bind("127.0.0.1:0")
+                .expect("failed to bind local mobile server port");
+            let port = std_listener
+                .local_addr()
+                .expect("failed to read bound port")
+                .port();
+            std_listener
+                .set_nonblocking(true)
+                .expect("failed to configure nonblocking listener");
+
+            let app_router =
+                server::build_router_with_callbacks(db_state.clone(), None, None, None, None, None);
+
+            let auto_backup_db = db_state.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(12)).await;
+                let _ = tauri::async_runtime::spawn_blocking(move || {
+                    let _ = auto_backup_db.ensure_auto_backup(360);
+                    let _ = auto_backup_db.prune_orphan_uploads(3600);
+                })
+                .await;
+            });
+
+            tauri::async_runtime::spawn(async move {
+                let listener = tokio::net::TcpListener::from_std(std_listener)
+                    .expect("failed to create tokio listener");
+                if let Err(err) = axum::serve(listener, app_router).await {
+                    eprintln!("Embedded mobile server error: {err}");
+                }
+            });
+
+            let url = format!("http://127.0.0.1:{port}/")
+                .parse()
+                .expect("valid localhost url");
+
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url)).build()?;
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running puggyNote mobile application");
 }
 
 #[cfg(test)]

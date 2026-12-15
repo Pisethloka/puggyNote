@@ -773,3 +773,17 @@ export function FlashcardsGlyph({ size = 15, className = "" }: GlyphProps) {
     </svg>
   );
 }
+
+export function StylusPenGlyph({ size = 14, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M12.6 2.9L15.1 5.4L6.3 14.2L3 15L3.8 11.7L12.6 2.9Z"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinejoin="round"
+      />
+      <path d="M10.7 4.8L13.2 7.3" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+    </svg>
+  );
+}

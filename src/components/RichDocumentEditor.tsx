@@ -35,6 +35,7 @@ import {
   InkColor,
   InlineMath,
   MathBlock,
+  SketchBlock,
   WikiLink,
   findReplacePluginKey,
   type InkColorId,
@@ -44,6 +45,7 @@ import {
   CalloutGlyph,
   ChecklistGlyph,
   ChevronDownGlyph,
+  CloseGlyph,
   CodeBlockGlyph,
   DividerGlyph,
   FlashcardsGlyph,
@@ -54,6 +56,7 @@ import {
   PlusGlyph,
   QuoteGlyph,
   SourceCodeGlyph,
+  StylusPenGlyph,
   TableGlyph,
   TextColorGlyph,
   UnderlineGlyph,
@@ -142,6 +145,7 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
   { id: "ordered", label: "Numbered List", keywords: "ol numbers steps", hint: "1." },
   { id: "checklist", label: "Task Checklist", keywords: "todo checkbox tasks", hint: "[]" },
   { id: "table", label: "Table (3x3)", keywords: "table grid rows columns", hint: "3x3" },
+  { id: "sketch", label: "Sketch / Pen Canvas", keywords: "draw pen stylus ink canvas sketch diagram", hint: "/sketch" },
   { id: "note", label: "Note Callout", keywords: "callout info note box", hint: "[!NOTE]" },
   { id: "tip", label: "Tip Callout", keywords: "callout tip hint box", hint: "[!TIP]" },
   { id: "warning", label: "Warning Callout", keywords: "callout warn alert box", hint: "[!WARNING]" },
@@ -369,6 +373,9 @@ export const RichDocumentEditor = forwardRef<
             .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
             .run();
           break;
+        case "sketch":
+          chain.insertSketchBlock().run();
+          break;
         case "note":
         case "tip":
         case "warning":
@@ -575,6 +582,7 @@ export const RichDocumentEditor = forwardRef<
       Callout,
       InlineMath,
       MathBlock,
+      SketchBlock,
       DocumentImage.configure({
         onOpenLightbox: (url: string, alt: string) =>
           onOpenImageLightboxRef.current(url, alt),
@@ -1323,7 +1331,7 @@ export const RichDocumentEditor = forwardRef<
             aria-label="Paragraph style"
             value={blockStyle}
             onChange={(e) => handleApplyBlockStyle(e.target.value)}
-            className="mr-1 min-h-[34px] shrink-0 cursor-pointer rounded border px-2 text-[12.5px] font-semibold text-[var(--text-primary)]"
+            className="mr-1 min-h-[40px] shrink-0 cursor-pointer rounded border px-2 text-[12.5px] font-semibold text-[var(--text-primary)] sm:min-h-[34px]"
             style={{
               borderColor: "var(--border-subtle)",
               backgroundColor: "var(--bg-chrome)",
@@ -1337,171 +1345,13 @@ export const RichDocumentEditor = forwardRef<
 
           <button
             type="button"
-            aria-label="Bold (Ctrl+B)"
-            title="Bold (Ctrl+B)"
-            aria-pressed={editor?.isActive("bold") ?? false}
-            onClick={() => editor?.chain().focus().toggleBold().run()}
-            className="ui-press ui-ripple-host min-h-[34px] min-w-[32px] shrink-0 rounded px-1.5 text-[13px] font-bold hover:bg-[var(--surface-hover)]"
-            style={{
-              backgroundColor: editor?.isActive("bold")
-                ? "var(--surface-selected)"
-                : "transparent",
-              color: editor?.isActive("bold")
-                ? "var(--accent)"
-                : "var(--text-primary)",
-            }}
+            aria-label="Insert sketch or pen canvas"
+            title="Insert Pen / Sketch Canvas (/sketch)"
+            onClick={() => executeSlashCommand("sketch")}
+            className="ui-press ui-ripple-host flex min-h-[40px] min-w-[38px] shrink-0 items-center justify-center rounded px-1.5 text-[var(--text-primary)] hover:bg-[var(--surface-hover)] sm:min-h-[34px] sm:min-w-[32px]"
           >
-            B
+            <StylusPenGlyph size={14} />
           </button>
-
-          <button
-            type="button"
-            aria-label="Italic (Ctrl+I)"
-            title="Italic (Ctrl+I)"
-            aria-pressed={editor?.isActive("italic") ?? false}
-            onClick={() => editor?.chain().focus().toggleItalic().run()}
-            className="ui-press ui-ripple-host min-h-[34px] min-w-[32px] shrink-0 rounded px-1.5 font-serif text-[13.5px] italic hover:bg-[var(--surface-hover)]"
-            style={{
-              backgroundColor: editor?.isActive("italic")
-                ? "var(--surface-selected)"
-                : "transparent",
-              color: editor?.isActive("italic")
-                ? "var(--accent)"
-                : "var(--text-primary)",
-            }}
-          >
-            I
-          </button>
-
-          <button
-            type="button"
-            aria-label="Underline (Ctrl+U)"
-            title="Underline (Ctrl+U)"
-            aria-pressed={editor?.isActive("underline") ?? false}
-            onClick={() => editor?.chain().focus().toggleUnderline().run()}
-            className="ui-press ui-ripple-host flex min-h-[34px] min-w-[32px] shrink-0 items-center justify-center rounded px-1.5 hover:bg-[var(--surface-hover)]"
-            style={{
-              backgroundColor: editor?.isActive("underline")
-                ? "var(--surface-selected)"
-                : "transparent",
-              color: editor?.isActive("underline")
-                ? "var(--accent)"
-                : "var(--text-primary)",
-            }}
-          >
-            <UnderlineGlyph size={14} />
-          </button>
-
-          <button
-            type="button"
-            aria-label="Highlight"
-            title="Highlight"
-            aria-pressed={editor?.isActive("highlight") ?? false}
-            onClick={() => editor?.chain().focus().toggleHighlight().run()}
-            className="ui-press ui-ripple-host flex min-h-[34px] min-w-[32px] shrink-0 items-center justify-center rounded px-1.5 hover:bg-[var(--surface-hover)]"
-            style={{
-              backgroundColor: editor?.isActive("highlight")
-                ? "var(--surface-selected)"
-                : "transparent",
-              color: editor?.isActive("highlight")
-                ? "var(--accent)"
-                : "var(--text-primary)",
-            }}
-          >
-            <HighlightGlyph size={14} />
-          </button>
-
-          <button
-            ref={colorTriggerRef}
-            type="button"
-            aria-expanded={colorMenuOpen}
-            aria-haspopup="menu"
-            aria-label="Ink color"
-            title="Ink color"
-            onClick={() => {
-              setColorMenuOpen((v) => !v);
-              setInsertMenuOpen(false);
-              setLinkMenuOpen(false);
-            }}
-            className="ui-press ui-ripple-host flex min-h-[34px] min-w-[32px] shrink-0 items-center justify-center rounded px-1.5 hover:bg-[var(--surface-hover)]"
-            style={{
-              backgroundColor: colorMenuOpen
-                ? "var(--surface-selected)"
-                : "transparent",
-              color: colorMenuOpen ? "var(--accent)" : "var(--text-primary)",
-            }}
-          >
-            <TextColorGlyph size={14} />
-          </button>
-
-          <span
-            aria-hidden="true"
-            className="mx-1 h-4 w-px shrink-0"
-            style={{ backgroundColor: "var(--border-subtle)" }}
-          />
-
-          <button
-            type="button"
-            aria-label="Bullet list"
-            title="Bullet list"
-            aria-pressed={editor?.isActive("bulletList") ?? false}
-            onClick={() => editor?.chain().focus().toggleBulletList().run()}
-            className="ui-press ui-ripple-host flex min-h-[34px] min-w-[32px] shrink-0 items-center justify-center rounded px-1.5 hover:bg-[var(--surface-hover)]"
-            style={{
-              backgroundColor: editor?.isActive("bulletList")
-                ? "var(--surface-selected)"
-                : "transparent",
-              color: editor?.isActive("bulletList")
-                ? "var(--accent)"
-                : "var(--text-primary)",
-            }}
-          >
-            <BulletListGlyph size={14} />
-          </button>
-
-          <button
-            type="button"
-            aria-label="Numbered list"
-            title="Numbered list"
-            aria-pressed={editor?.isActive("orderedList") ?? false}
-            onClick={() => editor?.chain().focus().toggleOrderedList().run()}
-            className="ui-press ui-ripple-host flex min-h-[34px] min-w-[32px] shrink-0 items-center justify-center rounded px-1.5 hover:bg-[var(--surface-hover)]"
-            style={{
-              backgroundColor: editor?.isActive("orderedList")
-                ? "var(--surface-selected)"
-                : "transparent",
-              color: editor?.isActive("orderedList")
-                ? "var(--accent)"
-                : "var(--text-primary)",
-            }}
-          >
-            <OrderedListGlyph size={14} />
-          </button>
-
-          <button
-            type="button"
-            aria-label="Checklist"
-            title="Checklist"
-            aria-pressed={editor?.isActive("taskList") ?? false}
-            onClick={() => editor?.chain().focus().toggleTaskList().run()}
-            className="ui-press ui-ripple-host flex min-h-[34px] min-w-[32px] shrink-0 items-center justify-center rounded px-1.5 hover:bg-[var(--surface-hover)]"
-            style={{
-              backgroundColor: editor?.isActive("taskList")
-                ? "var(--surface-selected)"
-                : "transparent",
-              color: editor?.isActive("taskList")
-                ? "var(--accent)"
-                : "var(--text-primary)",
-            }}
-          >
-            <ChecklistGlyph size={14} />
-          </button>
-
-          <span
-            aria-hidden="true"
-            className="mx-1 h-4 w-px shrink-0"
-            style={{ backgroundColor: "var(--border-subtle)" }}
-          />
 
           <button
             ref={insertTriggerRef}
@@ -1515,7 +1365,7 @@ export const RichDocumentEditor = forwardRef<
               setColorMenuOpen(false);
               setLinkMenuOpen(false);
             }}
-            className="ui-press ui-ripple-host flex min-h-[34px] shrink-0 items-center gap-1 rounded px-2 text-[12.5px] font-medium hover:bg-[var(--surface-hover)]"
+            className="ui-press ui-ripple-host flex min-h-[40px] shrink-0 items-center gap-1 rounded px-2 text-[12.5px] font-medium hover:bg-[var(--surface-hover)] sm:min-h-[34px]"
             style={{
               backgroundColor:
                 insertMenuOpen ||
@@ -1545,6 +1395,174 @@ export const RichDocumentEditor = forwardRef<
                 insertMenuOpen ? "rotate-180" : ""
               }`}
             />
+          </button>
+
+          <span
+            aria-hidden="true"
+            className="mx-1 h-4 w-px shrink-0"
+            style={{ backgroundColor: "var(--border-subtle)" }}
+          />
+
+          <button
+            type="button"
+            aria-label="Bold (Ctrl+B)"
+            title="Bold (Ctrl+B)"
+            aria-pressed={editor?.isActive("bold") ?? false}
+            onClick={() => editor?.chain().focus().toggleBold().run()}
+            className="ui-press ui-ripple-host min-h-[40px] min-w-[38px] shrink-0 rounded px-1.5 text-[13px] font-bold hover:bg-[var(--surface-hover)] sm:min-h-[34px] sm:min-w-[32px]"
+            style={{
+              backgroundColor: editor?.isActive("bold")
+                ? "var(--surface-selected)"
+                : "transparent",
+              color: editor?.isActive("bold")
+                ? "var(--accent)"
+                : "var(--text-primary)",
+            }}
+          >
+            B
+          </button>
+
+          <button
+            type="button"
+            aria-label="Italic (Ctrl+I)"
+            title="Italic (Ctrl+I)"
+            aria-pressed={editor?.isActive("italic") ?? false}
+            onClick={() => editor?.chain().focus().toggleItalic().run()}
+            className="ui-press ui-ripple-host min-h-[40px] min-w-[38px] shrink-0 rounded px-1.5 font-serif text-[13.5px] italic hover:bg-[var(--surface-hover)] sm:min-h-[34px] sm:min-w-[32px]"
+            style={{
+              backgroundColor: editor?.isActive("italic")
+                ? "var(--surface-selected)"
+                : "transparent",
+              color: editor?.isActive("italic")
+                ? "var(--accent)"
+                : "var(--text-primary)",
+            }}
+          >
+            I
+          </button>
+
+          <button
+            type="button"
+            aria-label="Underline (Ctrl+U)"
+            title="Underline (Ctrl+U)"
+            aria-pressed={editor?.isActive("underline") ?? false}
+            onClick={() => editor?.chain().focus().toggleUnderline().run()}
+            className="ui-press ui-ripple-host flex min-h-[40px] min-w-[38px] shrink-0 items-center justify-center rounded px-1.5 hover:bg-[var(--surface-hover)] sm:min-h-[34px] sm:min-w-[32px]"
+            style={{
+              backgroundColor: editor?.isActive("underline")
+                ? "var(--surface-selected)"
+                : "transparent",
+              color: editor?.isActive("underline")
+                ? "var(--accent)"
+                : "var(--text-primary)",
+            }}
+          >
+            <UnderlineGlyph size={14} />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Highlight"
+            title="Highlight"
+            aria-pressed={editor?.isActive("highlight") ?? false}
+            onClick={() => editor?.chain().focus().toggleHighlight().run()}
+            className="ui-press ui-ripple-host flex min-h-[40px] min-w-[38px] shrink-0 items-center justify-center rounded px-1.5 hover:bg-[var(--surface-hover)] sm:min-h-[34px] sm:min-w-[32px]"
+            style={{
+              backgroundColor: editor?.isActive("highlight")
+                ? "var(--surface-selected)"
+                : "transparent",
+              color: editor?.isActive("highlight")
+                ? "var(--accent)"
+                : "var(--text-primary)",
+            }}
+          >
+            <HighlightGlyph size={14} />
+          </button>
+
+          <button
+            ref={colorTriggerRef}
+            type="button"
+            aria-expanded={colorMenuOpen}
+            aria-haspopup="menu"
+            aria-label="Ink color"
+            title="Ink color"
+            onClick={() => {
+              setColorMenuOpen((v) => !v);
+              setInsertMenuOpen(false);
+              setLinkMenuOpen(false);
+            }}
+            className="ui-press ui-ripple-host flex min-h-[40px] min-w-[38px] shrink-0 items-center justify-center rounded px-1.5 hover:bg-[var(--surface-hover)] sm:min-h-[34px] sm:min-w-[32px]"
+            style={{
+              backgroundColor: colorMenuOpen
+                ? "var(--surface-selected)"
+                : "transparent",
+              color: colorMenuOpen ? "var(--accent)" : "var(--text-primary)",
+            }}
+          >
+            <TextColorGlyph size={14} />
+          </button>
+
+          <span
+            aria-hidden="true"
+            className="mx-1 h-4 w-px shrink-0"
+            style={{ backgroundColor: "var(--border-subtle)" }}
+          />
+
+          <button
+            type="button"
+            aria-label="Bullet list"
+            title="Bullet list"
+            aria-pressed={editor?.isActive("bulletList") ?? false}
+            onClick={() => editor?.chain().focus().toggleBulletList().run()}
+            className="ui-press ui-ripple-host flex min-h-[40px] min-w-[38px] shrink-0 items-center justify-center rounded px-1.5 hover:bg-[var(--surface-hover)] sm:min-h-[34px] sm:min-w-[32px]"
+            style={{
+              backgroundColor: editor?.isActive("bulletList")
+                ? "var(--surface-selected)"
+                : "transparent",
+              color: editor?.isActive("bulletList")
+                ? "var(--accent)"
+                : "var(--text-primary)",
+            }}
+          >
+            <BulletListGlyph size={14} />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Numbered list"
+            title="Numbered list"
+            aria-pressed={editor?.isActive("orderedList") ?? false}
+            onClick={() => editor?.chain().focus().toggleOrderedList().run()}
+            className="ui-press ui-ripple-host flex min-h-[40px] min-w-[38px] shrink-0 items-center justify-center rounded px-1.5 hover:bg-[var(--surface-hover)] sm:min-h-[34px] sm:min-w-[32px]"
+            style={{
+              backgroundColor: editor?.isActive("orderedList")
+                ? "var(--surface-selected)"
+                : "transparent",
+              color: editor?.isActive("orderedList")
+                ? "var(--accent)"
+                : "var(--text-primary)",
+            }}
+          >
+            <OrderedListGlyph size={14} />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Checklist"
+            title="Checklist"
+            aria-pressed={editor?.isActive("taskList") ?? false}
+            onClick={() => editor?.chain().focus().toggleTaskList().run()}
+            className="ui-press ui-ripple-host flex min-h-[40px] min-w-[38px] shrink-0 items-center justify-center rounded px-1.5 hover:bg-[var(--surface-hover)] sm:min-h-[34px] sm:min-w-[32px]"
+            style={{
+              backgroundColor: editor?.isActive("taskList")
+                ? "var(--surface-selected)"
+                : "transparent",
+              color: editor?.isActive("taskList")
+                ? "var(--accent)"
+                : "var(--text-primary)",
+            }}
+          >
+            <ChecklistGlyph size={14} />
           </button>
         </div>
 
@@ -1605,16 +1623,38 @@ export const RichDocumentEditor = forwardRef<
         )}
 
         {insertMenuOpen && (
-          <div
-            ref={insertMenuRef}
-            role="menu"
-            aria-label="Insert block or inline element"
-            className="surface-pop smooth-scroll-pane absolute left-0 top-full z-40 mt-1 max-h-[70vh] w-56 overflow-y-auto rounded-lg border p-1.5 shadow-xl sm:left-48"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
+          <>
+            <div
+              className="backdrop-fade fixed inset-0 z-40 bg-black/45 sm:hidden"
+              aria-hidden="true"
+              onClick={() => setInsertMenuOpen(false)}
+            />
+            <div
+              ref={insertMenuRef}
+              role="menu"
+              aria-label="Insert block or inline element"
+              className="surface-pop smooth-scroll-pane fixed inset-x-3 bottom-3 z-50 max-h-[75dvh] overflow-y-auto rounded-xl border p-2 shadow-xl sm:absolute sm:inset-auto sm:left-16 sm:top-full sm:z-40 sm:mt-1 sm:max-h-[70vh] sm:w-56 sm:rounded-lg sm:p-1.5"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <div
+                className="mb-1.5 flex items-center justify-between border-b px-1.5 pb-1.5 sm:hidden"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <span className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                  Insert
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setInsertMenuOpen(false)}
+                  aria-label="Close insert menu"
+                  className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <CloseGlyph size={14} />
+                </button>
+              </div>
             <button
               type="button"
               role="menuitem"
@@ -1627,6 +1667,21 @@ export const RichDocumentEditor = forwardRef<
               </span>
               <span className="font-mono text-[10.5px] text-[var(--text-secondary)]">
                 /table
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => executeSlashCommand("sketch")}
+              className="flex min-h-[36px] w-full items-center justify-between gap-2 rounded px-2.5 text-left text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+            >
+              <span className="flex items-center gap-2">
+                <StylusPenGlyph size={14} className="shrink-0 text-[var(--accent)]" />
+                <span>Sketch / Pen Canvas</span>
+              </span>
+              <span className="font-mono text-[10.5px] text-[var(--text-secondary)]">
+                /sketch
               </span>
             </button>
 
@@ -1828,22 +1883,45 @@ export const RichDocumentEditor = forwardRef<
               <span className="flex items-center gap-2">
                 <LinkGlyph size={14} className="shrink-0 text-[var(--accent)]" />
                 <span>{editor?.isActive("link") ? "Edit Link..." : "Insert Link..."}</span>
-              </span>
-            </button>
-          </div>
+            </span>
+          </button>
+            </div>
+          </>
         )}
 
         {colorMenuOpen && (
-          <div
-            ref={colorMenuRef}
-            role="menu"
-            aria-label="Text colors"
-            className="surface-pop absolute left-0 top-full z-40 mt-1 w-48 rounded-lg border p-2 shadow-lg sm:left-32"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
+          <>
+            <div
+              className="backdrop-fade fixed inset-0 z-40 bg-black/45 sm:hidden"
+              aria-hidden="true"
+              onClick={() => setColorMenuOpen(false)}
+            />
+            <div
+              ref={colorMenuRef}
+              role="menu"
+              aria-label="Text colors"
+              className="surface-pop fixed inset-x-3 bottom-3 z-50 rounded-xl border p-2.5 shadow-lg sm:absolute sm:inset-auto sm:left-32 sm:top-full sm:z-40 sm:mt-1 sm:w-48 sm:rounded-lg sm:p-2"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <div
+                className="mb-2 flex items-center justify-between border-b px-1 pb-1.5 sm:hidden"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <span className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                  Ink Color
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setColorMenuOpen(false)}
+                  aria-label="Close ink color menu"
+                  className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <CloseGlyph size={14} />
+                </button>
+              </div>
             <div className="grid grid-cols-2 gap-1">
               {INK_COLORS.map((ink) => (
                 <button
@@ -1879,18 +1957,25 @@ export const RichDocumentEditor = forwardRef<
               Reset Color
             </button>
           </div>
+          </>
         )}
 
         {linkMenuOpen && (
-          <form
-            ref={linkMenuRef}
-            onSubmit={handleConfirmLink}
-            className="surface-pop absolute right-0 top-full z-40 mt-1 flex w-72 max-w-[calc(100vw-24px)] flex-col gap-2 rounded-lg border p-2.5 shadow-xl"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
+          <>
+            <div
+              className="backdrop-fade fixed inset-0 z-40 bg-black/45 sm:hidden"
+              aria-hidden="true"
+              onClick={() => setLinkMenuOpen(false)}
+            />
+            <form
+              ref={linkMenuRef}
+              onSubmit={handleConfirmLink}
+              className="surface-pop fixed inset-x-3 bottom-3 z-50 flex flex-col gap-2 rounded-xl border p-3 shadow-xl sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:z-40 sm:mt-1 sm:w-72 sm:max-w-[calc(100vw-24px)] sm:rounded-lg sm:p-2.5"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
             <label
               htmlFor="editor-link-url-input"
               className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--text-secondary)]"
@@ -1941,6 +2026,7 @@ export const RichDocumentEditor = forwardRef<
               </button>
             </div>
           </form>
+          </>
         )}
       </div>
 

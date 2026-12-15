@@ -7,7 +7,7 @@ edition = "2021"
 
 [lib]
 name = "personal_notes_lib"
-crate-type = ["rlib"]
+crate-type = ["staticlib", "cdylib", "rlib"]
 
 [[bin]]
 name = "puggyNote"

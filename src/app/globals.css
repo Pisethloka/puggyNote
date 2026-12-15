@@ -514,9 +514,11 @@
   transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
 }
 
-.ui-ripple-host {
-  position: relative;
-  overflow: hidden;
+@layer components {
+  .ui-ripple-host {
+    position: relative;
+    overflow: hidden;
+  }
 }
 
 .ui-ripple-wave {
@@ -1969,7 +1971,8 @@ figure.group:hover .tiptap-image-resize-handle,
   }
   .print-only .tiptap-math-block,
   .print-only .katex-display,
-  .print-only img {
+  .print-only img,
+  .print-only [data-sketch-block="true"] {
     max-width: 100% !important;
     break-inside: avoid;
   }
@@ -1985,4 +1988,11 @@ figure.group:hover .tiptap-image-resize-handle,
     height: auto !important;
     overflow: visible !important;
   }
+}
+
+html[data-platform="mobile"] .app-shell-root {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
 }

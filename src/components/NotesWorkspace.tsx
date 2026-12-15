@@ -182,6 +182,7 @@ export function NotesWorkspace() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const [compactMoreOpen, setCompactMoreOpen] = useState(false);
+  const [backExitToastVisible, setBackExitToastVisible] = useState(false);
   const [entranceActive, setEntranceActive] = useState(true);
   const handleEntranceComplete = useCallback(() => {
     setEntranceActive(false);
@@ -248,14 +249,33 @@ export function NotesWorkspace() {
   );
 
   const themeTransitionTimerRef = useRef<number | null>(null);
+  const backPressAtRef = useRef(0);
+  const backToastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
       if (themeTransitionTimerRef.current !== null) {
         window.clearTimeout(themeTransitionTimerRef.current);
       }
+      if (backToastTimerRef.current !== null) {
+        window.clearTimeout(backToastTimerRef.current);
+      }
     };
   }, []);
+
+  useEffect(() => {
+    const barPalette: Record<ThemeId, { bg: string; isLight: boolean }> = {
+      light: { bg: "#ffffff", isLight: true },
+      sepia: { bg: "#f7f3ea", isLight: true },
+      slate: { bg: "#131922", isLight: false },
+      dark: { bg: "#161618", isLight: false },
+    };
+    const cfg = barPalette[theme];
+    const win = window as Window & {
+      PuggyAndroid?: { setSystemBarStyle?: (bg: string, isLight: boolean) => void };
+    };
+    win.PuggyAndroid?.setSystemBarStyle?.(cfg.bg, cfg.isLight);
+  }, [theme]);
 
   const applyTheme = useCallback((next: ThemeId) => {
     const prefersReduced =
@@ -1847,6 +1867,102 @@ export function NotesWorkspace() {
   ]);
 
   useEffect(() => {
+    const win = window as Window & {
+      __puggyHandleBack?: () => boolean;
+      __puggyEditorHandleBack?: () => boolean;
+      __puggyEditorFlushSave?: () => void;
+    };
+    win.__puggyHandleBack = () => {
+      if (activeNoteId !== null && win.__puggyEditorHandleBack?.()) {
+        return true;
+      }
+      if (dialogState) {
+        setDialogState(null);
+        return true;
+      }
+      if (contextTarget) {
+        setContextTarget(null);
+        return true;
+      }
+      if (compactMoreOpen) {
+        setCompactMoreOpen(false);
+        return true;
+      }
+      if (mobileMenuOpen) {
+        setMobileMenuOpen(false);
+        return true;
+      }
+      if (activeNoteId !== null) {
+        win.__puggyEditorFlushSave?.();
+        setActiveNoteId(null);
+        setSelectedItems([]);
+        setAnchorKey(null);
+        return true;
+      }
+      if (compactSearchOpen || searchQuery.trim().length > 0) {
+        setSearchQuery("");
+        setCompactSearchOpen(false);
+        return true;
+      }
+      if (selectedItems.length > 0) {
+        setSelectedItems([]);
+        setAnchorKey(null);
+        return true;
+      }
+      if (viewMode === "browse" && currentFolderId !== null) {
+        setCurrentFolderId(currentFolder?.parentId ?? null);
+        setSelectedItems([]);
+        setAnchorKey(null);
+        return true;
+      }
+      if (viewMode !== "browse") {
+        setViewMode("browse");
+        setCurrentFolderId(null);
+        setActiveTag(null);
+        setSelectedItems([]);
+        setAnchorKey(null);
+        return true;
+      }
+
+      const now = Date.now();
+      if (now - backPressAtRef.current < 2000) {
+        backPressAtRef.current = 0;
+        setBackExitToastVisible(false);
+        if (backToastTimerRef.current !== null) {
+          window.clearTimeout(backToastTimerRef.current);
+          backToastTimerRef.current = null;
+        }
+        return false;
+      }
+      backPressAtRef.current = now;
+      setBackExitToastVisible(true);
+      if (backToastTimerRef.current !== null) {
+        window.clearTimeout(backToastTimerRef.current);
+      }
+      backToastTimerRef.current = window.setTimeout(() => {
+        backToastTimerRef.current = null;
+        setBackExitToastVisible(false);
+      }, 2000);
+      return true;
+    };
+    return () => {
+      delete win.__puggyHandleBack;
+    };
+  }, [
+    activeNoteId,
+    compactMoreOpen,
+    compactSearchOpen,
+    contextTarget,
+    currentFolder,
+    currentFolderId,
+    dialogState,
+    mobileMenuOpen,
+    searchQuery,
+    selectedItems.length,
+    viewMode,
+  ]);
+
+  useEffect(() => {
     const resolveDropTarget = (
       x: number,
       y: number,
@@ -2130,101 +2246,146 @@ export function NotesWorkspace() {
         {/* Workspace top bar (hidden when editing a note so NoteEditor owns the single top bar) */}
         {!activeNote && (
           <header
-            className="theme-header no-print shrink-0 z-30 flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 sm:gap-2.5 sm:px-6 sm:py-2.5"
+            className="theme-header no-print shrink-0 z-30 flex flex-col gap-2 border-b px-3 py-2 sm:px-6 sm:py-2.5"
             style={{
               backgroundColor: "var(--bg-canvas)",
               borderColor: "var(--border-subtle)",
             }}
           >
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-initial sm:gap-2">
-              {sidebarToggleControl}
-
-              {/* Breadcrumb navigation */}
-            <nav aria-label="Folder path" className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
-              <button
-                type="button"
-                data-drop-folder-id={viewMode !== "trash" ? "__root__" : undefined}
-                onClick={(e) => {
-                  if (justDraggedRef.current) return;
-                  spawnClickRipple(e);
-                  if (viewMode === "trash") {
-                    setViewMode("trash");
-                  } else if (viewMode === "calendar") {
-                    setViewMode("calendar");
-                  } else {
-                    setViewMode("browse");
-                  }
-                  setCurrentFolderId(null);
-                  setActiveNoteId(null);
-                  setSelectedItems([]);
-                  setAnchorKey(null);
-                }}
-                className="ui-press ui-ripple-host flex min-h-[40px] min-w-0 items-center truncate rounded-md px-2 text-[14px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                style={{
-                  backgroundColor:
-                    activeDropTarget === "root" && draggedItem && canDropOnFolder(null)
-                      ? "var(--surface-selected)"
-                      : undefined,
-                  outline:
-                    activeDropTarget === "root" && draggedItem && canDropOnFolder(null)
-                      ? "2px solid var(--accent)"
-                      : draggedItem && canDropOnFolder(null)
-                        ? "1px dashed var(--accent)"
-                        : undefined,
-                }}
-              >
-                <span className="truncate">
-                  {viewMode === "favorites"
-                    ? "Favorites"
-                    : viewMode === "recent"
-                      ? "Recent"
-                      : viewMode === "calendar"
-                        ? "Calendar"
-                        : viewMode === "trash"
-                          ? "Trash"
-                          : viewMode === "tag" && activeTag
-                            ? `#${activeTag}`
-                            : "All Notes"}
-                </span>
-              </button>
-
-              {viewMode === "browse" &&
-                breadcrumbs.map((crumb) => (
-                  <div key={crumb.id} className="flex min-w-0 items-center gap-1">
-                    <ChevronRightGlyph
-                      size={14}
-                      className="shrink-0 text-[var(--text-secondary)]"
-                    />
+            <div className="flex w-full flex-nowrap items-center justify-between gap-2 sm:flex-wrap sm:gap-2.5">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-initial sm:gap-2">
+                {viewMode === "browse" && currentFolder ? (
+                  <>
                     <button
                       type="button"
-                      data-drop-folder-id={crumb.id}
-                      onClick={() => attemptOpenFolder(crumb)}
-                      className="flex min-h-[40px] max-w-[120px] items-center truncate rounded-md px-2 text-[14px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] sm:max-w-[160px]"
-                      style={{
-                        backgroundColor:
-                          activeDropTarget === crumb.id &&
-                          draggedItem &&
-                          canDropOnFolder(crumb.id)
-                            ? "var(--surface-selected)"
-                            : undefined,
-                        outline:
-                          activeDropTarget === crumb.id &&
-                          draggedItem &&
-                          canDropOnFolder(crumb.id)
-                            ? "2px solid var(--accent)"
-                            : draggedItem && canDropOnFolder(crumb.id)
-                              ? "1px dashed var(--accent)"
-                              : undefined,
+                      onClick={(e) => {
+                        spawnClickRipple(e);
+                        setCurrentFolderId(parentFolder ? parentFolder.id : null);
+                        setSelectedItems([]);
+                        setAnchorKey(null);
                       }}
+                      aria-label={parentFolder ? `Back to ${parentFolder.name}` : "Back to All Notes"}
+                      className="ui-press ui-ripple-host flex h-11 w-11 shrink-0 items-center justify-center rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)] sm:hidden"
+                      style={{ borderColor: "var(--border-subtle)" }}
                     >
-                      <span className="truncate">{crumb.name}</span>
+                      <ArrowLeftGlyph size={16} />
                     </button>
-                  </div>
-                ))}
-            </nav>
-          </div>
+                    <button
+                      ref={mobileMenuTriggerRef}
+                      type="button"
+                      onClick={(e) => {
+                        spawnClickRipple(e);
+                        setMobileMenuOpen(true);
+                      }}
+                      aria-label="Open folders menu"
+                      className="ui-press ui-ripple-host flex h-11 w-11 shrink-0 items-center justify-center rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)] sm:hidden"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    >
+                      <MenuGlyph size={16} />
+                    </button>
+                    <span className="hidden sm:contents">{sidebarToggleControl}</span>
+                  </>
+                ) : (
+                  sidebarToggleControl
+                )}
 
-          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5 sm:justify-start sm:gap-2">
+                {viewMode === "browse" && currentFolder && (
+                  <span className="min-w-0 flex-1 truncate px-1 text-[15px] font-semibold text-[var(--text-primary)] sm:hidden">
+                    {currentFolder.name}
+                  </span>
+                )}
+
+                {/* Breadcrumb navigation (full trail on sm+, root label on phone when not inside a subfolder) */}
+                <nav
+                  aria-label="Folder path"
+                  className={`${
+                    viewMode === "browse" && currentFolder ? "hidden sm:flex" : "flex"
+                  } min-w-0 flex-1 items-center gap-1 overflow-hidden`}
+                >
+                  <button
+                    type="button"
+                    data-drop-folder-id={viewMode !== "trash" ? "__root__" : undefined}
+                    onClick={(e) => {
+                      if (justDraggedRef.current) return;
+                      spawnClickRipple(e);
+                      if (viewMode === "trash") {
+                        setViewMode("trash");
+                      } else if (viewMode === "calendar") {
+                        setViewMode("calendar");
+                      } else {
+                        setViewMode("browse");
+                      }
+                      setCurrentFolderId(null);
+                      setActiveNoteId(null);
+                      setSelectedItems([]);
+                      setAnchorKey(null);
+                    }}
+                    className="ui-press ui-ripple-host flex min-h-[40px] min-w-0 items-center truncate rounded-md px-2 text-[14.5px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] sm:text-[14px]"
+                    style={{
+                      backgroundColor:
+                        activeDropTarget === "root" && draggedItem && canDropOnFolder(null)
+                          ? "var(--surface-selected)"
+                          : undefined,
+                      outline:
+                        activeDropTarget === "root" && draggedItem && canDropOnFolder(null)
+                          ? "2px solid var(--accent)"
+                          : draggedItem && canDropOnFolder(null)
+                            ? "1px dashed var(--accent)"
+                            : undefined,
+                    }}
+                  >
+                    <span className="truncate">
+                      {viewMode === "favorites"
+                        ? "Favorites"
+                        : viewMode === "recent"
+                          ? "Recent"
+                          : viewMode === "calendar"
+                            ? "Calendar"
+                            : viewMode === "trash"
+                              ? "Trash"
+                              : viewMode === "tag" && activeTag
+                                ? `#${activeTag}`
+                                : "All Notes"}
+                    </span>
+                  </button>
+
+                  {viewMode === "browse" &&
+                    breadcrumbs.map((crumb) => (
+                      <div key={crumb.id} className="flex min-w-0 items-center gap-1">
+                        <ChevronRightGlyph
+                          size={14}
+                          className="shrink-0 text-[var(--text-secondary)]"
+                        />
+                        <button
+                          type="button"
+                          data-drop-folder-id={crumb.id}
+                          onClick={() => attemptOpenFolder(crumb)}
+                          className="flex min-h-[40px] max-w-[120px] items-center truncate rounded-md px-2 text-[14px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] sm:max-w-[160px]"
+                          style={{
+                            backgroundColor:
+                              activeDropTarget === crumb.id &&
+                              draggedItem &&
+                              canDropOnFolder(crumb.id)
+                                ? "var(--surface-selected)"
+                                : undefined,
+                            outline:
+                              activeDropTarget === crumb.id &&
+                              draggedItem &&
+                              canDropOnFolder(crumb.id)
+                                ? "2px solid var(--accent)"
+                                : draggedItem && canDropOnFolder(crumb.id)
+                                  ? "1px dashed var(--accent)"
+                                  : undefined,
+                          }}
+                        >
+                          <span className="truncate">{crumb.name}</span>
+                        </button>
+                      </div>
+                    ))}
+                </nav>
+              </div>
+
+              <div className="flex shrink-0 items-center justify-end gap-1.5 sm:justify-start sm:gap-2">
             {focusTimer.isMidSession && (
               <button
                 type="button"
@@ -2339,15 +2500,14 @@ export function NotesWorkspace() {
                   );
                 }}
                 aria-label="New Note"
-                className="ui-press ui-ripple-host flex min-h-[44px] items-center gap-1.5 rounded-md px-3 text-[13.5px] font-semibold transition-colors sm:px-3.5"
+                className="ui-press ui-ripple-host hidden min-h-[44px] items-center gap-1.5 rounded-md px-3 text-[13.5px] font-semibold transition-colors sm:flex sm:px-3.5"
                 style={{
                   backgroundColor: "var(--accent)",
                   color: "var(--accent-fg)",
                 }}
               >
                 <PlusGlyph size={15} />
-                <span className="sm:hidden">New</span>
-                <span className="hidden sm:inline">New Note</span>
+                <span>New Note</span>
               </button>
             )}
 
@@ -2388,16 +2548,38 @@ export function NotesWorkspace() {
               </button>
 
               {compactMoreOpen && (
-                <div
-                  role="menu"
-                  aria-label="Workspace options"
-                  className="surface-pop theme-surface smooth-scroll-pane absolute right-0 top-[calc(100%+6px)] z-40 max-h-[82vh] w-[264px] max-w-[calc(100vw-24px)] overflow-y-auto border p-2"
-                  style={{
-                    borderColor: "var(--border-subtle)",
-                    backgroundColor: "var(--bg-elevated)",
-                    boxShadow: "0 14px 32px rgba(0,0,0,0.28)",
-                  }}
-                >
+                <>
+                  <div
+                    className="backdrop-fade fixed inset-0 z-40 bg-black/45 sm:hidden"
+                    aria-hidden="true"
+                    onClick={() => setCompactMoreOpen(false)}
+                  />
+                  <div
+                    role="menu"
+                    aria-label="Workspace options"
+                    className="surface-pop theme-surface smooth-scroll-pane fixed inset-x-3 bottom-3 z-50 max-h-[78dvh] overflow-y-auto rounded-xl border p-2.5 sm:absolute sm:inset-auto sm:right-0 sm:top-[calc(100%+6px)] sm:z-40 sm:max-h-[82vh] sm:w-[264px] sm:max-w-[calc(100vw-24px)] sm:p-2"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      backgroundColor: "var(--bg-elevated)",
+                      boxShadow: "0 14px 32px rgba(0,0,0,0.28)",
+                    }}
+                  >
+                    <div
+                      className="mb-2 flex items-center justify-between border-b px-1 pb-1.5 sm:hidden"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    >
+                      <span className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                        Workspace Options
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCompactMoreOpen(false)}
+                        aria-label="Close workspace options"
+                        className="flex h-9 w-9 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                      >
+                        <CloseGlyph size={15} />
+                      </button>
+                    </div>
                   {viewMode !== "calendar" && (
                     <div
                       className="mb-2 space-y-2 border-b pb-2 md:hidden"
@@ -2630,9 +2812,11 @@ export function NotesWorkspace() {
                       ))}
                     </div>
                   </div>
-                </div>
+                  </div>
+                </>
               )}
             </div>
+          </div>
           </div>
 
           {(compactSearchOpen || searchQuery.trim().length > 0) && (
@@ -2754,42 +2938,55 @@ export function NotesWorkspace() {
           >
             {selectedItems.length > 0 ? (
               <>
-                <div className="flex min-w-0 items-center gap-2.5">
-                  {selectedItems.length > 1 ? (
-                    <span className="text-[13.5px] font-semibold text-[var(--text-primary)]">
-                      {selectedItems.length} items selected
-                    </span>
-                  ) : selectedFolderObj ? (
-                    <>
-                      <FolderIcon
-                        size={18}
-                        empty={
-                          selectedFolderObj.noteCount === 0 &&
-                          selectedFolderObj.subfolderCount === 0
-                        }
-                        tabColor={selectedFolderObj.tabColor}
-                        selected
-                      />
-                      <span className="truncate text-[13.5px] font-semibold text-[var(--text-primary)]">
-                        {selectedFolderObj.name}
+                <div className="flex w-full min-w-0 items-center justify-between gap-2 sm:w-auto sm:justify-start sm:gap-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {selectedItems.length > 1 ? (
+                      <span className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                        {selectedItems.length} items selected
                       </span>
-                    </>
-                  ) : selectedNoteObj ? (
-                    <>
-                      <NoteIcon
-                        size={18}
-                        hasImages={selectedNoteObj.attachmentCount > 0}
-                        isFavorite={selectedNoteObj.isFavorite}
-                        selected
-                      />
-                      <span className="truncate text-[13.5px] font-semibold text-[var(--text-primary)]">
-                        {selectedNoteObj.title}
-                      </span>
-                    </>
-                  ) : null}
+                    ) : selectedFolderObj ? (
+                      <>
+                        <FolderIcon
+                          size={18}
+                          empty={
+                            selectedFolderObj.noteCount === 0 &&
+                            selectedFolderObj.subfolderCount === 0
+                          }
+                          tabColor={selectedFolderObj.tabColor}
+                          selected
+                        />
+                        <span className="truncate text-[13.5px] font-semibold text-[var(--text-primary)]">
+                          {selectedFolderObj.name}
+                        </span>
+                      </>
+                    ) : selectedNoteObj ? (
+                      <>
+                        <NoteIcon
+                          size={18}
+                          hasImages={selectedNoteObj.attachmentCount > 0}
+                          isFavorite={selectedNoteObj.isFavorite}
+                          selected
+                        />
+                        <span className="truncate text-[13.5px] font-semibold text-[var(--text-primary)]">
+                          {selectedNoteObj.title}
+                        </span>
+                      </>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedItems([]);
+                      setAnchorKey(null);
+                    }}
+                    aria-label="Clear selection"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] sm:hidden"
+                  >
+                    <CloseGlyph size={15} />
+                  </button>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex w-full flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:w-auto sm:flex-wrap sm:overflow-visible sm:pb-0 [&>button]:shrink-0 [&>button]:whitespace-nowrap [&>div]:shrink-0">
                   {viewMode === "trash" ? (
                     <>
                       <button
@@ -3204,7 +3401,12 @@ export function NotesWorkspace() {
                 onOpenNoteById={attemptOpenNoteById}
                 onCreateLinkedNote={handleCreateLinkedNote}
                 onNoteLockAction={handleNoteLockAction}
-                onBack={() => setActiveNoteId(null)}
+                onBack={() => {
+                  setActiveNoteId(null);
+                  setSelectedItems([]);
+                  setAnchorKey(null);
+                }}
+                onOpenMobileMenu={() => setMobileMenuOpen(true)}
                 onSaveNote={handleSaveNote}
                 onUploadAttachment={handleUploadAttachment}
                 onDeleteAttachment={handleDeleteAttachment}
@@ -3267,7 +3469,7 @@ export function NotesWorkspace() {
           ) : (
             <div
               key={`${viewMode}:${currentFolderId ?? "root"}:${activeTag ?? ""}`}
-              className="view-enter flex-1 px-3.5 py-4 sm:px-7 sm:py-6"
+              className="view-enter flex-1 px-3.5 pt-4 pb-24 sm:px-7 sm:py-6"
               onClick={(e) => {
                 if (e.target === e.currentTarget) {
                   setSelectedItems([]);
@@ -3788,6 +3990,43 @@ export function NotesWorkspace() {
       </div>
       </div>
       </div>
+
+      {!activeNote && viewMode !== "calendar" && viewMode !== "trash" && (
+        <button
+          type="button"
+          onClick={(e) => {
+            spawnClickRipple(e);
+            void handleCreateNote(
+              viewMode === "browse" ? currentFolderId : null
+            );
+          }}
+          aria-label="New Note"
+          className="no-print ui-press ui-ripple-host fixed right-4 bottom-4 z-30 flex h-14 items-center gap-2 rounded-full px-5 text-[14px] font-semibold shadow-lg sm:hidden"
+          style={{
+            backgroundColor: "var(--accent)",
+            color: "var(--accent-fg)",
+            boxShadow: "0 8px 24px rgba(0, 0, 0, 0.28)",
+          }}
+        >
+          <PlusGlyph size={17} />
+          <span>New Note</span>
+        </button>
+      )}
+
+      {backExitToastVisible && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="surface-pop no-print fixed bottom-6 left-1/2 z-[110] -translate-x-1/2 whitespace-nowrap rounded-full border px-4 py-2 text-[13px] font-medium shadow-xl"
+          style={{
+            backgroundColor: "var(--bg-elevated)",
+            borderColor: "var(--border-subtle)",
+            color: "var(--text-primary)",
+          }}
+        >
+          Press back again to exit
+        </div>
+      )}
     </>
   );
 }

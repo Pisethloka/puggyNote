@@ -1,6 +1,6 @@
 "use client";
 
-import { memo } from "react";
+import { memo, useRef } from "react";
 import type {
   FolderItem,
   LayoutMode,
@@ -96,6 +96,7 @@ function FileGridInner({
   onClearSearch,
 }: FileGridProps) {
   const isTrashView = viewMode === "trash";
+  const lastPointerTypeRef = useRef<string>("mouse");
 
   const isSelectedItem = (type: "folder" | "note", id: string) =>
     selectedItems.some((item) => item.type === type && item.id === id);
@@ -423,6 +424,7 @@ function FileGridInner({
               aria-pressed={isSelected}
               aria-label={`Folder ${folder.name}`}
               onPointerDown={(e) => {
+                lastPointerTypeRef.current = e.pointerType || "mouse";
                 if (isTrashView || e.button !== 0 || e.pointerType === "touch") return;
                 onStartPointerDrag(
                   makeDragPayload("folder", folder.id, folder.name),
@@ -432,6 +434,18 @@ function FileGridInner({
               }}
               onClick={(e) => {
                 e.stopPropagation();
+                if (
+                  (lastPointerTypeRef.current === "touch" ||
+                    lastPointerTypeRef.current === "pen") &&
+                  !isTrashView &&
+                  !multiSelectActive &&
+                  !e.ctrlKey &&
+                  !e.metaKey &&
+                  !e.shiftKey
+                ) {
+                  onOpenFolder(folder);
+                  return;
+                }
                 onSelectItem(
                   { type: "folder", id: folder.id },
                   { ctrlKey: e.ctrlKey || e.metaKey, shiftKey: e.shiftKey }
@@ -548,6 +562,7 @@ function FileGridInner({
                 note.isFavorite ? ", favorite" : ""
               }${note.attachmentCount > 0 ? ", has images" : ""}`}
               onPointerDown={(e) => {
+                lastPointerTypeRef.current = e.pointerType || "mouse";
                 if (isTrashView || e.button !== 0 || e.pointerType === "touch") return;
                 onStartPointerDrag(
                   makeDragPayload("note", note.id, note.title),
@@ -557,6 +572,18 @@ function FileGridInner({
               }}
               onClick={(e) => {
                 e.stopPropagation();
+                if (
+                  (lastPointerTypeRef.current === "touch" ||
+                    lastPointerTypeRef.current === "pen") &&
+                  !isTrashView &&
+                  !multiSelectActive &&
+                  !e.ctrlKey &&
+                  !e.metaKey &&
+                  !e.shiftKey
+                ) {
+                  onOpenNote(note);
+                  return;
+                }
                 onSelectItem(
                   { type: "note", id: note.id },
                   { ctrlKey: e.ctrlKey || e.metaKey, shiftKey: e.shiftKey }
@@ -682,7 +709,8 @@ function FileGridInner({
                   aria-pressed={isSelected}
                   aria-label={`Folder ${folder.name}`}
                   onPointerDown={(e) => {
-                    if (isTrashView || e.button !== 0) return;
+                    lastPointerTypeRef.current = e.pointerType || "mouse";
+                    if (isTrashView || e.button !== 0 || e.pointerType === "touch") return;
                     onStartPointerDrag(
                       makeDragPayload("folder", folder.id, folder.name),
                       e.clientX,
@@ -691,6 +719,18 @@ function FileGridInner({
                   }}
                   onClick={(e) => {
                     e.stopPropagation();
+                    if (
+                      (lastPointerTypeRef.current === "touch" ||
+                        lastPointerTypeRef.current === "pen") &&
+                      !isTrashView &&
+                      !multiSelectActive &&
+                      !e.ctrlKey &&
+                      !e.metaKey &&
+                      !e.shiftKey
+                    ) {
+                      onOpenFolder(folder);
+                      return;
+                    }
                     onSelectItem(
                       { type: "folder", id: folder.id },
                       { ctrlKey: e.ctrlKey || e.metaKey, shiftKey: e.shiftKey }
@@ -764,7 +804,7 @@ function FileGridInner({
                       coverStamp={folder.coverStamp}
                     />
                   </span>
-                  <span className="mt-1.5 w-full clamp-2 text-[13px] font-semibold leading-[1.3] text-[var(--text-primary)]">
+                  <span className="mt-1.5 w-full clamp-2 break-words text-[13px] font-semibold leading-[1.3] text-[var(--text-primary)]">
                     {folder.name}
                   </span>
                 </button>
@@ -803,7 +843,8 @@ function FileGridInner({
                     note.isFavorite ? ", favorite" : ""
                   }${note.attachmentCount > 0 ? ", has images" : ""}`}
                   onPointerDown={(e) => {
-                    if (isTrashView || e.button !== 0) return;
+                    lastPointerTypeRef.current = e.pointerType || "mouse";
+                    if (isTrashView || e.button !== 0 || e.pointerType === "touch") return;
                     onStartPointerDrag(
                       makeDragPayload("note", note.id, note.title),
                       e.clientX,
@@ -812,6 +853,18 @@ function FileGridInner({
                   }}
                   onClick={(e) => {
                     e.stopPropagation();
+                    if (
+                      (lastPointerTypeRef.current === "touch" ||
+                        lastPointerTypeRef.current === "pen") &&
+                      !isTrashView &&
+                      !multiSelectActive &&
+                      !e.ctrlKey &&
+                      !e.metaKey &&
+                      !e.shiftKey
+                    ) {
+                      onOpenNote(note);
+                      return;
+                    }
                     onSelectItem(
                       { type: "note", id: note.id },
                       { ctrlKey: e.ctrlKey || e.metaKey, shiftKey: e.shiftKey }
@@ -888,7 +941,7 @@ function FileGridInner({
                       coverStamp={note.coverStamp}
                     />
                   </span>
-                  <span className="mt-1.5 w-full clamp-2 text-[13px] font-semibold leading-[1.3] text-[var(--text-primary)]">
+                  <span className="mt-1.5 w-full clamp-2 break-words text-[13px] font-semibold leading-[1.3] text-[var(--text-primary)]">
                     {note.title}
                   </span>
                   {note.tags.length > 0 && (

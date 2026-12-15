@@ -126,6 +126,7 @@ interface NoteEditorProps {
   ) => Promise<void>;
   onNoteRestored: (restored: NoteItem) => void;
   sidebarToggle?: ReactNode;
+  onOpenMobileMenu?: () => void;
   theme?: ThemeId;
   onChangeTheme?: (theme: ThemeId) => void;
   onOpenShortcuts?: () => void;
@@ -339,6 +340,7 @@ function NoteEditorInner({
   onSaveAsTemplate,
   onNoteRestored,
   sidebarToggle,
+  onOpenMobileMenu,
   theme,
   onChangeTheme,
   onOpenShortcuts,
@@ -756,6 +758,85 @@ function NoteEditorInner({
     stepContentZoom,
     templateModalOpen,
     wikiTrigger,
+  ]);
+
+  useEffect(() => {
+    const win = window as Window & {
+      __puggyEditorFlushSave?: () => void;
+      __puggyEditorHandleBack?: () => boolean;
+    };
+    win.__puggyEditorFlushSave = () => {
+      void flushSave();
+    };
+    win.__puggyEditorHandleBack = () => {
+      if (lightboxAttachment) {
+        setLightboxAttachment(null);
+        return true;
+      }
+      if (pdfPreviewAttachment) {
+        setPdfPreviewAttachment(null);
+        return true;
+      }
+      if (flashcardsOpen) {
+        setFlashcardsOpen(false);
+        return true;
+      }
+      if (historyOpen) {
+        setHistoryOpen(false);
+        return true;
+      }
+      if (templateModalOpen) {
+        setTemplateModalOpen(false);
+        return true;
+      }
+      if (splitPickerOpen) {
+        setSplitPickerOpen(false);
+        return true;
+      }
+      if (compactNoteMenuOpen) {
+        setCompactNoteMenuOpen(false);
+        return true;
+      }
+      if (exportMenuOpen) {
+        setExportMenuOpen(false);
+        return true;
+      }
+      if (displayMenuOpen) {
+        setDisplayMenuOpen(false);
+        return true;
+      }
+      if (findOpen) {
+        setFindOpen(false);
+        return true;
+      }
+      if (outlineOpen) {
+        setOutlineOpen(false);
+        return true;
+      }
+      if (splitNoteId) {
+        setSplitNoteId(null);
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      delete win.__puggyEditorFlushSave;
+      delete win.__puggyEditorHandleBack;
+    };
+  }, [
+    compactNoteMenuOpen,
+    displayMenuOpen,
+    exportMenuOpen,
+    findOpen,
+    flashcardsOpen,
+    flushSave,
+    historyOpen,
+    lightboxAttachment,
+    outlineOpen,
+    pdfPreviewAttachment,
+    splitNoteId,
+    splitPickerOpen,
+    templateModalOpen,
   ]);
 
   const activePdfId = pdfPreviewAttachment?.id ?? null;
@@ -1730,11 +1811,11 @@ function NoteEditorInner({
     >
       {/* Unified Editor Top Bar */}
       <div
-        className="no-print flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 sm:px-6 sm:py-2.5"
+        className="no-print flex flex-nowrap items-center justify-between gap-2 border-b px-3 py-2 sm:flex-wrap sm:px-6 sm:py-2.5"
         style={{ borderColor: "var(--border-subtle)" }}
       >
         <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-          {sidebarToggle}
+          <span className="hidden sm:contents">{sidebarToggle}</span>
 
           <button
             type="button"
@@ -1897,67 +1978,87 @@ function NoteEditorInner({
             </button>
 
             {splitPickerOpen && (
-              <div
-                role="menu"
-                aria-label="Choose a note to open in Split-Note View"
-                className="surface-pop theme-surface absolute right-0 top-[calc(100%+6px)] z-40 w-72 max-w-[calc(100vw-24px)] border p-2"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  backgroundColor: "var(--bg-elevated)",
-                  boxShadow: "0 12px 30px rgba(0,0,0,0.22)",
-                }}
-              >
-                <label htmlFor="split-note-filter" className="sr-only">
-                  Filter notes for split view
-                </label>
-                <input
-                  ref={splitFilterInputRef}
-                  id="split-note-filter"
-                  name="splitNoteFilter"
-                  type="search"
-                  value={splitFilterQuery}
-                  onChange={(e) => setSplitFilterQuery(e.target.value)}
-                  placeholder="Pick a note to compare..."
-                  className="mb-2 h-9 w-full rounded border px-2.5 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
+              <>
+                <div
+                  className="backdrop-fade fixed inset-0 z-40 bg-black/45 sm:hidden"
+                  aria-hidden="true"
+                  onClick={() => setSplitPickerOpen(false)}
+                />
+                <div
+                  role="menu"
+                  aria-label="Choose a note to open in Split-Note View"
+                  className="surface-pop theme-surface fixed inset-x-3 bottom-3 z-50 border p-2.5 sm:absolute sm:inset-auto sm:right-0 sm:top-[calc(100%+6px)] sm:z-40 sm:w-72 sm:max-w-[calc(100vw-24px)] sm:p-2"
                   style={{
                     borderColor: "var(--border-subtle)",
-                    backgroundColor: "var(--bg-canvas)",
+                    backgroundColor: "var(--bg-elevated)",
+                    boxShadow: "0 12px 30px rgba(0,0,0,0.22)",
                   }}
-                />
-                <div className="smooth-scroll-pane max-h-60 space-y-0.5 overflow-y-auto">
-                  {splitCandidateNotes.length === 0 ? (
-                    <p className="px-2 py-3 text-center text-[12px] text-[var(--text-secondary)]">
-                      No other matching notes.
-                    </p>
-                  ) : (
-                    splitCandidateNotes.map((candidate) => {
-                      const folderLabel = candidate.folderId
-                        ? folders.find((f) => f.id === candidate.folderId)?.name ?? null
-                        : null;
-                      return (
-                        <button
-                          key={candidate.id}
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setPdfPreviewAttachment(null);
-                            setSplitNoteId(candidate.id);
-                            setSplitPickerOpen(false);
-                          }}
-                          className="flex min-h-[36px] w-full items-center justify-between gap-2 rounded px-2 py-1 text-left transition-colors hover:bg-[var(--surface-hover)]"
-                        >
-                          <span className="truncate text-[12.5px] font-medium text-[var(--text-primary)]">
-                            {candidate.title}
-                          </span>
-                          <span className="shrink-0 text-[11px] text-[var(--text-secondary)]">
-                            {folderLabel ?? "All Notes"}
-                          </span>
-                        </button>
-                      );
-                    })
-                  )}
+                >
+                  <div className="mb-2 flex items-center justify-between sm:hidden">
+                    <span className="text-[12px] font-semibold uppercase tracking-[0.05em] text-[var(--text-secondary)]">
+                      Split-Note View
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSplitPickerOpen(false)}
+                      aria-label="Close split view menu"
+                      className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    >
+                      <CloseGlyph size={14} />
+                    </button>
+                  </div>
+                  <label htmlFor="split-note-filter" className="sr-only">
+                    Filter notes for split view
+                  </label>
+                  <input
+                    ref={splitFilterInputRef}
+                    id="split-note-filter"
+                    name="splitNoteFilter"
+                    type="search"
+                    value={splitFilterQuery}
+                    onChange={(e) => setSplitFilterQuery(e.target.value)}
+                    placeholder="Pick a note to compare..."
+                    className="mb-2 h-9 w-full rounded border px-2.5 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      backgroundColor: "var(--bg-canvas)",
+                    }}
+                  />
+                  <div className="smooth-scroll-pane max-h-60 space-y-0.5 overflow-y-auto">
+                    {splitCandidateNotes.length === 0 ? (
+                      <p className="px-2 py-3 text-center text-[12px] text-[var(--text-secondary)]">
+                        No other matching notes.
+                      </p>
+                    ) : (
+                      splitCandidateNotes.map((candidate) => {
+                        const folderLabel = candidate.folderId
+                          ? folders.find((f) => f.id === candidate.folderId)?.name ?? null
+                          : null;
+                        return (
+                          <button
+                            key={candidate.id}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setPdfPreviewAttachment(null);
+                              setSplitNoteId(candidate.id);
+                              setSplitPickerOpen(false);
+                            }}
+                            className="flex min-h-[36px] w-full items-center justify-between gap-2 rounded px-2 py-1 text-left transition-colors hover:bg-[var(--surface-hover)]"
+                          >
+                            <span className="truncate text-[12.5px] font-medium text-[var(--text-primary)]">
+                              {candidate.title}
+                            </span>
+                            <span className="shrink-0 text-[11px] text-[var(--text-secondary)]">
+                              {folderLabel ?? "All Notes"}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
-              </div>
+              </>
             )}
           </div>
 
@@ -1992,7 +2093,7 @@ function NoteEditorInner({
             />
           </button>
 
-          <div ref={exportMenuRef} className="relative">
+          <div ref={exportMenuRef} className="relative hidden sm:block">
             <button
               ref={exportTriggerRef}
               type="button"
@@ -2160,17 +2261,68 @@ function NoteEditorInner({
             </button>
 
             {compactNoteMenuOpen && (
-              <div
-                role="menu"
-                aria-label="More note actions"
-                className="surface-pop theme-surface smooth-scroll-pane absolute right-0 top-[calc(100%+6px)] z-40 max-h-[80vh] w-[252px] max-w-[calc(100vw-24px)] overflow-y-auto border p-1.5"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  backgroundColor: "var(--bg-elevated)",
-                  boxShadow: "0 14px 32px rgba(0,0,0,0.28)",
-                }}
-              >
-                <button
+              <>
+                <div
+                  className="backdrop-fade fixed inset-0 z-40 bg-black/45 sm:hidden"
+                  aria-hidden="true"
+                  onClick={() => setCompactNoteMenuOpen(false)}
+                />
+                <div
+                  role="menu"
+                  aria-label="More note actions"
+                  className="surface-pop theme-surface smooth-scroll-pane fixed inset-x-3 bottom-3 z-50 max-h-[78dvh] overflow-y-auto rounded-xl border p-2 sm:absolute sm:inset-auto sm:right-0 sm:top-[calc(100%+6px)] sm:z-40 sm:max-h-[80vh] sm:w-[252px] sm:max-w-[calc(100vw-24px)] sm:p-1.5"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-elevated)",
+                    boxShadow: "0 14px 32px rgba(0,0,0,0.28)",
+                  }}
+                >
+                  <div
+                    className="mb-1.5 flex items-center justify-between border-b px-1.5 pb-1.5 sm:hidden"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    <span className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                      Note Options
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setCompactNoteMenuOpen(false)}
+                      aria-label="Close note options"
+                      className="flex h-9 w-9 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    >
+                      <CloseGlyph size={15} />
+                    </button>
+                  </div>
+
+                  {onOpenMobileMenu && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setCompactNoteMenuOpen(false);
+                        onOpenMobileMenu();
+                      }}
+                      className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] sm:hidden"
+                    >
+                      <AllNotesGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                      <span>Open Sidebar &amp; Folders</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setCompactNoteMenuOpen(false);
+                      void handleExportSaveAs();
+                    }}
+                    className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] sm:hidden"
+                  >
+                    <DownloadGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                    <span>Export .md</span>
+                  </button>
+
+                  <button
                   type="button"
                   role="menuitem"
                   onClick={() => {
@@ -2531,6 +2683,7 @@ function NoteEditorInner({
                   <span>Move to Trash</span>
                 </button>
               </div>
+              </>
             )}
           </div>
         </div>

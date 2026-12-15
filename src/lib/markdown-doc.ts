@@ -324,6 +324,23 @@ export function markdownToTiptapHtml(markdown: string): string {
 
     if (trimmed.startsWith("```")) {
       const rawLang = trimmed.slice(3).trim();
+      const lowerRawLang = rawLang.toLowerCase();
+      if (lowerRawLang === "sketch") {
+        const sketchLines: string[] = [];
+        i += 1;
+        while (i < lines.length && !lines[i].trim().startsWith("```")) {
+          sketchLines.push(lines[i]);
+          i += 1;
+        }
+        if (i < lines.length && lines[i].trim().startsWith("```")) {
+          i += 1;
+        }
+        const payload = sketchLines.join("\n").trim();
+        blocks.push(
+          `<div data-sketch-block="true" data-sketch="${escapeAttr(payload)}"></div>`
+        );
+        continue;
+      }
       const normalizedLang = normalizeCodeLanguage(rawLang);
       const langAttr = normalizedLang || rawLang.replace(/[^a-zA-Z0-9_-]/g, "");
       const codeLines: string[] = [];
@@ -651,6 +668,10 @@ function serializeBlockNode(node: JSONContent): string {
     case "mathBlock": {
       const latex = String(node.attrs?.latex ?? "").trim();
       return `$$\n${latex}\n$$`;
+    }
+    case "sketchBlock": {
+      const payload = String(node.attrs?.data ?? "").trim();
+      return `\`\`\`sketch\n${payload}\n\`\`\``;
     }
     case "bulletList":
       return serializeListNode(node, "bullet", 0).join("\n");

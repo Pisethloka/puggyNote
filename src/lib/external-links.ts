@@ -2,6 +2,7 @@ import { sanitizeLinkHref } from "@/lib/markdown";
 
 interface DesktopWindow extends Window {
   __PERSONAL_NOTES_DESKTOP__?: boolean;
+  __PERSONAL_NOTES_MOBILE__?: boolean;
 }
 
 /**
@@ -15,7 +16,8 @@ export async function openExternalUrl(rawUrl: string): Promise<boolean> {
 
   if (
     typeof window !== "undefined" &&
-    (window as DesktopWindow).__PERSONAL_NOTES_DESKTOP__
+    (window as DesktopWindow).__PERSONAL_NOTES_DESKTOP__ &&
+    !(window as DesktopWindow).__PERSONAL_NOTES_MOBILE__
   ) {
     try {
       const res = await fetch("/api/internal/open-url", {
