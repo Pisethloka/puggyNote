@@ -8,6 +8,7 @@ type WindowAction =
   | "medium"
   | "minimize"
   | "toggle-maximize"
+  | "toggle-always-on-top"
   | "close"
   | "start-drag";
 
@@ -79,6 +80,27 @@ function CloseWindowGlyph() {
   );
 }
 
+function PinWindowGlyph({ pinned }: { pinned: boolean }) {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      fill="none"
+      aria-hidden="true"
+      className={`transition-transform duration-150 ${pinned ? "rotate-0" : "rotate-45"}`}
+    >
+      <path
+        d="M4.2 1.8h3.6l-.5 2.7 1.7 1.4v.9H6.5v3.4h-1V6.8H3v-.9l1.7-1.4-.5-2.7Z"
+        fill={pinned ? "currentColor" : "none"}
+        stroke="currentColor"
+        strokeWidth="1.15"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function DesktopTitlebar() {
   const isDesktop = useSyncExternalStore(
     emptySubscribe,
@@ -86,14 +108,21 @@ export function DesktopTitlebar() {
     () => false
   );
   const [isMaximized, setIsMaximized] = useState(false);
+  const [alwaysOnTop, setAlwaysOnTop] = useState(false);
 
   const syncWindowState = useCallback(async (signal?: AbortSignal) => {
     try {
       const res = await fetch("/api/internal/window/state", { signal });
       if (!res.ok) return;
-      const data = (await res.json()) as { maximized?: boolean };
+      const data = (await res.json()) as {
+        maximized?: boolean;
+        alwaysOnTop?: boolean;
+      };
       if (typeof data.maximized === "boolean") {
         setIsMaximized(data.maximized);
+      }
+      if (typeof data.alwaysOnTop === "boolean") {
+        setAlwaysOnTop(data.alwaysOnTop);
       }
     } catch {
       // Ignore transient abort or standalone preview server misses.
@@ -137,11 +166,19 @@ export function DesktopTitlebar() {
         body: JSON.stringify({ action }),
       });
       if (!res.ok) return;
-      const data = (await res.json()) as { maximized?: boolean };
+      const data = (await res.json()) as {
+        maximized?: boolean;
+        alwaysOnTop?: boolean;
+      };
       if (action === "medium") {
         setIsMaximized(false);
       } else if (typeof data.maximized === "boolean") {
         setIsMaximized(data.maximized);
+      }
+      if (typeof data.alwaysOnTop === "boolean") {
+        setAlwaysOnTop(data.alwaysOnTop);
+      } else if (action === "toggle-always-on-top") {
+        setAlwaysOnTop((prev) => !prev);
       }
     } catch {
       // Ignore when running outside the desktop shell.
@@ -188,6 +225,36 @@ export function DesktopTitlebar() {
       />
 
       <div className="flex h-full shrink-0 items-center">
+        <button
+          type="button"
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={() => {
+            void sendWindowAction("toggle-always-on-top");
+          }}
+          aria-pressed={alwaysOnTop}
+          aria-label={
+            alwaysOnTop ? "Unpin window from top" : "Pin window always on top"
+          }
+          title={
+            alwaysOnTop
+              ? "Pinned on top (click to unpin)"
+              : "Keep window always on top"
+          }
+          className="ui-press flex h-full w-10 items-center justify-center transition-colors hover:bg-[var(--surface-hover)]"
+          style={{
+            backgroundColor: alwaysOnTop ? "var(--surface-selected)" : undefined,
+            color: alwaysOnTop ? "var(--accent)" : "var(--text-secondary)",
+          }}
+        >
+          <PinWindowGlyph pinned={alwaysOnTop} />
+        </button>
+
+        <span
+          aria-hidden="true"
+          className="h-3.5 w-px shrink-0"
+          style={{ backgroundColor: "var(--border-subtle)" }}
+        />
+
         <button
           type="button"
           onMouseDown={(e) => e.stopPropagation()}

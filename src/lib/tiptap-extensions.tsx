@@ -812,6 +812,8 @@ function DocumentImageView({
         ref={imgRef}
         src={src}
         alt={alt}
+        loading="lazy"
+        decoding="async"
         width={displayedWidth ?? undefined}
         onDoubleClick={() => onOpenLightbox?.(src, alt)}
         className="max-h-[560px] max-w-full rounded-md border object-contain transition-shadow"

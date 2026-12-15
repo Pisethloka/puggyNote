@@ -13,7 +13,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
 const MAX_BACKUP_BYTES: usize = 50 * 1024 * 1024;
-const MAX_AUTO_BACKUPS: usize = 3;
+const MAX_AUTO_BACKUPS: usize = 2;
 
 fn is_already_compressed_ext(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
@@ -1759,6 +1759,69 @@ impl DbState {
         Ok(true)
     }
 
+    pub fn shrink_memory(&self) {
+        let _ = self.with_conn(|conn| {
+            let _ = conn.execute_batch(
+                "PRAGMA wal_checkpoint(PASSIVE);
+                 PRAGMA shrink_memory;",
+            );
+            Ok(())
+        });
+    }
+
+    pub fn prune_orphan_uploads(&self, min_age_secs: u64) -> usize {
+        let referenced: HashSet<String> = match self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT stored_name FROM attachments")
+                .map_err(|e| DbError::Internal(e.to_string()))?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(|e| DbError::Internal(e.to_string()))?;
+            let mut names = HashSet::new();
+            for item in rows.flatten() {
+                names.insert(item);
+            }
+            Ok(names)
+        }) {
+            Ok(set) => set,
+            Err(_) => return 0,
+        };
+
+        let Ok(entries) = fs::read_dir(&self.uploads_dir) else {
+            return 0;
+        };
+        let now = std::time::SystemTime::now();
+        let min_age = std::time::Duration::from_secs(min_age_secs);
+        let mut removed = 0;
+
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let file_name = entry.file_name().to_string_lossy().into_owned();
+            if referenced.contains(&file_name) {
+                continue;
+            }
+            if min_age_secs > 0 {
+                let stale = entry
+                    .metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|mtime| now.duration_since(mtime).ok())
+                    .map(|age| age >= min_age)
+                    .unwrap_or(false);
+                if !stale {
+                    continue;
+                }
+            }
+            if fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
+        }
+        removed
+    }
+
     pub fn compact_for_shutdown(&self) {
         let _ = self.with_conn(|conn| {
             let _ = conn.execute_batch(
@@ -3029,7 +3092,8 @@ fn initialize_schema(conn: &mut Connection) -> Result<(), DbError> {
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
          PRAGMA journal_mode = WAL;
-         PRAGMA cache_size = -1024;
+         PRAGMA journal_size_limit = 524288;
+         PRAGMA cache_size = -512;
          PRAGMA temp_store = MEMORY;
          PRAGMA mmap_size = 0;
          PRAGMA auto_vacuum = INCREMENTAL;
@@ -4266,14 +4330,14 @@ mod tests {
         assert_eq!(ws.templates[0].name, "Daily Standup");
         assert!(db.delete_template(&tpl.id).expect("delete template"));
 
-        // Auto backups: rolling cap 3 & restore
-        for _ in 0..5 {
+        // Auto backups: rolling cap 2 & restore
+        for _ in 0..4 {
             db.create_auto_backup().expect("create auto backup");
         }
         let backups = db.list_auto_backups().expect("list auto backups");
-        assert_eq!(backups.len(), 3);
+        assert_eq!(backups.len(), 2);
         let ensured = db.ensure_auto_backup(60).expect("ensure skipped");
-        assert_eq!(ensured.len(), 3);
+        assert_eq!(ensured.len(), 2);
         assert_eq!(ensured[0].filename, backups[0].filename);
         let ws_after = db
             .restore_auto_backup(&backups[0].filename)
@@ -4462,5 +4526,37 @@ mod tests {
         assert_eq!(resolve_preferred_appdata_dir(&root), modern);
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn prune_orphan_uploads_removes_only_unreferenced_stale_files() {
+        let (db, dir) = temp_db();
+        let note = db
+            .create_note(Some("Assets"), Some("hello"), None, false, false, None, None)
+            .expect("create note");
+        let att = db
+            .add_attachment(&note.id, b"%PDF-1.4\n%%EOF", "keep.pdf", "application/pdf", None, None)
+            .expect("add attachment");
+
+        let orphan = db.uploads_dir.join("orphan-file.png");
+        fs::write(&orphan, b"stale-bytes").expect("write orphan");
+
+        // Protected when min_age_secs is large and file was just created
+        assert_eq!(db.prune_orphan_uploads(3600), 0);
+        assert!(orphan.exists());
+
+        // Removed when min_age_secs is 0 while real attachment remains untouched
+        assert_eq!(db.prune_orphan_uploads(0), 1);
+        assert!(!orphan.exists());
+        let stored_files: Vec<_> = fs::read_dir(&db.uploads_dir)
+            .expect("read uploads")
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        assert_eq!(stored_files.len(), 1);
+        assert!(db.get_attachment_with_path(&att.id).expect("get att").is_some());
+
+        db.shrink_memory();
+        let _ = fs::remove_dir_all(dir);
     }
 }

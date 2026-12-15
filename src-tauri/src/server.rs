@@ -16,6 +16,12 @@ mod embedded {
     include!(concat!(env!("OUT_DIR"), "/embedded_assets.rs"));
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WindowControlState {
+    pub maximized: bool,
+    pub always_on_top: bool,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub db: DbState,
@@ -23,7 +29,8 @@ pub struct AppState {
     pub on_ready: Option<Arc<dyn Fn() + Send + Sync>>,
     pub pick_save_path: Option<Arc<dyn Fn(&str) -> Option<std::path::PathBuf> + Send + Sync>>,
     pub on_open_url: Option<Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>>,
-    pub on_window_action: Option<Arc<dyn Fn(&str) -> Result<bool, String> + Send + Sync>>,
+    pub on_window_action:
+        Option<Arc<dyn Fn(&str) -> Result<WindowControlState, String> + Send + Sync>>,
 }
 
 #[derive(Deserialize)]
@@ -224,7 +231,8 @@ pub fn build_router_with_callbacks(
     on_ready: Option<Arc<dyn Fn() + Send + Sync>>,
     pick_save_path: Option<Arc<dyn Fn(&str) -> Option<std::path::PathBuf> + Send + Sync>>,
     on_open_url: Option<Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>>,
-    on_window_action: Option<Arc<dyn Fn(&str) -> Result<bool, String> + Send + Sync>>,
+    on_window_action:
+        Option<Arc<dyn Fn(&str) -> Result<WindowControlState, String> + Send + Sync>>,
 ) -> Router {
     let state = AppState {
         db,
@@ -366,16 +374,28 @@ async fn open_external_url(
 fn is_allowed_window_action(action: &str) -> bool {
     matches!(
         action,
-        "medium" | "minimize" | "toggle-maximize" | "close" | "start-drag"
+        "medium"
+            | "minimize"
+            | "toggle-maximize"
+            | "toggle-always-on-top"
+            | "close"
+            | "start-drag"
     )
 }
 
 async fn get_window_state_route(State(state): State<AppState>) -> Response {
-    let maximized = match state.on_window_action {
-        Some(ref cb) => cb("state").unwrap_or(false),
-        None => false,
+    let win_state = match state.on_window_action {
+        Some(ref cb) => cb("state").unwrap_or_default(),
+        None => WindowControlState::default(),
     };
-    (StatusCode::OK, Json(json!({ "maximized": maximized }))).into_response()
+    (
+        StatusCode::OK,
+        Json(json!({
+            "maximized": win_state.maximized,
+            "alwaysOnTop": win_state.always_on_top,
+        })),
+    )
+        .into_response()
 }
 
 async fn window_action_route(
@@ -390,9 +410,9 @@ async fn window_action_route(
         )
             .into_response();
     }
-    let maximized = if let Some(ref cb) = state.on_window_action {
+    let win_state = if let Some(ref cb) = state.on_window_action {
         match cb(action) {
-            Ok(is_max) => is_max,
+            Ok(next) => next,
             Err(err) => {
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -402,11 +422,15 @@ async fn window_action_route(
             }
         }
     } else {
-        false
+        WindowControlState::default()
     };
     (
         StatusCode::OK,
-        Json(json!({ "ok": true, "maximized": maximized })),
+        Json(json!({
+            "ok": true,
+            "maximized": win_state.maximized,
+            "alwaysOnTop": win_state.always_on_top,
+        })),
     )
         .into_response()
 }
@@ -2489,10 +2513,19 @@ mod tests {
         let db = DbState::open(&dir).expect("open db");
         let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let calls_clone = std::sync::Arc::clone(&calls);
-        let action_cb: Arc<dyn Fn(&str) -> Result<bool, String> + Send + Sync> =
+        let pinned = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let pinned_clone = std::sync::Arc::clone(&pinned);
+        let action_cb: Arc<dyn Fn(&str) -> Result<WindowControlState, String> + Send + Sync> =
             Arc::new(move |action: &str| {
                 calls_clone.lock().unwrap().push(action.to_string());
-                Ok(action == "toggle-maximize")
+                if action == "toggle-always-on-top" {
+                    let prev = pinned_clone.load(std::sync::atomic::Ordering::SeqCst);
+                    pinned_clone.store(!prev, std::sync::atomic::Ordering::SeqCst);
+                }
+                Ok(WindowControlState {
+                    maximized: action == "toggle-maximize",
+                    always_on_top: pinned_clone.load(std::sync::atomic::Ordering::SeqCst),
+                })
             });
         let app = build_router_with_callbacks(db, None, None, None, None, Some(action_cb));
 
@@ -2512,8 +2545,16 @@ mod tests {
             serde_json::from_slice(&to_bytes(state_res.into_body(), 1024 * 1024).await.unwrap())
                 .unwrap();
         assert_eq!(state_json["maximized"], json!(false));
+        assert_eq!(state_json["alwaysOnTop"], json!(false));
 
-        for action in ["medium", "toggle-maximize", "minimize", "start-drag", "close"] {
+        for action in [
+            "medium",
+            "toggle-maximize",
+            "toggle-always-on-top",
+            "minimize",
+            "start-drag",
+            "close",
+        ] {
             let res = app
                 .clone()
                 .oneshot(
@@ -2532,6 +2573,13 @@ mod tests {
                     .unwrap();
             assert_eq!(body["ok"], json!(true));
             assert_eq!(body["maximized"], json!(action == "toggle-maximize"));
+            assert_eq!(
+                body["alwaysOnTop"],
+                json!(matches!(
+                    action,
+                    "toggle-always-on-top" | "minimize" | "start-drag" | "close"
+                ))
+            );
         }
 
         let bad_res = app
@@ -2553,6 +2601,7 @@ mod tests {
                 "state".to_string(),
                 "medium".to_string(),
                 "toggle-maximize".to_string(),
+                "toggle-always-on-top".to_string(),
                 "minimize".to_string(),
                 "start-drag".to_string(),
                 "close".to_string(),

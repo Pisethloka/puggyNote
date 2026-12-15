@@ -244,6 +244,75 @@ function readImageDimensions(
   });
 }
 
+const MAX_IMAGE_UPLOAD_EDGE = 1920;
+const OPTIMIZE_IMAGE_MIN_BYTES = 160 * 1024;
+
+function replaceExtensionWithWebp(name: string): string {
+  const clean = name.trim() || "image";
+  const dotIdx = clean.lastIndexOf(".");
+  const base = dotIdx > 0 ? clean.slice(0, dotIdx) : clean;
+  return `${base}.webp`;
+}
+
+async function prepareImageUpload(
+  file: File
+): Promise<{ file: File; width: number | null; height: number | null }> {
+  const { width, height } = await readImageDimensions(file);
+  const lowerType = file.type.toLowerCase();
+  const compressible =
+    lowerType === "image/png" ||
+    lowerType === "image/jpeg" ||
+    lowerType === "image/jpg" ||
+    lowerType === "image/bmp";
+  if (!compressible || !width || !height) {
+    return { file, width, height };
+  }
+
+  const maxEdge = Math.max(width, height);
+  const needsResize = maxEdge > MAX_IMAGE_UPLOAD_EDGE;
+  const needsCompress = file.size > OPTIMIZE_IMAGE_MIN_BYTES || needsResize;
+  if (!needsCompress) {
+    return { file, width, height };
+  }
+
+  const scale = needsResize ? MAX_IMAGE_UPLOAD_EDGE / maxEdge : 1;
+  const targetW = Math.max(1, Math.round(width * scale));
+  const targetH = Math.max(1, Math.round(height * scale));
+  const objectUrl = URL.createObjectURL(file);
+
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("decode failed"));
+      el.src = objectUrl;
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      return { file, width, height };
+    }
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+    const webpBlob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((blob) => resolve(blob), "image/webp", 0.85);
+    });
+    if (webpBlob && (webpBlob.size < file.size || needsResize)) {
+      const nextFile = new File([webpBlob], replaceExtensionWithWebp(file.name), {
+        type: "image/webp",
+        lastModified: file.lastModified,
+      });
+      return { file: nextFile, width: targetW, height: targetH };
+    }
+    return { file, width, height };
+  } catch {
+    return { file, width, height };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 const LazyRichDocumentEditor = lazy(() =>
   import("@/components/RichDocumentEditor").then((m) => ({
     default: m.RichDocumentEditor,
@@ -1144,10 +1213,13 @@ function NoteEditorInner({
           const resolvedMeta = resolveAllowedAttachment(file.name, file.type);
           const treatAsImage =
             resolvedMeta !== null && isImageMime(resolvedMeta.mimeType);
-          const dimensions = treatAsImage
-            ? await readImageDimensions(file)
-            : { width: null, height: null };
-          const att = await onUploadAttachment(note.id, file, dimensions);
+          const prepared = treatAsImage
+            ? await prepareImageUpload(file)
+            : { file, width: null, height: null };
+          const att = await onUploadAttachment(note.id, prepared.file, {
+            width: prepared.width,
+            height: prepared.height,
+          });
           if (rawMarkdownMode) {
             const snippet = isImageMime(att.mimeType)
               ? `\n![${att.filename || "image"}](${att.url})\n`

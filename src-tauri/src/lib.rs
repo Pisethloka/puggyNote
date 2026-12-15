@@ -223,6 +223,8 @@ struct WindowState {
     x: Option<f64>,
     y: Option<f64>,
     maximized: bool,
+    #[serde(default)]
+    always_on_top: bool,
 }
 
 impl Default for WindowState {
@@ -233,6 +235,7 @@ impl Default for WindowState {
             x: None,
             y: None,
             maximized: false,
+            always_on_top: false,
         }
     }
 }
@@ -314,6 +317,7 @@ fn normalize_window_state(parsed: WindowState) -> WindowState {
             x: None,
             y: None,
             maximized: false,
+            always_on_top: parsed.always_on_top,
         };
     }
 
@@ -340,6 +344,7 @@ fn normalize_window_state(parsed: WindowState) -> WindowState {
         x,
         y,
         maximized: parsed.maximized,
+        always_on_top: parsed.always_on_top,
     }
 }
 
@@ -357,6 +362,7 @@ fn compute_next_window_state(
     prev: &WindowState,
     maximized: bool,
     minimized: bool,
+    always_on_top: bool,
     logical_width: f64,
     logical_height: f64,
     pos_x: Option<f64>,
@@ -373,6 +379,7 @@ fn compute_next_window_state(
             x: prev.x,
             y: prev.y,
             maximized: true,
+            always_on_top,
         });
     }
 
@@ -386,6 +393,7 @@ fn compute_next_window_state(
         x: pos_x.or(prev.x),
         y: pos_y.or(prev.y),
         maximized: false,
+        always_on_top,
     }))
 }
 
@@ -395,6 +403,7 @@ fn save_window_state(
     state_lock: &Mutex<WindowState>,
     last_flush_lock: &Mutex<Option<std::time::Instant>>,
     save_ready: &AtomicBool,
+    always_on_top_flag: &AtomicBool,
     write_now: bool,
 ) {
     if !save_ready.load(Ordering::SeqCst) {
@@ -403,6 +412,7 @@ fn save_window_state(
 
     let minimized = window.is_minimized().unwrap_or(false);
     let maximized = window.is_maximized().unwrap_or(false);
+    let always_on_top = always_on_top_flag.load(Ordering::SeqCst);
     let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
     let Ok(size) = window.inner_size() else {
         return;
@@ -429,6 +439,7 @@ fn save_window_state(
         &guard,
         maximized,
         minimized,
+        always_on_top,
         logical_width,
         logical_height,
         pos_x,
@@ -534,9 +545,12 @@ pub fn run() {
         .setup(move |app| {
             let initial_bounds = load_window_state(&window_state_file);
             let initial_maximized = initial_bounds.maximized;
+            let initial_always_on_top = initial_bounds.always_on_top;
             let live_window_state = Arc::new(Mutex::new(initial_bounds.clone()));
             let last_window_flush = Arc::new(Mutex::new(None::<std::time::Instant>));
+            let last_memory_trim = Arc::new(Mutex::new(None::<std::time::Instant>));
             let save_ready = Arc::new(AtomicBool::new(false));
+            let always_on_top_flag = Arc::new(AtomicBool::new(initial_always_on_top));
 
             let window_slot: Arc<std::sync::OnceLock<tauri::WebviewWindow>> =
                 Arc::new(std::sync::OnceLock::new());
@@ -595,82 +609,126 @@ pub fn run() {
             let action_state_lock = Arc::clone(&live_window_state);
             let action_flush_lock = Arc::clone(&last_window_flush);
             let action_save_ready = Arc::clone(&save_ready);
-            let window_action_cb: Arc<dyn Fn(&str) -> Result<bool, String> + Send + Sync> =
-                Arc::new(move |action: &str| {
-                    let Some(w) = action_slot.get() else {
-                        return Ok(false);
-                    };
-                    match action {
-                        "state" => Ok(w.is_maximized().unwrap_or(false)),
-                        "medium" => {
-                            resize_window_to_medium(w)?;
+            let action_pin_flag = Arc::clone(&always_on_top_flag);
+            let window_action_cb: Arc<
+                dyn Fn(&str) -> Result<server::WindowControlState, String> + Send + Sync,
+            > = Arc::new(move |action: &str| {
+                let Some(w) = action_slot.get() else {
+                    return Ok(server::WindowControlState {
+                        maximized: false,
+                        always_on_top: action_pin_flag.load(Ordering::SeqCst),
+                    });
+                };
+                match action {
+                    "state" => Ok(server::WindowControlState {
+                        maximized: w.is_maximized().unwrap_or(false),
+                        always_on_top: action_pin_flag.load(Ordering::SeqCst),
+                    }),
+                    "medium" => {
+                        resize_window_to_medium(w)?;
+                        save_window_state(
+                            &action_state_path,
+                            w,
+                            &action_state_lock,
+                            &action_flush_lock,
+                            &action_save_ready,
+                            &action_pin_flag,
+                            true,
+                        );
+                        Ok(server::WindowControlState {
+                            maximized: false,
+                            always_on_top: action_pin_flag.load(Ordering::SeqCst),
+                        })
+                    }
+                    "toggle-always-on-top" => {
+                        let next_pinned = !action_pin_flag.load(Ordering::SeqCst);
+                        w.set_always_on_top(next_pinned)
+                            .map_err(|e| format!("Failed to update always-on-top state: {e}"))?;
+                        action_pin_flag.store(next_pinned, Ordering::SeqCst);
+                        save_window_state(
+                            &action_state_path,
+                            w,
+                            &action_state_lock,
+                            &action_flush_lock,
+                            &action_save_ready,
+                            &action_pin_flag,
+                            true,
+                        );
+                        Ok(server::WindowControlState {
+                            maximized: w.is_maximized().unwrap_or(false),
+                            always_on_top: next_pinned,
+                        })
+                    }
+                    "minimize" => {
+                        w.minimize()
+                            .map_err(|e| format!("Failed to minimize window: {e}"))?;
+                        Ok(server::WindowControlState {
+                            maximized: w.is_maximized().unwrap_or(false),
+                            always_on_top: action_pin_flag.load(Ordering::SeqCst),
+                        })
+                    }
+                    "toggle-maximize" => {
+                        if w.is_maximized().unwrap_or(false) {
+                            w.unmaximize()
+                                .map_err(|e| format!("Failed to restore window: {e}"))?;
+                            let mon = monitor_logical_size(w);
+                            let scale = w.scale_factor().unwrap_or(1.0).max(0.5);
+                            let restored_near_full = w
+                                .inner_size()
+                                .ok()
+                                .map(|s| {
+                                    is_near_fullscreen(
+                                        f64::from(s.width) / scale,
+                                        f64::from(s.height) / scale,
+                                        mon,
+                                    )
+                                })
+                                .unwrap_or(false);
+                            let prev_near_full = action_state_lock
+                                .lock()
+                                .ok()
+                                .map(|g| is_near_fullscreen(g.width, g.height, mon))
+                                .unwrap_or(false);
+                            if restored_near_full || prev_near_full {
+                                resize_window_to_medium(w)?;
+                            }
                             save_window_state(
                                 &action_state_path,
                                 w,
                                 &action_state_lock,
                                 &action_flush_lock,
                                 &action_save_ready,
+                                &action_pin_flag,
                                 true,
                             );
-                            Ok(false)
+                        } else {
+                            w.maximize()
+                                .map_err(|e| format!("Failed to maximize window: {e}"))?;
                         }
-                        "minimize" => {
-                            w.minimize()
-                                .map_err(|e| format!("Failed to minimize window: {e}"))?;
-                            Ok(w.is_maximized().unwrap_or(false))
-                        }
-                        "toggle-maximize" => {
-                            if w.is_maximized().unwrap_or(false) {
-                                w.unmaximize()
-                                    .map_err(|e| format!("Failed to restore window: {e}"))?;
-                                let mon = monitor_logical_size(w);
-                                let scale = w.scale_factor().unwrap_or(1.0).max(0.5);
-                                let restored_near_full = w
-                                    .inner_size()
-                                    .ok()
-                                    .map(|s| {
-                                        is_near_fullscreen(
-                                            f64::from(s.width) / scale,
-                                            f64::from(s.height) / scale,
-                                            mon,
-                                        )
-                                    })
-                                    .unwrap_or(false);
-                                let prev_near_full = action_state_lock
-                                    .lock()
-                                    .ok()
-                                    .map(|g| is_near_fullscreen(g.width, g.height, mon))
-                                    .unwrap_or(false);
-                                if restored_near_full || prev_near_full {
-                                    resize_window_to_medium(w)?;
-                                }
-                                save_window_state(
-                                    &action_state_path,
-                                    w,
-                                    &action_state_lock,
-                                    &action_flush_lock,
-                                    &action_save_ready,
-                                    true,
-                                );
-                            } else {
-                                w.maximize()
-                                    .map_err(|e| format!("Failed to maximize window: {e}"))?;
-                            }
-                            Ok(w.is_maximized().unwrap_or(false))
-                        }
-                        "close" => {
-                            w.close()
-                                .map_err(|e| format!("Failed to close window: {e}"))?;
-                            Ok(false)
-                        }
-                        "start-drag" => {
-                            w.start_dragging()
-                                .map_err(|e| format!("Failed to drag window: {e}"))?;
-                            Ok(w.is_maximized().unwrap_or(false))
-                        }
-                        _ => Err("Unknown window action.".to_string()),
+                        Ok(server::WindowControlState {
+                            maximized: w.is_maximized().unwrap_or(false),
+                            always_on_top: action_pin_flag.load(Ordering::SeqCst),
+                        })
                     }
-                });
+                    "close" => {
+                        w.close()
+                            .map_err(|e| format!("Failed to close window: {e}"))?;
+                        Ok(server::WindowControlState {
+                            maximized: false,
+                            always_on_top: action_pin_flag.load(Ordering::SeqCst),
+                        })
+                    }
+                    "start-drag" => {
+                        w.start_dragging()
+                            .map_err(|e| format!("Failed to drag window: {e}"))?;
+                        Ok(server::WindowControlState {
+                            maximized: w.is_maximized().unwrap_or(false),
+                            always_on_top: action_pin_flag.load(Ordering::SeqCst),
+                        })
+                    }
+                    _ => Err("Unknown window action.".to_string()),
+                }
+            });
 
             let app_router = server::build_router_with_callbacks(
                 db_state.clone(),
@@ -682,9 +740,10 @@ pub fn run() {
             );
             let auto_backup_db = db_state.clone();
             tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_secs(10)).await;
+                tokio::time::sleep(Duration::from_secs(12)).await;
                 let _ = tauri::async_runtime::spawn_blocking(move || {
-                    let _ = auto_backup_db.ensure_auto_backup(60);
+                    let _ = auto_backup_db.ensure_auto_backup(360);
+                    let _ = auto_backup_db.prune_orphan_uploads(3600);
                 })
                 .await;
             });
@@ -704,13 +763,15 @@ pub fn run() {
                 .title("puggyNote")
                 .decorations(false)
                 .shadow(true)
+                .always_on_top(initial_always_on_top)
                 .inner_size(initial_bounds.width, initial_bounds.height)
                 .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
                 .visible(false)
                 .background_color(tauri::window::Color(21, 20, 22, 255))
                 .additional_browser_args(
-                    "--js-flags=--max-old-space-size=192 --optimize-for-size \
-                     --disk-cache-size=1048576 --media-cache-size=1048576 \
+                    "--js-flags=--max-old-space-size=128 --optimize-for-size \
+                     --disk-cache-size=524288 --media-cache-size=524288 \
+                     --disable-gpu-shader-disk-cache \
                      --num-raster-threads=1 --renderer-process-limit=1 \
                      --disable-extensions --disable-sync --disable-background-networking \
                      --disable-component-update --disable-default-apps \
@@ -742,12 +803,38 @@ pub fn run() {
             let event_state_lock = Arc::clone(&live_window_state);
             let event_flush_lock = Arc::clone(&last_window_flush);
             let event_save_ready = Arc::clone(&save_ready);
+            let event_pin_flag = Arc::clone(&always_on_top_flag);
+            let event_trim_lock = Arc::clone(&last_memory_trim);
             let close_port_path = cleanup_port_file.clone();
             let close_db = db_state.clone();
+            let maybe_trim_idle_memory = move |force: bool| {
+                let due = if force {
+                    true
+                } else if let Ok(mut guard) = event_trim_lock.lock() {
+                    let now = std::time::Instant::now();
+                    let ok = guard
+                        .map(|prev| now.duration_since(prev) >= Duration::from_secs(20))
+                        .unwrap_or(true);
+                    if ok {
+                        *guard = Some(now);
+                    }
+                    ok
+                } else {
+                    false
+                };
+                if due {
+                    close_db.shrink_memory();
+                    trim_process_memory();
+                }
+            };
+            let shutdown_db = db_state.clone();
             window.on_window_event(move |event| match event {
+                WindowEvent::Focused(false) => {
+                    maybe_trim_idle_memory(false);
+                }
                 WindowEvent::Resized(_) => {
                     if state_window.is_minimized().unwrap_or(false) {
-                        trim_process_memory();
+                        maybe_trim_idle_memory(true);
                     }
                     save_window_state(
                         &state_path,
@@ -755,6 +842,7 @@ pub fn run() {
                         &event_state_lock,
                         &event_flush_lock,
                         &event_save_ready,
+                        &event_pin_flag,
                         false,
                     );
                 }
@@ -765,6 +853,7 @@ pub fn run() {
                         &event_state_lock,
                         &event_flush_lock,
                         &event_save_ready,
+                        &event_pin_flag,
                         false,
                     );
                 }
@@ -775,9 +864,10 @@ pub fn run() {
                         &event_state_lock,
                         &event_flush_lock,
                         &event_save_ready,
+                        &event_pin_flag,
                         true,
                     );
-                    close_db.compact_for_shutdown();
+                    shutdown_db.compact_for_shutdown();
                     let _ = fs::remove_file(&close_port_path);
                 }
                 _ => {}
@@ -803,6 +893,7 @@ mod tests {
             x: Some(80.0),
             y: Some(60.0),
             maximized: false,
+            always_on_top: false,
         });
         assert_eq!(clamped.width, MIN_WINDOW_WIDTH);
         assert_eq!(clamped.height, MIN_WINDOW_HEIGHT);
@@ -814,9 +905,11 @@ mod tests {
             x: Some(120.0),
             y: Some(140.0),
             maximized: false,
+            always_on_top: true,
         });
         assert_eq!(compact.width, 420.0);
         assert_eq!(compact.height, 680.0);
+        assert!(compact.always_on_top);
     }
 
     #[test]
@@ -827,17 +920,29 @@ mod tests {
             x: Some(100.0),
             y: Some(120.0),
             maximized: false,
+            always_on_top: true,
         };
-        let while_max = compute_next_window_state(&prev, true, false, 1920.0, 1080.0, Some(0.0), Some(0.0))
-            .expect("maximized state returned");
+        let while_max = compute_next_window_state(
+            &prev,
+            true,
+            false,
+            true,
+            1920.0,
+            1080.0,
+            Some(0.0),
+            Some(0.0),
+        )
+        .expect("maximized state returned");
         assert!(while_max.maximized);
+        assert!(while_max.always_on_top);
         assert_eq!(while_max.width, 502.0);
         assert_eq!(while_max.height, 700.0);
         assert_eq!(while_max.x, Some(100.0));
         assert_eq!(while_max.y, Some(120.0));
 
         assert!(
-            compute_next_window_state(&while_max, false, true, 160.0, 28.0, None, None).is_none()
+            compute_next_window_state(&while_max, false, true, true, 160.0, 28.0, None, None)
+                .is_none()
         );
     }
 
@@ -865,17 +970,36 @@ mod tests {
             x: Some(-7.2),
             y: Some(-7.2),
             maximized: false,
+            always_on_top: true,
         });
         assert_eq!(corrupted.width, MEDIUM_WINDOW_WIDTH);
         assert_eq!(corrupted.height, MEDIUM_WINDOW_HEIGHT);
         assert_eq!(corrupted.x, None);
         assert_eq!(corrupted.y, None);
         assert!(!corrupted.maximized);
+        assert!(corrupted.always_on_top);
 
         let prev = WindowState::default();
         assert!(
-            compute_next_window_state(&prev, false, false, 1536.0, 888.8, Some(-7.2), Some(-7.2))
-                .is_none()
+            compute_next_window_state(
+                &prev,
+                false,
+                false,
+                false,
+                1536.0,
+                888.8,
+                Some(-7.2),
+                Some(-7.2)
+            )
+            .is_none()
         );
+    }
+
+    #[test]
+    fn parses_legacy_window_state_without_always_on_top() {
+        let legacy_json = r#"{"width":1040,"height":700,"x":120,"y":80,"maximized":false}"#;
+        let parsed: WindowState = serde_json::from_str(legacy_json).expect("legacy json");
+        assert!(!parsed.always_on_top);
+        assert_eq!(parsed.width, 1040.0);
     }
 }
