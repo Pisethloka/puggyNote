@@ -2021,6 +2021,320 @@ export function restoreDatabaseFiles(
   return getWorkspaceData();
 }
 
+export interface SyncMergeStats {
+  importedFolders: number;
+  importedNotes: number;
+  updatedNotes: number;
+  importedTasks: number;
+  importedAttachments: number;
+  workspace: WorkspaceData;
+}
+
+export function mergeSyncDatabaseFiles(
+  tempDbPath: string,
+  tempUploadsDir: string
+): SyncMergeStats {
+  const headerBuf = Buffer.alloc(16);
+  const fd = fs.openSync(tempDbPath, "r");
+  try {
+    fs.readSync(fd, headerBuf, 0, 16, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+  if (headerBuf.toString("utf8") !== "SQLite format 3\0") {
+    throw new Error("Sync archive does not contain a valid SQLite database.");
+  }
+
+  const { DatabaseSync } = getSqliteModule();
+  const srcDb = new DatabaseSync(tempDbPath);
+  let importedFolders = 0;
+  let importedNotes = 0;
+  let updatedNotes = 0;
+  let importedTasks = 0;
+  let importedAttachments = 0;
+
+  try {
+    const tables = srcDb
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('folders', 'notes')"
+      )
+      .all() as unknown as Array<{ name: string }>;
+    if (tables.length < 2) {
+      throw new Error("Sync database is missing required notes tables.");
+    }
+
+    ensureDirectories();
+    if (fs.existsSync(tempUploadsDir)) {
+      for (const file of fs.readdirSync(tempUploadsDir)) {
+        const safe = path.basename(file);
+        const src = path.join(tempUploadsDir, safe);
+        const dst = path.join(UPLOADS_DIR, safe);
+        if (fs.statSync(src).isFile() && !fs.existsSync(dst)) {
+          fs.copyFileSync(src, dst);
+        }
+      }
+    }
+
+    const dstDb = getDb();
+    dstDb.exec("PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE;");
+    try {
+      const folders = srcDb
+        .prepare(
+          "SELECT id, name, parent_id, tab_color, cover_stamp, lock_hash, deleted_at, created_at, updated_at FROM folders"
+        )
+        .all() as Array<{
+        id: string;
+        name: string;
+        parent_id: string | null;
+        tab_color: string;
+        cover_stamp: string | null;
+        lock_hash: string | null;
+        deleted_at: string | null;
+        created_at: string;
+        updated_at: string;
+      }>;
+
+      for (const f of folders) {
+        const cur = dstDb
+          .prepare("SELECT updated_at FROM folders WHERE id = ?")
+          .get(f.id) as { updated_at: string } | undefined;
+        if (!cur) {
+          dstDb
+            .prepare(
+              "INSERT INTO folders (id, name, parent_id, tab_color, cover_stamp, lock_hash, deleted_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            )
+            .run(
+              f.id,
+              f.name,
+              f.parent_id,
+              f.tab_color,
+              f.cover_stamp,
+              f.lock_hash,
+              f.deleted_at,
+              f.created_at,
+              f.updated_at
+            );
+          importedFolders += 1;
+        } else if (f.updated_at > cur.updated_at) {
+          dstDb
+            .prepare(
+              "UPDATE folders SET name = ?, parent_id = ?, tab_color = ?, cover_stamp = ?, lock_hash = ?, deleted_at = ?, updated_at = ? WHERE id = ?"
+            )
+            .run(
+              f.name,
+              f.parent_id,
+              f.tab_color,
+              f.cover_stamp,
+              f.lock_hash,
+              f.deleted_at,
+              f.updated_at,
+              f.id
+            );
+        }
+      }
+
+      const notes = srcDb
+        .prepare(
+          "SELECT id, title, content, folder_id, is_favorite, is_pinned, tags, scheduled_date, cover_stamp, lock_hash, deleted_at, created_at, updated_at FROM notes"
+        )
+        .all() as Array<{
+        id: string;
+        title: string;
+        content: string;
+        folder_id: string | null;
+        is_favorite: number;
+        is_pinned: number;
+        tags: string;
+        scheduled_date: string | null;
+        cover_stamp: string | null;
+        lock_hash: string | null;
+        deleted_at: string | null;
+        created_at: string;
+        updated_at: string;
+      }>;
+
+      for (const n of notes) {
+        const cur = dstDb
+          .prepare("SELECT updated_at FROM notes WHERE id = ?")
+          .get(n.id) as { updated_at: string } | undefined;
+        if (!cur) {
+          dstDb
+            .prepare(
+              "INSERT INTO notes (id, title, content, folder_id, is_favorite, is_pinned, tags, scheduled_date, cover_stamp, lock_hash, deleted_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            )
+            .run(
+              n.id,
+              n.title,
+              n.content,
+              n.folder_id,
+              n.is_favorite,
+              n.is_pinned,
+              n.tags,
+              n.scheduled_date,
+              n.cover_stamp,
+              n.lock_hash,
+              n.deleted_at,
+              n.created_at,
+              n.updated_at
+            );
+          importedNotes += 1;
+        } else if (n.updated_at > cur.updated_at) {
+          dstDb
+            .prepare(
+              "UPDATE notes SET title = ?, content = ?, folder_id = ?, is_favorite = ?, is_pinned = ?, tags = ?, scheduled_date = ?, cover_stamp = ?, lock_hash = ?, deleted_at = ?, updated_at = ? WHERE id = ?"
+            )
+            .run(
+              n.title,
+              n.content,
+              n.folder_id,
+              n.is_favorite,
+              n.is_pinned,
+              n.tags,
+              n.scheduled_date,
+              n.cover_stamp,
+              n.lock_hash,
+              n.deleted_at,
+              n.updated_at,
+              n.id
+            );
+          updatedNotes += 1;
+        }
+      }
+
+      try {
+        const tasks = srcDb
+          .prepare(
+            "SELECT id, title, due_date, category, completed, note_id, recurrence, completed_dates, created_at, updated_at FROM calendar_tasks"
+          )
+          .all() as Array<{
+          id: string;
+          title: string;
+          due_date: string;
+          category: string;
+          completed: number;
+          note_id: string | null;
+          recurrence: string;
+          completed_dates: string;
+          created_at: string;
+          updated_at: string;
+        }>;
+        for (const t of tasks) {
+          const cur = dstDb
+            .prepare("SELECT updated_at FROM calendar_tasks WHERE id = ?")
+            .get(t.id) as { updated_at: string } | undefined;
+          if (!cur) {
+            dstDb
+              .prepare(
+                "INSERT INTO calendar_tasks (id, title, due_date, category, completed, note_id, recurrence, completed_dates, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+              )
+              .run(
+                t.id,
+                t.title,
+                t.due_date,
+                t.category,
+                t.completed,
+                t.note_id,
+                t.recurrence,
+                t.completed_dates,
+                t.created_at,
+                t.updated_at
+              );
+            importedTasks += 1;
+          } else if (t.updated_at > cur.updated_at) {
+            dstDb
+              .prepare(
+                "UPDATE calendar_tasks SET title = ?, due_date = ?, category = ?, completed = ?, note_id = ?, recurrence = ?, completed_dates = ?, updated_at = ? WHERE id = ?"
+              )
+              .run(
+                t.title,
+                t.due_date,
+                t.category,
+                t.completed,
+                t.note_id,
+                t.recurrence,
+                t.completed_dates,
+                t.updated_at,
+                t.id
+              );
+          }
+        }
+      } catch {
+        // Older snapshot may lack calendar_tasks
+      }
+
+      try {
+        const atts = srcDb
+          .prepare(
+            "SELECT id, note_id, filename, stored_name, mime_type, size_bytes, width, height, created_at FROM attachments"
+          )
+          .all() as Array<{
+          id: string;
+          note_id: string;
+          filename: string;
+          stored_name: string;
+          mime_type: string;
+          size_bytes: number;
+          width: number | null;
+          height: number | null;
+          created_at: string;
+        }>;
+        for (const a of atts) {
+          const existsAtt = dstDb
+            .prepare("SELECT 1 FROM attachments WHERE id = ?")
+            .get(a.id);
+          const existsNote = dstDb
+            .prepare("SELECT 1 FROM notes WHERE id = ?")
+            .get(a.note_id);
+          if (!existsAtt && existsNote) {
+            dstDb
+              .prepare(
+                "INSERT INTO attachments (id, note_id, filename, stored_name, mime_type, size_bytes, width, height, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+              )
+              .run(
+                a.id,
+                a.note_id,
+                a.filename,
+                a.stored_name,
+                a.mime_type,
+                a.size_bytes,
+                a.width,
+                a.height,
+                a.created_at
+              );
+            importedAttachments += 1;
+          }
+        }
+      } catch {
+        // Older snapshot may lack attachments
+      }
+
+      dstDb.exec(
+        "UPDATE folders SET parent_id = NULL WHERE parent_id IS NOT NULL AND parent_id NOT IN (SELECT id FROM folders);" +
+          "UPDATE notes SET folder_id = NULL WHERE folder_id IS NOT NULL AND folder_id NOT IN (SELECT id FROM folders);"
+      );
+      dstDb.exec("COMMIT; PRAGMA foreign_keys = ON;");
+    } catch (err) {
+      try {
+        dstDb.exec("ROLLBACK; PRAGMA foreign_keys = ON;");
+      } catch {
+        // Ignore rollback failure
+      }
+      throw err;
+    }
+  } finally {
+    srcDb.close?.();
+  }
+
+  return {
+    importedFolders,
+    importedNotes,
+    updatedNotes,
+    importedTasks,
+    importedAttachments,
+    workspace: getWorkspaceData(),
+  };
+}
+
 function mapCalendarTaskRow(row: {
   id: string;
   title: string;

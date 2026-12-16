@@ -28,7 +28,11 @@ import type {
   WorkspaceData,
 } from "@/types/notes";
 import { extractTitleFromMarkdown } from "@/lib/markdown";
-import { createEmptyPenNoteContent, isPenNoteContent } from "@/lib/sketch";
+import {
+  createEmptyPenNoteContent,
+  extractPenNoteOcrText,
+  isPenNoteContent,
+} from "@/lib/sketch";
 import { formatShortDateLabel, toLocalDateKey } from "@/lib/calendar";
 import { isTaskCompletedOnDate } from "@/lib/calendar-tasks";
 import { formatTimerClock, useFocusTimer } from "@/lib/useFocusTimer";
@@ -39,6 +43,7 @@ import { WorkspaceCompanionBanner } from "@/components/WorkspaceCompanionBanner"
 import { AppWaterDropEntrance } from "@/components/AppWaterDropEntrance";
 import { FileGrid } from "@/components/FileGrid";
 import { ContextMenu, type ContextTarget } from "@/components/ContextMenu";
+import { SyncDialog } from "@/components/SyncDialog";
 
 const LazyCalendarView = lazy(() =>
   import("@/components/CalendarView").then((m) => ({
@@ -95,6 +100,7 @@ import {
   TimerGlyph,
   TrashGlyph,
   UploadGlyph,
+  WifiSyncGlyph,
 } from "@/components/icons/UiGlyphs";
 
 type DialogState =
@@ -110,6 +116,7 @@ type DialogState =
   | { kind: "templates" }
   | { kind: "save-template"; note: NoteItem }
   | { kind: "backup" }
+  | { kind: "sync" }
   | {
       kind: "passcode";
       mode: PasscodeDialogMode;
@@ -512,7 +519,9 @@ export function NotesWorkspace() {
 
     const noteMatchesQuery = (n: NoteItem) =>
       n.title.toLowerCase().includes(query) ||
-      (isNoteUnlocked(n) && n.content.toLowerCase().includes(query)) ||
+      (isNoteUnlocked(n) &&
+        (n.content.toLowerCase().includes(query) ||
+          extractPenNoteOcrText(n.content).toLowerCase().includes(query))) ||
       (rawTagQuery.length > 0 &&
         (n.tags ?? []).some((t) => t.toLowerCase().includes(rawTagQuery)));
 
@@ -2687,6 +2696,19 @@ export function NotesWorkspace() {
                     <span>Quick Switcher</span>
                   </button>
 
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setCompactMoreOpen(false);
+                      setDialogState({ kind: "sync" });
+                    }}
+                    className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                  >
+                    <WifiSyncGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                    <span>Wi-Fi Sync</span>
+                  </button>
+
                   {hasUnlockedItems && (
                     <button
                       type="button"
@@ -3313,6 +3335,26 @@ export function NotesWorkspace() {
                   onDeleteNote={(note) =>
                     setDialogState({ kind: "trash-note", note })
                   }
+                  onUploadAttachment={(noteId, file, dims) =>
+                    handleUploadAttachment(noteId, file, dims ?? { width: null, height: null })
+                  }
+                  onCreateTextNoteFromOcr={async (nextTitle, text) => {
+                    const res = await fetch("/api/notes", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        title: nextTitle,
+                        content: text,
+                        folderId: activeNote.folderId,
+                      }),
+                    });
+                    if (!res.ok) {
+                      const err = await res.json().catch(() => ({}));
+                      throw new Error(err.error || "Could not create text note.");
+                    }
+                    await refreshWorkspaceSilent();
+                    announce(`Created note "${nextTitle}" from handwriting`);
+                  }}
                   sidebarToggle={sidebarToggleControl}
                   theme={theme}
                   onChangeTheme={applyTheme}
@@ -3957,6 +3999,16 @@ export function NotesWorkspace() {
             setActiveNoteId(null);
             setSelectedItems([]);
             setAnchorKey(null);
+          }}
+          onClose={() => setDialogState(null)}
+        />
+      )}
+
+      {dialogState?.kind === "sync" && (
+        <SyncDialog
+          onMerged={(ws) => {
+            applyWorkspace(ws);
+            announce("Synchronized workspace over Wi-Fi");
           }}
           onClose={() => setDialogState(null)}
         />

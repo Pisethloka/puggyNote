@@ -22,6 +22,7 @@ import {
   CheckGlyph,
   ChecklistGlyph,
   LockGlyph,
+  MicGlyph,
   MoreHorizontalGlyph,
   PaperclipGlyph,
   PinGlyph,
@@ -1094,23 +1095,31 @@ function FileGridInner({
                           className="relative mt-1 h-[68px] w-full overflow-hidden rounded border"
                           style={{
                             borderColor: "var(--border-subtle)",
-                            backgroundColor: "var(--bg-canvas)",
+                            backgroundColor: penPreview.pdfBgAttId ? "#ffffff" : "var(--bg-canvas)",
                             backgroundImage:
-                              penPreview.bg === "ruled"
+                              !penPreview.pdfBgAttId && penPreview.bg === "ruled"
                                 ? "repeating-linear-gradient(to bottom, transparent 0 13px, color-mix(in srgb, var(--border-subtle) 55%, transparent) 13px 14px)"
-                                : penPreview.bg === "grid"
+                                : !penPreview.pdfBgAttId && penPreview.bg === "grid"
                                   ? "linear-gradient(to right, color-mix(in srgb, var(--border-subtle) 45%, transparent) 1px, transparent 1px), linear-gradient(to bottom, color-mix(in srgb, var(--border-subtle) 45%, transparent) 1px, transparent 1px)"
                                   : undefined,
                             backgroundSize:
-                              penPreview.bg === "grid" ? "14px 14px" : undefined,
+                              !penPreview.pdfBgAttId && penPreview.bg === "grid" ? "14px 14px" : undefined,
                           }}
                         >
+                          {penPreview.pdfBgAttId && (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={`/api/attachments/${penPreview.pdfBgAttId}`}
+                              alt=""
+                              className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-90"
+                            />
+                          )}
                           {penPreview.paths.length > 0 ? (
                             <svg
                               viewBox={`0 0 ${penPreview.width} ${penPreview.height}`}
                               preserveAspectRatio="xMidYMin meet"
                               aria-hidden="true"
-                              className="h-full w-full"
+                              className="relative h-full w-full"
                             >
                               {penPreview.paths.map((p, idx) => {
                                 const colorMeta =
@@ -1130,11 +1139,38 @@ function FileGridInner({
                                 );
                               })}
                             </svg>
-                          ) : (
+                          ) : !penPreview.pdfBgAttId ? (
                             <span className="flex h-full items-center justify-center gap-1.5 text-[11.5px] font-medium text-[var(--text-secondary)]">
                               <StylusPenGlyph size={12} className="text-[var(--accent)]" />
                               <span>Blank pen sheet</span>
                             </span>
+                          ) : null}
+
+                          {(penPreview.pageCount > 1 || penPreview.audioCount > 0) && (
+                            <div className="pointer-events-none absolute right-1 bottom-1 flex items-center gap-1">
+                              {penPreview.audioCount > 0 && (
+                                <span
+                                  className="inline-flex h-4 items-center gap-0.5 rounded px-1 text-[9.5px] font-semibold"
+                                  style={{
+                                    backgroundColor: "color-mix(in srgb, var(--bg-elevated) 88%, transparent)",
+                                    color: "var(--accent)",
+                                  }}
+                                >
+                                  <MicGlyph size={9} />
+                                </span>
+                              )}
+                              {penPreview.pageCount > 1 && (
+                                <span
+                                  className="rounded px-1 text-[9.5px] font-semibold tabular-nums"
+                                  style={{
+                                    backgroundColor: "color-mix(in srgb, var(--bg-elevated) 88%, transparent)",
+                                    color: "var(--text-primary)",
+                                  }}
+                                >
+                                  {penPreview.pageCount}p
+                                </span>
+                              )}
+                            </div>
                           )}
                         </div>
                       ) : summary && summary.preview ? (

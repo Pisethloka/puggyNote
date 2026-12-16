@@ -68,6 +68,8 @@ fn content_type_for(path: &str) -> &'static str {
         "image/x-icon"
     } else if lower.ends_with(".woff2") {
         "font/woff2"
+    } else if lower.ends_with(".wasm") {
+        "application/wasm"
     } else if lower.ends_with(".json") {
         "application/json; charset=utf-8"
     } else {

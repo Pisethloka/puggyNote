@@ -31,6 +31,7 @@ pub struct AppState {
     pub on_open_url: Option<Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>>,
     pub on_window_action:
         Option<Arc<dyn Fn(&str) -> Result<WindowControlState, String> + Send + Sync>>,
+    pub sync: crate::sync::SyncSessionController,
 }
 
 #[derive(Deserialize)]
@@ -241,6 +242,7 @@ pub fn build_router_with_callbacks(
         pick_save_path,
         on_open_url,
         on_window_action,
+        sync: crate::sync::SyncSessionController::default(),
     };
     Router::new()
         .route("/api/workspace", get(get_workspace))
@@ -292,6 +294,18 @@ pub fn build_router_with_callbacks(
         .route(
             "/api/backup/restore",
             post(restore_backup).layer(DefaultBodyLimit::max(55 * 1024 * 1024)),
+        )
+        .route(
+            "/api/sync/session",
+            get(get_sync_session)
+                .post(start_sync_session)
+                .delete(stop_sync_session),
+        )
+        .route("/api/sync/peer", post(sync_with_peer_route))
+        .route("/api/sync/export", get(download_backup))
+        .route(
+            "/api/sync/merge",
+            post(merge_sync_zip_route).layer(DefaultBodyLimit::max(55 * 1024 * 1024)),
         )
         .route(
             "/api/backup/auto",
@@ -1386,6 +1400,105 @@ async fn static_asset_handler(headers: HeaderMap, uri: Uri) -> Response {
     };
     res.headers_mut().insert(header::CACHE_CONTROL, cache_ctrl);
     res
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncPeerBody {
+    peer_url: Option<String>,
+    pin: Option<String>,
+}
+
+async fn get_sync_session(State(state): State<AppState>) -> Response {
+    (StatusCode::OK, Json(state.sync.status())).into_response()
+}
+
+async fn start_sync_session(State(state): State<AppState>) -> Response {
+    match state.sync.start(state.db.clone()).await {
+        Ok(info) => (StatusCode::OK, Json(info)).into_response(),
+        Err(err) => error_response(err),
+    }
+}
+
+async fn stop_sync_session(State(state): State<AppState>) -> Response {
+    (StatusCode::OK, Json(state.sync.stop())).into_response()
+}
+
+async fn sync_with_peer_route(
+    State(state): State<AppState>,
+    body: Result<Json<SyncPeerBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Json(payload) = match body {
+        Ok(val) => val,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "Invalid JSON body for peer sync." })),
+            )
+                .into_response();
+        }
+    };
+    let peer_url = payload.peer_url.unwrap_or_default();
+    let pin = payload.pin.unwrap_or_default();
+    let db = state.db.clone();
+    match tokio::task::spawn_blocking(move || crate::sync::sync_with_peer(&db, &peer_url, &pin))
+        .await
+    {
+        Ok(Ok(stats)) => (StatusCode::OK, Json(stats)).into_response(),
+        Ok(Err(err)) => error_response(err),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Peer sync worker failed: {err}") })),
+        )
+            .into_response(),
+    }
+}
+
+async fn merge_sync_zip_route(
+    State(state): State<AppState>,
+    mut multipart: Multipart,
+) -> Response {
+    let mut zip_bytes: Option<Vec<u8>> = None;
+
+    loop {
+        match multipart.next_field().await {
+            Ok(Some(field)) => {
+                if field.name().unwrap_or("") == "file" {
+                    match field.bytes().await {
+                        Ok(bytes) => zip_bytes = Some(bytes.to_vec()),
+                        Err(err) => {
+                            return (
+                                StatusCode::BAD_REQUEST,
+                                Json(json!({ "error": format!("Invalid upload stream: {err}") })),
+                            )
+                                .into_response();
+                        }
+                    }
+                }
+            }
+            Ok(None) => break,
+            Err(err) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": format!("Invalid multipart form data: {err}") })),
+                )
+                    .into_response();
+            }
+        }
+    }
+
+    let Some(bytes) = zip_bytes else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Sync ZIP file is required." })),
+        )
+            .into_response();
+    };
+
+    match state.db.merge_sync_zip(&bytes) {
+        Ok(stats) => (StatusCode::OK, Json(stats)).into_response(),
+        Err(err) => error_response(err),
+    }
 }
 
 #[cfg(test)]

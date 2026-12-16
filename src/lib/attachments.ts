@@ -65,10 +65,30 @@ const ALLOWED_FILE_EXTENSIONS: Record<string, string> = {
   ".yaml": "application/yaml",
   ".yml": "application/yaml",
   ".toml": "application/toml",
+  ".webm": "audio/webm",
+  ".m4a": "audio/mp4",
+  ".mp4": "audio/mp4",
+  ".mp3": "audio/mpeg",
+  ".ogg": "audio/ogg",
+  ".opus": "audio/ogg",
+  ".wav": "audio/wav",
+  ".aac": "audio/aac",
 };
 
 const EXTRA_MIME_EXT: Record<string, string> = {
   "application/pdf": ".pdf",
+  "audio/webm": ".webm",
+  "audio/mp4": ".m4a",
+  "audio/x-m4a": ".m4a",
+  "audio/m4a": ".m4a",
+  "audio/mpeg": ".mp3",
+  "audio/mp3": ".mp3",
+  "audio/ogg": ".ogg",
+  "audio/wav": ".wav",
+  "audio/x-wav": ".wav",
+  "audio/wave": ".wav",
+  "audio/aac": ".aac",
+  "audio/opus": ".opus",
   "text/plain": ".txt",
   "text/markdown": ".md",
   "text/csv": ".csv",
@@ -84,10 +104,25 @@ const EXTRA_MIME_EXT: Record<string, string> = {
 };
 
 export const ATTACHMENT_ACCEPT_ATTR =
-  "image/png,image/jpeg,image/webp,image/gif,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.odt,.ods,.odp,.rtf,.txt,.md,.csv,.json,.xml,.zip,.js,.ts,.tsx,.jsx,.py,.rs,.php,.sql,.html,.css,.c,.cpp,.h,.java,.go,.sh,.yaml,.yml,.toml";
+  "image/png,image/jpeg,image/webp,image/gif,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.odt,.ods,.odp,.rtf,.txt,.md,.csv,.json,.xml,.zip,.js,.ts,.tsx,.jsx,.py,.rs,.php,.sql,.html,.css,.c,.cpp,.h,.java,.go,.sh,.yaml,.yml,.toml,.webm,.m4a,.mp3,.ogg,.wav,.aac";
 
 export function isImageMime(mime: string): boolean {
   return mime.toLowerCase().startsWith("image/");
+}
+
+export function isAudioMime(mime: string, filename = ""): boolean {
+  const clean = mime.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (clean.startsWith("audio/")) return true;
+  const lower = filename.toLowerCase();
+  return (
+    lower.endsWith(".webm") ||
+    lower.endsWith(".m4a") ||
+    lower.endsWith(".mp3") ||
+    lower.endsWith(".ogg") ||
+    lower.endsWith(".wav") ||
+    lower.endsWith(".aac") ||
+    lower.endsWith(".opus")
+  );
 }
 
 export function isPdfAttachment(att: { mimeType: string; filename: string }): boolean {

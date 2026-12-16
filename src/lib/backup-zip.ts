@@ -7,7 +7,9 @@ import type { AutoBackupItem, WorkspaceData } from "@/types/notes";
 import {
   checkpointDatabase,
   getBackupsDir,
+  mergeSyncDatabaseFiles,
   restoreDatabaseFiles,
+  type SyncMergeStats,
 } from "@/lib/db";
 
 const AUTO_BACKUP_NAME_RE = /^auto-\d{8}-\d{6}(?:-\d{1,4})?\.zip$/;
@@ -227,4 +229,43 @@ export async function restoreAutoBackup(filename: string): Promise<WorkspaceData
   }
   const bytes = fs.readFileSync(fullPath);
   return restoreFromZipBuffer(bytes);
+}
+
+export async function mergeFromZipBuffer(bytes: Buffer): Promise<SyncMergeStats> {
+  const tempDir = path.join(os.tmpdir(), `notes-sync-${crypto.randomUUID()}`);
+  const tempDbPath = path.join(tempDir, "notes.db");
+  const tempUploadsDir = path.join(tempDir, "uploads");
+
+  try {
+    fs.mkdirSync(tempUploadsDir, { recursive: true });
+    const zip = await JSZip.loadAsync(bytes);
+
+    const dbEntry = zip.file("notes.db");
+    if (!dbEntry) {
+      throw new Error("Sync archive does not contain notes.db.");
+    }
+
+    const dbBytes = await dbEntry.async("nodebuffer");
+    fs.writeFileSync(tempDbPath, dbBytes);
+
+    for (const [entryPath, zipEntry] of Object.entries(zip.files)) {
+      if (zipEntry.dir) continue;
+      if (!entryPath.startsWith("uploads/")) continue;
+      const relName = entryPath.slice("uploads/".length);
+      if (
+        !relName ||
+        relName.includes("/") ||
+        relName.includes("\\") ||
+        relName.includes("..")
+      ) {
+        continue;
+      }
+      const outFile = path.join(tempUploadsDir, path.basename(relName));
+      fs.writeFileSync(outFile, await zipEntry.async("nodebuffer"));
+    }
+
+    return mergeSyncDatabaseFiles(tempDbPath, tempUploadsDir);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
 }

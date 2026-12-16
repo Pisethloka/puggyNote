@@ -8,34 +8,62 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { FolderItem, NoteItem, ThemeId } from "@/types/notes";
+import type { AttachmentItem, FolderItem, NoteItem, ThemeId } from "@/types/notes";
 import {
+  DEFAULT_FAVORITE_SLOTS,
+  PAPER_BG_OPTIONS,
+  PEN_NOTE_DEFAULT_HEIGHT,
   PEN_NOTE_DEFAULT_WIDTH,
   PEN_NOTE_STEP_HEIGHT,
   SKETCH_COLORS,
   SKETCH_MAX_HEIGHT,
+  createEmptyPenPage,
+  drawPaperTemplate,
+  getSelectionBounds,
   hitTestStroke,
   parsePenNoteContent,
   renderStrokeToCanvas,
+  scaleStroke,
   serializePenNoteContent,
+  strokeIntersectsLasso,
+  translateStroke,
+  type PenBrushStyle,
+  type PenNoteDocument,
+  type SketchAudioMemo,
   type SketchColorId,
+  type SketchFavoriteSlot,
+  type SketchPage,
   type SketchPaperBg,
   type SketchStroke,
 } from "@/lib/sketch";
+import { detectAndSnapShape } from "@/lib/shape-assist";
+import { renderPdfToSlidePngs } from "@/lib/pdf-slides";
+import { recognizeHandwritingFromStrokes } from "@/lib/handwriting-ocr";
 import { spawnClickRipple } from "@/lib/motion";
+import { PenOcrModal } from "@/components/PenOcrModal";
+import { PenPageDrawer } from "@/components/PenPageDrawer";
+import { PenVoiceBar } from "@/components/PenVoiceBar";
 import {
   ArrowLeftGlyph,
   CloseGlyph,
+  CopyGlyph,
   EraserGlyph,
   FolderMoveGlyph,
+  FountainPenGlyph,
   HandPanGlyph,
   HighlightGlyph,
+  LassoGlyph,
   LockGlyph,
+  MicGlyph,
   MoreHorizontalGlyph,
+  OcrTextGlyph,
+  PagesGlyph,
   PalmLockGlyph,
+  PencilSketchGlyph,
   PinGlyph,
   PlusGlyph,
   RedoGlyph,
+  SlidersGlyph,
   StarGlyph,
   StylusPenGlyph,
   TagGlyph,
@@ -44,9 +72,21 @@ import {
   UnlockGlyph,
 } from "@/components/icons/UiGlyphs";
 
-type PenToolMode = "pen" | "hl" | "eraser" | "hand";
+type PenToolMode = "pen" | "hl" | "eraser" | "lasso" | "hand";
 type SaveState = "saved" | "saving" | "unsaved" | "error";
-type OpenPopover = null | "color" | "size" | "canvas";
+type OpenPopover = null | "pen" | "hl" | "canvas";
+
+interface PageLayout {
+  index: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+interface LassoSelection {
+  pageIndex: number;
+  indices: number[];
+}
 
 interface PenNoteEditorProps {
   note: NoteItem;
@@ -68,15 +108,27 @@ interface PenNoteEditorProps {
   ) => Promise<void>;
   onMoveNote: (note: NoteItem) => void;
   onDeleteNote: (note: NoteItem) => void;
+  onUploadAttachment?: (
+    noteId: string,
+    file: File,
+    dims?: { width: number | null; height: number | null }
+  ) => Promise<AttachmentItem>;
+  onCreateTextNoteFromOcr?: (title: string, text: string) => Promise<void>;
   sidebarToggle?: ReactNode;
   theme?: ThemeId;
   onChangeTheme?: (theme: ThemeId) => void;
 }
 
+const PAGE_GAP = 28;
 const PEN_WIDTHS = [
-  { id: "thin", label: "Fine", size: 2 },
+  { id: "fine", label: "Fine", size: 2 },
   { id: "med", label: "Med", size: 3.5 },
   { id: "bold", label: "Bold", size: 6 },
+];
+const HL_WIDTHS = [
+  { id: "thin", label: "Thin", size: 12 },
+  { id: "med", label: "Med", size: 18 },
+  { id: "wide", label: "Wide", size: 26 },
 ];
 
 const EDITOR_THEMES: Array<{ id: ThemeId; label: string }> = [
@@ -86,6 +138,22 @@ const EDITOR_THEMES: Array<{ id: ThemeId; label: string }> = [
   { id: "dark", label: "Dark" },
 ];
 
+function clonePages(pages: SketchPage[]): SketchPage[] {
+  return pages.map((pg) => ({
+    ...pg,
+    ...(pg.pdfBg ? { pdfBg: { ...pg.pdfBg } } : {}),
+    strokes: pg.strokes.map((st) => ({
+      ...st,
+      p: st.p.map(([x, y, pr]) => [x, y, pr]),
+    })),
+  }));
+}
+
+function getBrushColorCss(colorId: SketchColorId): string {
+  const found = SKETCH_COLORS.find((c) => c.id === colorId);
+  return found ? `var(${found.cssVar}, ${found.fallback})` : "#1c1b1a";
+}
+
 export function PenNoteEditor({
   note,
   folders,
@@ -94,6 +162,8 @@ export function PenNoteEditor({
   onSaveNote,
   onMoveNote,
   onDeleteNote,
+  onUploadAttachment,
+  onCreateTextNoteFromOcr,
   sidebarToggle,
   theme,
   onChangeTheme,
@@ -108,12 +178,23 @@ export function PenNoteEditor({
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const [tool, setTool] = useState<PenToolMode>("pen");
-  const [lastDrawTool, setLastDrawTool] = useState<"pen" | "hl" | "eraser">("pen");
+  const [lastDrawTool, setLastDrawTool] = useState<"pen" | "hl" | "eraser" | "lasso">("pen");
+  const [penBrush, setPenBrush] = useState<PenBrushStyle>("ballpoint");
   const [color, setColor] = useState<SketchColorId>("ink");
   const [penSize, setPenSize] = useState<number>(3.5);
+  const [hlSize, setHlSize] = useState<number>(18);
+  const [shapeAssistEnabled, setShapeAssistEnabled] = useState<boolean>(true);
   const [paperBg, setPaperBg] = useState<SketchPaperBg>(initialDoc.bg);
-  const [docHeight, setDocHeight] = useState<number>(initialDoc.h);
-  const baseWidth = initialDoc.w ?? PEN_NOTE_DEFAULT_WIDTH;
+
+  const [pagesState, setPagesState] = useState<SketchPage[]>(initialDoc.pages);
+  const [activePageIndex, setActivePageIndex] = useState<number>(0);
+  const [favorites, setFavorites] = useState<SketchFavoriteSlot[]>(
+    initialDoc.favorites ?? DEFAULT_FAVORITE_SLOTS
+  );
+  const [audioMemos, setAudioMemos] = useState<SketchAudioMemo[]>(
+    initialDoc.audio ?? []
+  );
+  const [ocrText, setOcrText] = useState<string>(initialDoc.ocrText ?? "");
 
   const [penOnly, setPenOnly] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth >= 600 : true
@@ -121,6 +202,7 @@ export function PenNoteEditor({
   const [undoCount, setUndoCount] = useState<number>(0);
   const [redoCount, setRedoCount] = useState<number>(0);
 
+  const [zoom, setZoom] = useState<number>(1);
   const [scrollY, setScrollY] = useState<number>(0);
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({
     w: 760,
@@ -134,30 +216,84 @@ export function PenNoteEditor({
     left: 16,
   });
   const [noteMenuOpen, setNoteMenuOpen] = useState<boolean>(false);
+  const [pageDrawerOpen, setPageDrawerOpen] = useState<boolean>(false);
+  const [pdfImporting, setPdfImporting] = useState<boolean>(false);
+  const [pdfProgressLabel, setPdfProgressLabel] = useState<string>("");
+
+  const [voiceBarVisible, setVoiceBarVisible] = useState<boolean>(
+    (initialDoc.audio?.length ?? 0) > 0
+  );
+  const [activeAudioId, setActiveAudioId] = useState<string | null>(
+    initialDoc.audio?.[0]?.id ?? null
+  );
+  const [seekRequest, setSeekRequest] = useState<{
+    memoId: string;
+    ms: number;
+    seq: number;
+  } | null>(null);
+
+  const [selection, setSelection] = useState<LassoSelection | null>(null);
+  const [ocrModalOpen, setOcrModalOpen] = useState<boolean>(false);
+  const [ocrLoading, setOcrLoading] = useState<boolean>(false);
+  const [ocrProgress, setOcrProgress] = useState<number>(0);
+  const [ocrDraft, setOcrDraft] = useState<string>("");
+  const [ocrError, setOcrError] = useState<string | null>(null);
+
   const [tagDraft, setTagDraft] = useState<string>("");
   const [statusToast, setStatusToast] = useState<string | null>(null);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const baseCanvasRef = useRef<HTMLCanvasElement>(null);
   const liveCanvasRef = useRef<HTMLCanvasElement>(null);
-  const colorBtnRef = useRef<HTMLButtonElement>(null);
-  const sizeBtnRef = useRef<HTMLButtonElement>(null);
+  const penBtnRef = useRef<HTMLButtonElement>(null);
+  const hlBtnRef = useRef<HTMLButtonElement>(null);
   const canvasMoreBtnRef = useRef<HTMLButtonElement>(null);
   const noteMenuRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
-  const strokesRef = useRef<SketchStroke[]>(initialDoc.strokes);
-  const undoStackRef = useRef<SketchStroke[][]>([]);
-  const redoStackRef = useRef<SketchStroke[][]>([]);
-  const activeStrokeRef = useRef<SketchStroke | null>(null);
+  const baseWidth = initialDoc.w ?? PEN_NOTE_DEFAULT_WIDTH;
+  const pagesRef = useRef<SketchPage[]>(clonePages(initialDoc.pages));
+  const activePageIndexRef = useRef<number>(0);
+  const favoritesRef = useRef<SketchFavoriteSlot[]>(favorites);
+  const audioMemosRef = useRef<SketchAudioMemo[]>(audioMemos);
+  const ocrTextRef = useRef<string>(ocrText);
+  const paperBgRef = useRef<SketchPaperBg>(paperBg);
+
+  const undoStackRef = useRef<SketchPage[][]>([]);
+  const redoStackRef = useRef<SketchPage[][]>([]);
+
+  const activeStrokeRef = useRef<{ pageIndex: number; stroke: SketchStroke } | null>(null);
+  const lassoPolygonRef = useRef<{ pageIndex: number; points: Array<[number, number]> } | null>(null);
+  const selectionRef = useRef<LassoSelection | null>(null);
+  const selectionDragRef = useRef<{
+    mode: "move" | "resize";
+    pageIndex: number;
+    startX: number;
+    startY: number;
+    origStrokes: SketchStroke[];
+    origBounds: { minX: number; minY: number; maxX: number; maxY: number };
+    moved: boolean;
+  } | null>(null);
+
   const activePointerIdRef = useRef<number | null>(null);
   const erasingPointerRef = useRef<boolean>(false);
   const erasedDirtyRef = useRef<boolean>(false);
-  const handPanPointerRef = useRef<{ pointerId: number; lastY: number } | null>(null);
-  const twoFingerPanRef = useRef<{ active: boolean; lastMidY: number }>({
-    active: false,
-    lastMidY: 0,
-  });
+  const handPanPointerRef = useRef<{
+    pointerId: number;
+    lastX: number;
+    lastY: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+
+  const pinchRef = useRef<{
+    active: boolean;
+    lastMidX: number;
+    lastMidY: number;
+    lastDist: number;
+  }>({ active: false, lastMidX: 0, lastMidY: 0, lastDist: 0 });
+
   const touchStrokeStartedAtRef = useRef<number>(0);
   const lastPenSeenAtRef = useRef<number>(0);
   const manualTouchUnlockRef = useRef<boolean>(false);
@@ -166,9 +302,26 @@ export function PenNoteEditor({
   const scrollHideTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
+  const shapeHoldTimerRef = useRef<number | null>(null);
+  const shapeHoldAnchorRef = useRef<{ x: number; y: number } | null>(null);
+  const shapeSnappedForStrokeRef = useRef<boolean>(false);
+
+  const recordingStateRef = useRef<{
+    active: boolean;
+    startMs: number;
+    tempTakeId: string;
+  }>({ active: false, startMs: 0, tempTakeId: "" });
+  const playbackStateRef = useRef<{
+    playing: boolean;
+    currentMs: number;
+    memoId: string | null;
+  }>({ playing: false, currentMs: 0, memoId: null });
+
+  const zoomRef = useRef<number>(1);
+  const panXRef = useRef<number>(0);
   const scrollYRef = useRef<number>(0);
-  const docHeightRef = useRef<number>(docHeight);
-  const paperBgRef = useRef<SketchPaperBg>(paperBg);
+  const stageSizeRef = useRef<{ w: number; h: number }>({ w: 760, h: 520 });
+
   const titleRef = useRef<string>(title);
   const contentRef = useRef<string>(note.content);
   const lastSavedRef = useRef<{ title: string; content: string }>({
@@ -178,6 +331,9 @@ export function PenNoteEditor({
   const saveTimerRef = useRef<number | null>(null);
   const noteIdRef = useRef<string>(note.id);
   const onSaveNoteRef = useRef(onSaveNote);
+
+  const pdfImageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const pdfImageLoadingRef = useRef<Set<string>>(new Set());
 
   const paletteCacheRef = useRef<Record<SketchColorId, string>>({
     ink: "#1c1b1a",
@@ -189,23 +345,38 @@ export function PenNoteEditor({
   });
 
   useEffect(() => {
-    noteIdRef.current = note.id;
     onSaveNoteRef.current = onSaveNote;
-  }, [note.id, onSaveNote]);
+  }, [onSaveNote]);
 
   useEffect(() => {
-    docHeightRef.current = docHeight;
-  }, [docHeight]);
+    titleRef.current = title;
+  }, [title]);
 
   useEffect(() => {
     paperBgRef.current = paperBg;
   }, [paperBg]);
 
   useEffect(() => {
-    titleRef.current = title;
-  }, [title]);
+    favoritesRef.current = favorites;
+  }, [favorites]);
 
-  const showToast = useCallback((msg: string, durationMs = 2200) => {
+  useEffect(() => {
+    audioMemosRef.current = audioMemos;
+  }, [audioMemos]);
+
+  useEffect(() => {
+    ocrTextRef.current = ocrText;
+  }, [ocrText]);
+
+  useEffect(() => {
+    selectionRef.current = selection;
+  }, [selection]);
+
+  useEffect(() => {
+    activePageIndexRef.current = activePageIndex;
+  }, [activePageIndex]);
+
+  const showToast = useCallback((msg: string, durationMs = 2400) => {
     setStatusToast(msg);
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
@@ -216,14 +387,66 @@ export function PenNoteEditor({
     }, durationMs);
   }, []);
 
-  const scale = useMemo(
-    () => Math.max(0.3, stageSize.w / baseWidth),
-    [baseWidth, stageSize.w]
+  const computePageLayouts = useCallback(
+    (pages: SketchPage[] = pagesRef.current): {
+      layouts: PageLayout[];
+      totalHeight: number;
+    } => {
+      const layouts: PageLayout[] = [];
+      let top = 16;
+      for (let i = 0; i < pages.length; i += 1) {
+        const pg = pages[i];
+        const width = pg.w ?? baseWidth;
+        const height = pg.h || PEN_NOTE_DEFAULT_HEIGHT;
+        layouts.push({ index: i, top, width, height });
+        top += height + PAGE_GAP;
+      }
+      return { layouts, totalHeight: Math.max(PEN_NOTE_DEFAULT_HEIGHT, top + 40) };
+    },
+    [baseWidth]
   );
 
-  const maxScrollY = useMemo(
-    () => Math.max(0, Math.round(docHeight * scale - stageSize.h)),
-    [docHeight, scale, stageSize.h]
+  const getScaleAndPan = useCallback(
+    (
+      nextZoom = zoomRef.current,
+      nextPanX = panXRef.current,
+      nextScrollY = scrollYRef.current,
+      customPages = pagesRef.current
+    ) => {
+      const cssW = Math.max(240, stageSizeRef.current.w);
+      const cssH = Math.max(200, stageSizeRef.current.h);
+      const fitScale = Math.max(0.24, (cssW - 24) / baseWidth);
+      const effectiveScale = fitScale * nextZoom;
+      const pagePixelW = baseWidth * effectiveScale;
+      const { layouts, totalHeight } = computePageLayouts(customPages);
+
+      let clampedPanX: number;
+      if (pagePixelW <= cssW - 12) {
+        clampedPanX = Math.round((cssW - pagePixelW) / 2);
+      } else {
+        const minPanX = cssW - pagePixelW - 12;
+        const maxPanX = 12;
+        clampedPanX = Math.max(minPanX, Math.min(maxPanX, nextPanX));
+      }
+
+      const maxScrollYVal = Math.max(
+        0,
+        Math.round(totalHeight * effectiveScale - cssH)
+      );
+      const clampedScrollY = Math.max(0, Math.min(maxScrollYVal, nextScrollY));
+
+      return {
+        cssW,
+        cssH,
+        effectiveScale,
+        panX: clampedPanX,
+        scrollY: clampedScrollY,
+        maxScrollY: maxScrollYVal,
+        layouts,
+        totalHeight,
+      };
+    },
+    [baseWidth, computePageLayouts]
   );
 
   const refreshPalette = useCallback(() => {
@@ -240,140 +463,260 @@ export function PenNoteEditor({
     };
   }, []);
 
-  const drawBackground = useCallback(
-    (
-      ctx: CanvasRenderingContext2D,
-      logicalW: number,
-      logicalH: number,
-      bg: SketchPaperBg
-    ) => {
-      if (bg === "plain") return;
-      const el = stageRef.current;
-      const borderColor = el
-        ? getComputedStyle(el).getPropertyValue("--border-subtle").trim()
-        : "";
-      ctx.save();
-      ctx.strokeStyle = borderColor || "rgba(128, 128, 128, 0.22)";
-      ctx.globalAlpha = bg === "ruled" ? 0.55 : 0.4;
-      ctx.lineWidth = 1.1;
-      const step = 36;
-      ctx.beginPath();
-      for (let y = step; y < logicalH; y += step) {
-        ctx.moveTo(0, y + 0.5);
-        ctx.lineTo(logicalW, y + 0.5);
+  const redrawCommittedRef = useRef<() => void>(() => {});
+
+  const redrawCommittedLayer = useCallback(() => {
+    const canvas = baseCanvasRef.current;
+    const stage = stageRef.current;
+    if (!canvas || !stage) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const cssW = Math.max(240, stage.clientWidth);
+    const cssH = Math.max(200, stage.clientHeight);
+    stageSizeRef.current = { w: cssW, h: cssH };
+
+    if (
+      canvas.width !== Math.round(cssW * dpr) ||
+      canvas.height !== Math.round(cssH * dpr)
+    ) {
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+    }
+    const liveCanvas = liveCanvasRef.current;
+    if (
+      liveCanvas &&
+      (liveCanvas.width !== canvas.width || liveCanvas.height !== canvas.height)
+    ) {
+      liveCanvas.width = canvas.width;
+      liveCanvas.height = canvas.height;
+    }
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const { effectiveScale, panX, scrollY: sy, layouts } = getScaleAndPan();
+    panXRef.current = panX;
+    scrollYRef.current = sy;
+
+    const styles = getComputedStyle(stage);
+    const borderCol =
+      styles.getPropertyValue("--border-subtle").trim() || "rgba(128,128,128,0.28)";
+    const accentCol =
+      styles.getPropertyValue("--accent").trim() || "#9b3347";
+    const paperCol =
+      styles.getPropertyValue("--bg-canvas").trim() || "#18181b";
+    const mutedCol =
+      styles.getPropertyValue("--text-muted").trim() || "rgba(128,128,128,0.65)";
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    refreshPalette();
+    ctx.save();
+    ctx.translate(panX, -sy);
+    ctx.scale(effectiveScale, effectiveScale);
+
+    const viewTopLogical = sy / effectiveScale - 80;
+    const viewBottomLogical = (sy + cssH) / effectiveScale + 80;
+
+    const playback = playbackStateRef.current;
+
+    for (const layout of layouts) {
+      const page = pagesRef.current[layout.index];
+      if (!page) continue;
+      if (
+        layout.top + layout.height < viewTopLogical ||
+        layout.top > viewBottomLogical
+      ) {
+        continue;
       }
-      if (bg === "grid") {
-        for (let x = step; x < logicalW; x += step) {
-          ctx.moveTo(x + 0.5, 0);
-          ctx.lineTo(x + 0.5, logicalH);
+
+      ctx.save();
+      ctx.translate(0, layout.top);
+
+      // Page surface
+      ctx.fillStyle = page.pdfBg?.attId ? "#ffffff" : paperCol;
+      ctx.fillRect(0, 0, layout.width, layout.height);
+
+      // PDF Slide background if present
+      if (page.pdfBg?.attId) {
+        const attId = page.pdfBg.attId;
+        const cached = pdfImageCacheRef.current.get(attId);
+        if (cached && cached.complete && cached.naturalWidth > 0) {
+          ctx.drawImage(cached, 0, 0, layout.width, layout.height);
+        } else if (!pdfImageLoadingRef.current.has(attId)) {
+          pdfImageLoadingRef.current.add(attId);
+          const img = new Image();
+          img.onload = () => {
+            pdfImageCacheRef.current.set(attId, img);
+            pdfImageLoadingRef.current.delete(attId);
+            redrawCommittedRef.current();
+          };
+          img.onerror = () => {
+            pdfImageLoadingRef.current.delete(attId);
+          };
+          img.src = `/api/attachments/${attId}`;
         }
-      }
-      ctx.stroke();
-      ctx.restore();
-    },
-    []
-  );
-
-  const redrawCommittedLayer = useCallback(
-    (
-      nextBg: SketchPaperBg = paperBgRef.current,
-      nextHeight: number = docHeightRef.current,
-      nextScrollY: number = scrollYRef.current
-    ) => {
-      const canvas = baseCanvasRef.current;
-      const stage = stageRef.current;
-      if (!canvas || !stage) return;
-
-      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-      const cssW = Math.max(240, stage.clientWidth);
-      const cssH = Math.max(200, stage.clientHeight);
-      const currentScale = Math.max(0.3, cssW / baseWidth);
-
-      if (
-        canvas.width !== Math.round(cssW * dpr) ||
-        canvas.height !== Math.round(cssH * dpr)
-      ) {
-        canvas.width = Math.round(cssW * dpr);
-        canvas.height = Math.round(cssH * dpr);
-      }
-      const liveCanvas = liveCanvasRef.current;
-      if (
-        liveCanvas &&
-        (liveCanvas.width !== canvas.width || liveCanvas.height !== canvas.height)
-      ) {
-        liveCanvas.width = canvas.width;
-        liveCanvas.height = canvas.height;
+      } else {
+        drawPaperTemplate(
+          ctx,
+          layout.width,
+          layout.height,
+          page.bg ?? paperBgRef.current,
+          borderCol,
+          accentCol
+        );
       }
 
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
+      // Page frame & indicator
+      ctx.strokeStyle =
+        layout.index === activePageIndexRef.current ? accentCol : borderCol;
+      ctx.lineWidth = layout.index === activePageIndexRef.current ? 1.8 / effectiveScale : 1.1 / effectiveScale;
+      ctx.strokeRect(0, 0, layout.width, layout.height);
 
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, cssW, cssH);
+      if (layouts.length > 1) {
+        ctx.fillStyle = mutedCol;
+        ctx.font = "600 18px sans-serif";
+        ctx.fillText(`Page ${layout.index + 1} / ${layouts.length}`, 20, layout.height - 16);
+      }
 
-      refreshPalette();
-      ctx.save();
-      ctx.translate(0, -nextScrollY);
-      ctx.scale(currentScale, currentScale);
-      drawBackground(ctx, baseWidth, nextHeight, nextBg);
-
-      const viewTopLogical = nextScrollY / currentScale - 64;
-      const viewBottomLogical = (nextScrollY + cssH) / currentScale + 64;
-      for (const stroke of strokesRef.current) {
+      // Committed strokes
+      for (const stroke of page.strokes) {
         let minY = Infinity;
         let maxY = -Infinity;
         for (const pt of stroke.p) {
           if (pt[1] < minY) minY = pt[1];
           if (pt[1] > maxY) maxY = pt[1];
         }
-        if (maxY < viewTopLogical || minY > viewBottomLogical) continue;
-        renderStrokeToCanvas(ctx, stroke, paletteCacheRef.current[stroke.c]);
+        const strokeBottomDoc = layout.top + maxY;
+        const strokeTopDoc = layout.top + minY;
+        if (strokeBottomDoc < viewTopLogical || strokeTopDoc > viewBottomLogical) {
+          continue;
+        }
+        let opacityScale = 1;
+        if (
+          playback.playing &&
+          playback.memoId &&
+          stroke.aid === playback.memoId &&
+          typeof stroke.at === "number" &&
+          stroke.at > playback.currentMs
+        ) {
+          opacityScale = 0.22;
+        }
+        renderStrokeToCanvas(ctx, stroke, paletteCacheRef.current[stroke.c], {
+          opacityScale,
+        });
       }
+
       ctx.restore();
-    },
-    [baseWidth, drawBackground, refreshPalette]
-  );
+    }
 
-  const redrawLiveLayer = useCallback(
-    (nextScrollY: number = scrollYRef.current) => {
-      const live = liveCanvasRef.current;
-      const stage = stageRef.current;
-      if (!live || !stage) return;
+    ctx.restore();
+  }, [getScaleAndPan, refreshPalette]);
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-      const cssW = Math.max(240, stage.clientWidth);
-      const cssH = Math.max(200, stage.clientHeight);
-      const currentScale = Math.max(0.3, cssW / baseWidth);
+  useEffect(() => {
+    redrawCommittedRef.current = redrawCommittedLayer;
+  }, [redrawCommittedLayer]);
 
-      const ctx = live.getContext("2d");
-      if (!ctx) return;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, cssW, cssH);
+  const redrawLiveLayer = useCallback(() => {
+    const live = liveCanvasRef.current;
+    const stage = stageRef.current;
+    if (!live || !stage) return;
 
-      const active = activeStrokeRef.current;
-      if (active) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const cssW = Math.max(240, stage.clientWidth);
+    const cssH = Math.max(200, stage.clientHeight);
+
+    const ctx = live.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    const { effectiveScale, panX, scrollY: sy, layouts } = getScaleAndPan();
+    const styles = getComputedStyle(stage);
+    const accentCol = styles.getPropertyValue("--accent").trim() || "#9b3347";
+
+    ctx.save();
+    ctx.translate(panX, -sy);
+    ctx.scale(effectiveScale, effectiveScale);
+
+    const active = activeStrokeRef.current;
+    if (active) {
+      const layout = layouts[active.pageIndex];
+      if (layout) {
         ctx.save();
-        ctx.translate(0, -nextScrollY);
-        ctx.scale(currentScale, currentScale);
-        renderStrokeToCanvas(ctx, active, paletteCacheRef.current[active.c]);
+        ctx.translate(0, layout.top);
+        renderStrokeToCanvas(
+          ctx,
+          active.stroke,
+          paletteCacheRef.current[active.stroke.c]
+        );
         ctx.restore();
       }
-    },
-    [baseWidth]
-  );
+    }
 
-  const updateScrollY = useCallback(
-    (rawNext: number, customDocHeight?: number) => {
-      const stage = stageRef.current;
-      const cssW = stage ? Math.max(240, stage.clientWidth) : stageSize.w;
-      const cssH = stage ? Math.max(200, stage.clientHeight) : stageSize.h;
-      const currentScale = Math.max(0.3, cssW / baseWidth);
-      const h = customDocHeight ?? docHeightRef.current;
-      const limit = Math.max(0, Math.round(h * currentScale - cssH));
-      const clamped = Math.max(0, Math.min(limit, Math.round(rawNext)));
-      if (clamped === scrollYRef.current) return;
-      scrollYRef.current = clamped;
-      setScrollY(clamped);
+    const lasso = lassoPolygonRef.current;
+    if (lasso && lasso.points.length > 1) {
+      const layout = layouts[lasso.pageIndex];
+      if (layout) {
+        ctx.save();
+        ctx.translate(0, layout.top);
+        ctx.strokeStyle = accentCol;
+        ctx.lineWidth = Math.max(1.5, 2 / effectiveScale);
+        ctx.setLineDash([8 / effectiveScale, 6 / effectiveScale]);
+        ctx.beginPath();
+        ctx.moveTo(lasso.points[0][0], lasso.points[0][1]);
+        for (let i = 1; i < lasso.points.length; i += 1) {
+          ctx.lineTo(lasso.points[i][0], lasso.points[i][1]);
+        }
+        ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    const sel = selectionRef.current;
+    if (sel && sel.indices.length > 0) {
+      const layout = layouts[sel.pageIndex];
+      const page = pagesRef.current[sel.pageIndex];
+      const bounds = page ? getSelectionBounds(page.strokes, sel.indices) : null;
+      if (layout && bounds) {
+        ctx.save();
+        ctx.translate(0, layout.top);
+        const pad = 10;
+        const bx = bounds.minX - pad;
+        const by = bounds.minY - pad;
+        const bw = bounds.maxX - bounds.minX + pad * 2;
+        const bh = bounds.maxY - bounds.minY + pad * 2;
+
+        ctx.strokeStyle = accentCol;
+        ctx.lineWidth = 2 / effectiveScale;
+        ctx.setLineDash([6 / effectiveScale, 5 / effectiveScale]);
+        ctx.strokeRect(bx, by, bw, bh);
+
+        // Resize handle bottom-right
+        ctx.setLineDash([]);
+        const handleR = 9 / effectiveScale;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(bx + bw - handleR, by + bh - handleR, handleR * 2, handleR * 2);
+        ctx.strokeRect(bx + bw - handleR, by + bh - handleR, handleR * 2, handleR * 2);
+        ctx.restore();
+      }
+    }
+
+    ctx.restore();
+  }, [getScaleAndPan]);
+
+  const applyViewportTransform = useCallback(
+    (nextZoom: number, nextPanX: number, nextScrollY: number) => {
+      const clampedZoom = Math.max(1, Math.min(3, nextZoom));
+      zoomRef.current = clampedZoom;
+      setZoom(clampedZoom);
+
+      const resolved = getScaleAndPan(clampedZoom, nextPanX, nextScrollY);
+      panXRef.current = resolved.panX;
+      scrollYRef.current = resolved.scrollY;
+      setScrollY(resolved.scrollY);
       setIsScrollingActive(true);
       if (scrollHideTimerRef.current !== null) {
         window.clearTimeout(scrollHideTimerRef.current);
@@ -381,11 +724,11 @@ export function PenNoteEditor({
       scrollHideTimerRef.current = window.setTimeout(() => {
         setIsScrollingActive(false);
         scrollHideTimerRef.current = null;
-      }, 1200);
-      redrawCommittedLayer(paperBgRef.current, h, clamped);
-      redrawLiveLayer(clamped);
+      }, 1100);
+      redrawCommittedLayer();
+      redrawLiveLayer();
     },
-    [baseWidth, redrawCommittedLayer, redrawLiveLayer, stageSize.h, stageSize.w]
+    [getScaleAndPan, redrawCommittedLayer, redrawLiveLayer]
   );
 
   const flushSave = useCallback(
@@ -410,76 +753,124 @@ export function PenNoteEditor({
         setSaveState("saved");
       } catch (err) {
         setSaveState("error");
-        setSaveError(
-          err instanceof Error ? err.message : "Could not save pen note."
-        );
+        setSaveError(err instanceof Error ? err.message : "Failed to save pen note.");
       }
     },
     []
   );
 
-  const scheduleSave = useCallback(
-    (nextContent?: string) => {
-      if (typeof nextContent === "string") {
-        contentRef.current = nextContent;
-      }
-      setSaveState("unsaved");
-      if (saveTimerRef.current !== null) {
-        window.clearTimeout(saveTimerRef.current);
-      }
-      saveTimerRef.current = window.setTimeout(() => {
-        saveTimerRef.current = null;
-        void flushSave();
-      }, 500);
-    },
-    [flushSave]
-  );
+  const scheduleSave = useCallback(() => {
+    setSaveState("unsaved");
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      void flushSave();
+    }, 850);
+  }, [flushSave]);
 
   const commitDocument = useCallback(
-    (nextBg: SketchPaperBg = paperBgRef.current, nextHeight: number = docHeightRef.current) => {
+    (overrides?: Partial<Pick<PenNoteDocument, "ocrText" | "audio" | "favorites" | "bg">>) => {
+      const nextBg = overrides?.bg ?? paperBgRef.current;
+      const nextOcr = overrides?.ocrText ?? ocrTextRef.current;
+      const nextAudio = overrides?.audio ?? audioMemosRef.current;
+      const nextFavs = overrides?.favorites ?? favoritesRef.current;
+
+      const pagesSnapshot = clonePages(pagesRef.current);
+      setPagesState(pagesSnapshot);
+
       const serialized = serializePenNoteContent({
-        v: 1,
+        v: 2,
         w: baseWidth,
-        h: nextHeight,
+        h: PEN_NOTE_DEFAULT_HEIGHT,
         bg: nextBg,
-        strokes: strokesRef.current,
+        pages: pagesSnapshot,
+        ...(nextOcr ? { ocrText: nextOcr } : {}),
+        ...(nextAudio.length > 0 ? { audio: nextAudio } : {}),
+        favorites: nextFavs,
       });
-      if (serialized !== contentRef.current) {
-        scheduleSave(serialized);
-      }
+      contentRef.current = serialized;
+      scheduleSave();
     },
     [baseWidth, scheduleSave]
   );
 
+  const pushUndoSnapshot = useCallback(() => {
+    const snap = clonePages(pagesRef.current);
+    undoStackRef.current.push(snap);
+    if (undoStackRef.current.length > 40) {
+      undoStackRef.current.shift();
+    }
+    redoStackRef.current = [];
+    setUndoCount(undoStackRef.current.length);
+    setRedoCount(0);
+  }, []);
+
+  // Re-initialize ONLY when switching to a different note ID
   useEffect(() => {
-    const win = window as Window & {
-      __puggyEditorFlushSave?: () => void;
-      __puggyEditorHandleBack?: () => boolean;
-    };
-    win.__puggyEditorFlushSave = () => {
-      void flushSave();
-    };
-    win.__puggyEditorHandleBack = () => {
-      if (openPopover) {
-        setOpenPopover(null);
-        return true;
-      }
-      if (noteMenuOpen) {
-        setNoteMenuOpen(false);
-        return true;
-      }
-      return false;
-    };
-    return () => {
-      delete win.__puggyEditorFlushSave;
-      delete win.__puggyEditorHandleBack;
-    };
-  }, [flushSave, noteMenuOpen, openPopover]);
+    if (noteIdRef.current === note.id) return;
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const prevId = noteIdRef.current;
+    const prevTitle = titleRef.current.trim() || "Untitled Pen Note";
+    const prevContent = contentRef.current;
+    if (
+      prevTitle !== lastSavedRef.current.title ||
+      prevContent !== lastSavedRef.current.content
+    ) {
+      void onSaveNoteRef.current(prevId, {
+        title: prevTitle,
+        content: prevContent,
+      });
+    }
+
+    noteIdRef.current = note.id;
+    const parsed = parsePenNoteContent(note.content);
+    pagesRef.current = clonePages(parsed.pages);
+    setPagesState(pagesRef.current);
+    activePageIndexRef.current = 0;
+    setActivePageIndex(0);
+    paperBgRef.current = parsed.bg;
+    setPaperBg(parsed.bg);
+    const nextFavs = parsed.favorites ?? DEFAULT_FAVORITE_SLOTS;
+    favoritesRef.current = nextFavs;
+    setFavorites(nextFavs);
+    const nextAudio = parsed.audio ?? [];
+    audioMemosRef.current = nextAudio;
+    setAudioMemos(nextAudio);
+    setVoiceBarVisible(nextAudio.length > 0);
+    setActiveAudioId(nextAudio[0]?.id ?? null);
+    const nextOcr = parsed.ocrText ?? "";
+    ocrTextRef.current = nextOcr;
+    setOcrText(nextOcr);
+    setSelection(null);
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+    setUndoCount(0);
+    setRedoCount(0);
+    zoomRef.current = 1;
+    setZoom(1);
+    panXRef.current = 0;
+    scrollYRef.current = 0;
+    setScrollY(0);
+    setTitle(note.title);
+    titleRef.current = note.title;
+    contentRef.current = note.content;
+    lastSavedRef.current = { title: note.title, content: note.content };
+    setSaveState("saved");
+    setSaveError(null);
+    redrawCommittedLayer();
+    redrawLiveLayer();
+  }, [note.content, note.id, note.title, redrawCommittedLayer, redrawLiveLayer]);
 
   useEffect(() => {
     return () => {
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
       }
       if (scrollHideTimerRef.current !== null) {
         window.clearTimeout(scrollHideTimerRef.current);
@@ -487,21 +878,24 @@ export function PenNoteEditor({
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
-      if (rafDrawRef.current !== 0) {
-        cancelAnimationFrame(rafDrawRef.current);
+      if (shapeHoldTimerRef.current !== null) {
+        window.clearTimeout(shapeHoldTimerRef.current);
       }
+      const nextTitle = titleRef.current.trim() || "Untitled Pen Note";
+      const nextContent = contentRef.current;
       if (
-        titleRef.current.trim() !== lastSavedRef.current.title ||
-        contentRef.current !== lastSavedRef.current.content
+        nextTitle !== lastSavedRef.current.title ||
+        nextContent !== lastSavedRef.current.content
       ) {
         void onSaveNoteRef.current(noteIdRef.current, {
-          title: titleRef.current.trim() || "Untitled Pen Note",
-          content: contentRef.current,
+          title: nextTitle,
+          content: nextContent,
         });
       }
     };
   }, []);
 
+  // Observe stage size and theme attribute changes
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
@@ -509,15 +903,10 @@ export function PenNoteEditor({
     const measureAndDraw = () => {
       const w = Math.max(240, stage.clientWidth);
       const h = Math.max(200, stage.clientHeight);
+      stageSizeRef.current = { w, h };
       setStageSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
-      const currentScale = Math.max(0.3, w / baseWidth);
-      const maxS = Math.max(0, Math.round(docHeightRef.current * currentScale - h));
-      if (scrollYRef.current > maxS) {
-        scrollYRef.current = maxS;
-        setScrollY(maxS);
-      }
-      redrawCommittedLayer(paperBgRef.current, docHeightRef.current, scrollYRef.current);
-      redrawLiveLayer(scrollYRef.current);
+      redrawCommittedLayer();
+      redrawLiveLayer();
     };
 
     measureAndDraw();
@@ -529,7 +918,7 @@ export function PenNoteEditor({
     }
 
     const mo = new MutationObserver(() => {
-      redrawCommittedLayer(paperBgRef.current, docHeightRef.current, scrollYRef.current);
+      redrawCommittedLayer();
     });
     mo.observe(document.documentElement, {
       attributes: true,
@@ -540,26 +929,39 @@ export function PenNoteEditor({
       ro?.disconnect();
       mo.disconnect();
     };
-  }, [baseWidth, redrawCommittedLayer, redrawLiveLayer]);
+  }, [redrawCommittedLayer, redrawLiveLayer]);
 
-  // Native non-passive touch listeners stop browser/WebView scrolling cleanly and drive 2-finger pan
+  // 2-Finger Pinch-to-Zoom & 2-Finger Smooth Pan
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
 
+    const getTouchMetrics = (touches: TouchList) => {
+      const a = touches[0];
+      const b = touches[1];
+      const midX = (a.clientX + b.clientX) / 2;
+      const midY = (a.clientY + b.clientY) / 2;
+      const dist = Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
+      return { midX, midY, dist };
+    };
+
     const onTouchStart = (e: TouchEvent) => {
       e.preventDefault();
       if (e.touches.length >= 2) {
-        const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
-        twoFingerPanRef.current = { active: true, lastMidY: midY };
-
+        const m = getTouchMetrics(e.touches);
+        pinchRef.current = {
+          active: true,
+          lastMidX: m.midX,
+          lastMidY: m.midY,
+          lastDist: m.dist,
+        };
         if (
           activeStrokeRef.current &&
-          performance.now() - touchStrokeStartedAtRef.current < 220
+          performance.now() - touchStrokeStartedAtRef.current < 240
         ) {
           activeStrokeRef.current = null;
           activePointerIdRef.current = null;
-          redrawLiveLayer(scrollYRef.current);
+          redrawLiveLayer();
         }
       }
     };
@@ -567,22 +969,50 @@ export function PenNoteEditor({
     const onTouchMove = (e: TouchEvent) => {
       e.preventDefault();
       if (e.touches.length >= 2) {
-        const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
-        if (!twoFingerPanRef.current.active) {
-          twoFingerPanRef.current = { active: true, lastMidY: midY };
+        const m = getTouchMetrics(e.touches);
+        if (!pinchRef.current.active) {
+          pinchRef.current = {
+            active: true,
+            lastMidX: m.midX,
+            lastMidY: m.midY,
+            lastDist: m.dist,
+          };
           return;
         }
-        const dy = midY - twoFingerPanRef.current.lastMidY;
-        twoFingerPanRef.current.lastMidY = midY;
-        if (Math.abs(dy) >= 0.5) {
-          updateScrollY(scrollYRef.current - dy);
-        }
+        const rect = stage.getBoundingClientRect();
+        const oldZoom = zoomRef.current;
+        const ratio =
+          pinchRef.current.lastDist > 24 && m.dist > 24
+            ? m.dist / pinchRef.current.lastDist
+            : 1;
+        const nextZoom = Math.max(1, Math.min(3, oldZoom * ratio));
+        const dxMid = m.midX - pinchRef.current.lastMidX;
+        const dyMid = m.midY - pinchRef.current.lastMidY;
+
+        const oldMetrics = getScaleAndPan(oldZoom);
+        const anchorStageX = pinchRef.current.lastMidX - rect.left;
+        const anchorStageY = pinchRef.current.lastMidY - rect.top;
+        const docX = (anchorStageX - oldMetrics.panX) / oldMetrics.effectiveScale;
+        const docY = (anchorStageY + oldMetrics.scrollY) / oldMetrics.effectiveScale;
+
+        const nextFitScale = Math.max(0.24, (stageSizeRef.current.w - 24) / baseWidth);
+        const nextScale = nextFitScale * nextZoom;
+        const nextPanX = m.midX - rect.left - docX * nextScale + dxMid * 0.2;
+        const nextScrollY = docY * nextScale - (m.midY - rect.top) - dyMid * 0.2;
+
+        pinchRef.current = {
+          active: true,
+          lastMidX: m.midX,
+          lastMidY: m.midY,
+          lastDist: m.dist,
+        };
+        applyViewportTransform(nextZoom, nextPanX, nextScrollY);
       }
     };
 
     const onTouchEnd = (e: TouchEvent) => {
       if (e.touches.length < 2) {
-        twoFingerPanRef.current.active = false;
+        pinchRef.current.active = false;
       }
     };
 
@@ -597,161 +1027,460 @@ export function PenNoteEditor({
       stage.removeEventListener("touchend", onTouchEnd);
       stage.removeEventListener("touchcancel", onTouchEnd);
     };
-  }, [redrawLiveLayer, updateScrollY]);
+  }, [applyViewportTransform, baseWidth, getScaleAndPan, redrawLiveLayer]);
 
   useEffect(() => {
     if (!openPopover && !noteMenuOpen) return;
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node;
-      if (openPopover) {
-        const insidePopover = popoverRef.current?.contains(target);
-        const insideTriggers =
-          colorBtnRef.current?.contains(target) ||
-          sizeBtnRef.current?.contains(target) ||
-          canvasMoreBtnRef.current?.contains(target);
-        if (!insidePopover && !insideTriggers) {
-          setOpenPopover(null);
-        }
-      }
-      if (noteMenuOpen && !noteMenuRef.current?.contains(target)) {
-        setNoteMenuOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (
+        openPopover &&
+        popoverRef.current &&
+        !popoverRef.current.contains(target) &&
+        !penBtnRef.current?.contains(target) &&
+        !hlBtnRef.current?.contains(target) &&
+        !canvasMoreBtnRef.current?.contains(target)
+      ) {
         setOpenPopover(null);
+      }
+      if (noteMenuOpen && noteMenuRef.current && !noteMenuRef.current.contains(target)) {
         setNoteMenuOpen(false);
       }
     };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
   }, [noteMenuOpen, openPopover]);
 
   const toggleToolbarPopover = (
-    kind: Exclude<OpenPopover, null>,
-    btnEl: HTMLButtonElement | null
+    which: Exclude<OpenPopover, null>,
+    el: HTMLButtonElement | null
   ) => {
-    if (openPopover === kind) {
+    if (openPopover === which) {
       setOpenPopover(null);
       return;
     }
-    if (btnEl && typeof window !== "undefined") {
-      const rect = btnEl.getBoundingClientRect();
-      const popWidth = kind === "canvas" ? 232 : kind === "color" ? 244 : 188;
-      const left = Math.max(
-        10,
-        Math.min(window.innerWidth - popWidth - 10, rect.left)
-      );
-      setPopoverCoords({ top: rect.bottom + 6, left });
+    if (el) {
+      const rect = el.getBoundingClientRect();
+      const maxLeft = Math.max(8, window.innerWidth - 284);
+      setPopoverCoords({
+        top: Math.round(rect.bottom + 6),
+        left: Math.max(8, Math.min(maxLeft, Math.round(rect.left))),
+      });
     }
-    setOpenPopover(kind);
+    setNoteMenuOpen(false);
+    setOpenPopover(which);
   };
 
-  const pushUndoSnapshot = () => {
-    undoStackRef.current = [
-      ...undoStackRef.current.slice(-39),
-      strokesRef.current.map((s) => ({ ...s, p: [...s.p] })),
-    ];
-    redoStackRef.current = [];
-    setUndoCount(undoStackRef.current.length);
-    setRedoCount(0);
+  const clientToPagePoint = useCallback(
+    (
+      clientX: number,
+      clientY: number,
+      lockedPageIndex?: number
+    ): { pageIndex: number; x: number; y: number } | null => {
+      const stage = stageRef.current;
+      if (!stage) return null;
+      const rect = stage.getBoundingClientRect();
+      const { effectiveScale, panX, scrollY: sy, layouts } = getScaleAndPan();
+      const docX = (clientX - rect.left - panX) / effectiveScale;
+      const docY = (clientY - rect.top + sy) / effectiveScale;
+
+      let chosen = layouts[0];
+      if (typeof lockedPageIndex === "number" && layouts[lockedPageIndex]) {
+        chosen = layouts[lockedPageIndex];
+      } else {
+        for (const l of layouts) {
+          if (docY <= l.top + l.height + PAGE_GAP / 2) {
+            chosen = l;
+            break;
+          }
+          chosen = l;
+        }
+      }
+      if (!chosen) return null;
+      const x = Math.round(Math.max(0, Math.min(chosen.width, docX)) * 10) / 10;
+      const y =
+        Math.round(Math.max(0, Math.min(chosen.height, docY - chosen.top)) * 10) / 10;
+      return { pageIndex: chosen.index, x, y };
+    },
+    [getScaleAndPan]
+  );
+
+  const extractPressure = (e: PointerEvent | React.PointerEvent): number => {
+    const rawP = e.pointerType === "pen" ? e.pressure : 0.5;
+    return Math.round(
+      Math.min(1, Math.max(0.15, rawP > 0 ? rawP : 0.5)) * 10
+    ) / 10;
+  };
+
+  const eraseAtPoint = (pageIndex: number, lx: number, ly: number) => {
+    const page = pagesRef.current[pageIndex];
+    if (!page || page.strokes.length === 0) return;
+    const hitIdx = page.strokes.findIndex((st) => hitTestStroke(lx, ly, st, 15));
+    if (hitIdx === -1) return;
+    if (!erasedDirtyRef.current) {
+      pushUndoSnapshot();
+      erasedDirtyRef.current = true;
+    }
+    page.strokes = page.strokes.filter((_, idx) => idx !== hitIdx);
+    redrawCommittedLayer();
   };
 
   const handleUndo = () => {
     const prev = undoStackRef.current.pop();
     if (!prev) return;
-    redoStackRef.current.push(
-      strokesRef.current.map((s) => ({ ...s, p: [...s.p] }))
-    );
-    strokesRef.current = prev;
+    redoStackRef.current.push(clonePages(pagesRef.current));
+    pagesRef.current = prev;
+    if (activePageIndexRef.current >= prev.length) {
+      activePageIndexRef.current = Math.max(0, prev.length - 1);
+      setActivePageIndex(activePageIndexRef.current);
+    }
+    setSelection(null);
     setUndoCount(undoStackRef.current.length);
     setRedoCount(redoStackRef.current.length);
     redrawCommittedLayer();
+    redrawLiveLayer();
     commitDocument();
   };
 
   const handleRedo = () => {
     const next = redoStackRef.current.pop();
     if (!next) return;
-    undoStackRef.current.push(
-      strokesRef.current.map((s) => ({ ...s, p: [...s.p] }))
-    );
-    strokesRef.current = next;
+    undoStackRef.current.push(clonePages(pagesRef.current));
+    pagesRef.current = next;
+    setSelection(null);
     setUndoCount(undoStackRef.current.length);
     setRedoCount(redoStackRef.current.length);
     redrawCommittedLayer();
+    redrawLiveLayer();
     commitDocument();
   };
 
-  const handleClear = () => {
+  const handleClearActivePage = () => {
+    const idx = activePageIndexRef.current;
+    const page = pagesRef.current[idx];
     setOpenPopover(null);
-    if (strokesRef.current.length === 0) return;
+    if (!page || page.strokes.length === 0) return;
     pushUndoSnapshot();
-    strokesRef.current = [];
+    page.strokes = [];
+    setSelection(null);
     redrawCommittedLayer();
+    redrawLiveLayer();
     commitDocument();
+    showToast(`Cleared Page ${idx + 1}`);
   };
 
-  const handleAddPageSpace = () => {
-    setOpenPopover(null);
-    const nextH = Math.min(SKETCH_MAX_HEIGHT, docHeightRef.current + PEN_NOTE_STEP_HEIGHT);
-    if (nextH === docHeightRef.current) {
-      showToast("Maximum page length reached.");
-      return;
-    }
-    docHeightRef.current = nextH;
-    setDocHeight(nextH);
-    const stage = stageRef.current;
-    const cssW = stage ? Math.max(240, stage.clientWidth) : stageSize.w;
-    const currentScale = Math.max(0.3, cssW / baseWidth);
-    const bump = Math.round(240 * currentScale);
-    updateScrollY(scrollYRef.current + bump, nextH);
-    commitDocument(paperBgRef.current, nextH);
-    showToast("Added more page space.");
+  const handleExtendActivePage = () => {
+    const idx = activePageIndexRef.current;
+    const page = pagesRef.current[idx];
+    if (!page || page.h >= SKETCH_MAX_HEIGHT) return;
+    pushUndoSnapshot();
+    page.h = Math.min(SKETCH_MAX_HEIGHT, page.h + PEN_NOTE_STEP_HEIGHT);
+    redrawCommittedLayer();
+    redrawLiveLayer();
+    commitDocument();
+    showToast("Extended page height");
   };
 
   const handleSelectPaperBg = (nextBg: SketchPaperBg) => {
-    setOpenPopover(null);
-    if (nextBg === paperBgRef.current) return;
     paperBgRef.current = nextBg;
     setPaperBg(nextBg);
-    redrawCommittedLayer(nextBg, docHeightRef.current, scrollYRef.current);
-    commitDocument(nextBg, docHeightRef.current);
+    const activePage = pagesRef.current[activePageIndexRef.current];
+    if (activePage) activePage.bg = nextBg;
+    redrawCommittedLayer();
+    commitDocument({ bg: nextBg });
+    setOpenPopover(null);
   };
 
-  const extractLogicalPoint = (
-    e: PointerEvent | React.PointerEvent<HTMLCanvasElement>
-  ): [number, number, number] => {
-    const canvas = liveCanvasRef.current;
-    if (!canvas) return [0, 0, 0.5];
-    const rect = canvas.getBoundingClientRect();
-    const currentScale = Math.max(0.3, rect.width / baseWidth);
-    const cssX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
-    const cssY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
-    const logicalX = Math.max(0, Math.min(baseWidth, cssX / currentScale));
-    const logicalY = Math.max(
-      0,
-      Math.min(docHeightRef.current, (cssY + scrollYRef.current) / currentScale)
+  const handleApplyFavorite = (slot: SketchFavoriteSlot) => {
+    if (slot.brush === "hl") {
+      setTool("hl");
+      setLastDrawTool("hl");
+      setColor(slot.color);
+      setHlSize(slot.size);
+    } else {
+      setTool("pen");
+      setLastDrawTool("pen");
+      setPenBrush(slot.brush);
+      setColor(slot.color);
+      setPenSize(slot.size);
+    }
+    setOpenPopover(null);
+  };
+
+  const handleSaveFavoriteSlot = (slotIdx: number) => {
+    const nextSlot: SketchFavoriteSlot =
+      tool === "hl"
+        ? { brush: "hl", color, size: hlSize }
+        : { brush: penBrush, color, size: penSize };
+    const updated = favoritesRef.current.map((s, i) => (i === slotIdx ? nextSlot : s));
+    favoritesRef.current = updated;
+    setFavorites(updated);
+    commitDocument({ favorites: updated });
+    showToast(`Saved to Slot ${slotIdx + 1}`);
+  };
+
+  // Multi-page drawer actions
+  const scrollToPage = (pageIndex: number) => {
+    const { layouts } = computePageLayouts(pagesRef.current);
+    const target = layouts[pageIndex];
+    if (!target) return;
+    activePageIndexRef.current = pageIndex;
+    setActivePageIndex(pageIndex);
+    const { effectiveScale } = getScaleAndPan();
+    applyViewportTransform(
+      zoomRef.current,
+      panXRef.current,
+      Math.max(0, Math.round(target.top * effectiveScale - 12))
     );
-    const p = e.pressure > 0 ? Math.min(1, Math.max(0.1, e.pressure)) : 0.5;
-    return [logicalX, logicalY, p];
   };
 
-  const eraseAtPoint = (lx: number, ly: number) => {
-    const before = strokesRef.current.length;
-    if (before === 0) return;
-    const next = strokesRef.current.filter((s) => !hitTestStroke(lx, ly, s, 16));
-    if (next.length !== before) {
-      if (!erasedDirtyRef.current) {
-        pushUndoSnapshot();
-        erasedDirtyRef.current = true;
+  const handleAddBlankPage = () => {
+    pushUndoSnapshot();
+    const newPage = createEmptyPenPage(paperBgRef.current, pagesRef.current.length + 1);
+    pagesRef.current = [...pagesRef.current, newPage];
+    const nextIdx = pagesRef.current.length - 1;
+    activePageIndexRef.current = nextIdx;
+    setActivePageIndex(nextIdx);
+    commitDocument();
+    redrawCommittedLayer();
+    window.setTimeout(() => scrollToPage(nextIdx), 30);
+    setPageDrawerOpen(false);
+    showToast(`Added Page ${nextIdx + 1}`);
+  };
+
+  const handleDuplicatePage = (index: number) => {
+    const src = pagesRef.current[index];
+    if (!src) return;
+    pushUndoSnapshot();
+    const cloned = clonePages([src])[0];
+    cloned.id = `page-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const next = [...pagesRef.current];
+    next.splice(index + 1, 0, cloned);
+    pagesRef.current = next;
+    activePageIndexRef.current = index + 1;
+    setActivePageIndex(index + 1);
+    commitDocument();
+    redrawCommittedLayer();
+  };
+
+  const handleDeletePage = (index: number) => {
+    if (pagesRef.current.length <= 1) return;
+    pushUndoSnapshot();
+    pagesRef.current = pagesRef.current.filter((_, i) => i !== index);
+    const nextIdx = Math.min(index, pagesRef.current.length - 1);
+    activePageIndexRef.current = nextIdx;
+    setActivePageIndex(nextIdx);
+    setSelection(null);
+    commitDocument();
+    redrawCommittedLayer();
+    redrawLiveLayer();
+  };
+
+  const handleMovePage = (index: number, dir: -1 | 1) => {
+    const targetIdx = index + dir;
+    if (targetIdx < 0 || targetIdx >= pagesRef.current.length) return;
+    pushUndoSnapshot();
+    const next = [...pagesRef.current];
+    const [item] = next.splice(index, 1);
+    next.splice(targetIdx, 0, item);
+    pagesRef.current = next;
+    activePageIndexRef.current = targetIdx;
+    setActivePageIndex(targetIdx);
+    setSelection(null);
+    commitDocument();
+    redrawCommittedLayer();
+  };
+
+  const handleImportPdfFile = async (file: File) => {
+    if (!onUploadAttachment) {
+      showToast("File upload is not available here.");
+      return;
+    }
+    setPdfImporting(true);
+    setPdfProgressLabel("Reading PDF...");
+    try {
+      const { slides, truncated } = await renderPdfToSlidePngs(
+        file,
+        baseWidth,
+        (done, total) => setPdfProgressLabel(`Rendering ${done}/${total}...`)
+      );
+      if (slides.length === 0) {
+        showToast("PDF had no pages to import.");
+        return;
       }
-      strokesRef.current = next;
+      pushUndoSnapshot();
+      const baseName = file.name.replace(/\.pdf$/i, "") || "slide";
+      const createdPages: SketchPage[] = [];
+      for (let i = 0; i < slides.length; i += 1) {
+        const s = slides[i];
+        setPdfProgressLabel(`Uploading slide ${i + 1}/${slides.length}...`);
+        const imgFile = new File([s.blob], `${baseName}-p${s.pageNumber}.png`, {
+          type: "image/png",
+        });
+        const att = await onUploadAttachment(note.id, imgFile, {
+          width: s.width,
+          height: s.height,
+        });
+        createdPages.push({
+          id: `pdf-${Date.now().toString(36)}-${s.pageNumber}-${Math.random().toString(36).slice(2, 5)}`,
+          w: s.width,
+          h: Math.max(800, s.height),
+          bg: "plain",
+          pdfBg: { attId: att.id, page: s.pageNumber, label: file.name },
+          strokes: [],
+        });
+      }
+
+      // If single empty untouched starter page, replace it cleanly; else append
+      const current = pagesRef.current;
+      const shouldReplaceFirst =
+        current.length === 1 &&
+        current[0].strokes.length === 0 &&
+        !current[0].pdfBg?.attId;
+      pagesRef.current = shouldReplaceFirst
+        ? createdPages
+        : [...current, ...createdPages];
+
+      const jumpIdx = shouldReplaceFirst ? 0 : current.length;
+      activePageIndexRef.current = jumpIdx;
+      setActivePageIndex(jumpIdx);
+      commitDocument();
       redrawCommittedLayer();
+      setPageDrawerOpen(false);
+      window.setTimeout(() => scrollToPage(jumpIdx), 40);
+      showToast(
+        truncated
+          ? `Imported first ${createdPages.length} slides`
+          : `Imported ${createdPages.length} PDF slide${createdPages.length === 1 ? "" : "s"}`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Failed to import PDF.");
+    } finally {
+      setPdfImporting(false);
+      setPdfProgressLabel("");
+    }
+  };
+
+  // Lasso selection actions
+  const mutateSelectionStrokes = (
+    fn: (stroke: SketchStroke) => SketchStroke | null
+  ) => {
+    const sel = selectionRef.current;
+    if (!sel) return;
+    const page = pagesRef.current[sel.pageIndex];
+    if (!page) return;
+    pushUndoSnapshot();
+    const selectedSet = new Set(sel.indices);
+    const nextStrokes: SketchStroke[] = [];
+    const nextIndices: number[] = [];
+    page.strokes.forEach((st, idx) => {
+      if (!selectedSet.has(idx)) {
+        nextStrokes.push(st);
+        return;
+      }
+      const res = fn(st);
+      if (res) {
+        nextIndices.push(nextStrokes.length);
+        nextStrokes.push(res);
+      }
+    });
+    page.strokes = nextStrokes;
+    const nextSel =
+      nextIndices.length > 0 ? { pageIndex: sel.pageIndex, indices: nextIndices } : null;
+    setSelection(nextSel);
+    selectionRef.current = nextSel;
+    redrawCommittedLayer();
+    redrawLiveLayer();
+    commitDocument();
+  };
+
+  const handleDuplicateSelection = () => {
+    const sel = selectionRef.current;
+    if (!sel) return;
+    const page = pagesRef.current[sel.pageIndex];
+    if (!page) return;
+    pushUndoSnapshot();
+    const addedIndices: number[] = [];
+    for (const idx of sel.indices) {
+      const orig = page.strokes[idx];
+      if (!orig) continue;
+      addedIndices.push(page.strokes.length);
+      page.strokes.push(translateStroke(orig, 26, 26));
+    }
+    const nextSel = { pageIndex: sel.pageIndex, indices: addedIndices };
+    setSelection(nextSel);
+    selectionRef.current = nextSel;
+    redrawCommittedLayer();
+    redrawLiveLayer();
+    commitDocument();
+  };
+
+  const runHandwritingOcr = async (onlySelection = false) => {
+    const pageIdx = onlySelection && selectionRef.current
+      ? selectionRef.current.pageIndex
+      : activePageIndexRef.current;
+    const page = pagesRef.current[pageIdx];
+    if (!page) return;
+    const targetStrokes =
+      onlySelection && selectionRef.current
+        ? selectionRef.current.indices
+            .map((i) => page.strokes[i])
+            .filter((s): s is SketchStroke => Boolean(s))
+        : page.strokes;
+
+    if (targetStrokes.length === 0) {
+      showToast("Write something first to convert to text.");
+      return;
+    }
+    const bounds = onlySelection
+      ? getSelectionBounds(page.strokes, selectionRef.current?.indices ?? [])
+      : null;
+
+    setOpenPopover(null);
+    setOcrModalOpen(true);
+    setOcrLoading(true);
+    setOcrProgress(5);
+    setOcrError(null);
+    setOcrDraft("");
+
+    try {
+      const text = await recognizeHandwritingFromStrokes(
+        targetStrokes,
+        page.w ?? baseWidth,
+        page.h,
+        bounds,
+        (pct) => setOcrProgress(pct)
+      );
+      setOcrDraft(text);
+    } catch (err) {
+      setOcrError(
+        err instanceof Error ? err.message : "Could not read handwriting offline."
+      );
+    } finally {
+      setOcrLoading(false);
+    }
+  };
+
+  const scheduleShapeHoldCheck = (lx: number, ly: number) => {
+    if (!shapeAssistEnabled) return;
+    const prev = shapeHoldAnchorRef.current;
+    if (!prev || Math.hypot(lx - prev.x, ly - prev.y) > 7) {
+      shapeHoldAnchorRef.current = { x: lx, y: ly };
+      if (shapeHoldTimerRef.current !== null) {
+        window.clearTimeout(shapeHoldTimerRef.current);
+      }
+      shapeHoldTimerRef.current = window.setTimeout(() => {
+        shapeHoldTimerRef.current = null;
+        const active = activeStrokeRef.current;
+        if (!active || shapeSnappedForStrokeRef.current) return;
+        const snapped = detectAndSnapShape(active.stroke.p);
+        if (snapped) {
+          shapeSnappedForStrokeRef.current = true;
+          active.stroke = { ...active.stroke, p: snapped };
+          redrawLiveLayer();
+          showToast("Snapped shape", 1400);
+        }
+      }, 460);
     }
   };
 
@@ -779,21 +1508,28 @@ export function PenNoteEditor({
       }
     }
 
-    // Dedicated Hand scroll mode for finger or mouse (stylus still writes cleanly!)
+    // Hand tool pan for touch/mouse (stylus continues drawing!)
     if (tool === "hand" && !isPen && !isHardwareEraser) {
       e.preventDefault();
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch {
-        // Ignore capture failure on synthetic pointers
+        // Ignore capture failure
       }
-      handPanPointerRef.current = { pointerId: e.pointerId, lastY: e.clientY };
+      handPanPointerRef.current = {
+        pointerId: e.pointerId,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        startX: e.clientX,
+        startY: e.clientY,
+        moved: false,
+      };
       return;
     }
 
-    // Multi-layered palm rejection for touch contacts
+    // Multi-layered palm rejection
     if (e.pointerType === "touch") {
-      if (twoFingerPanRef.current.active) return;
+      if (pinchRef.current.active) return;
 
       const palmBlob =
         (typeof e.width === "number" && e.width > 30) ||
@@ -806,8 +1542,8 @@ export function PenNoteEditor({
           if (blockedTouchCountRef.current >= 2) {
             blockedTouchCountRef.current = 0;
             showToast(
-              "Palm lock is on. Use 2 fingers or the hand icon to scroll, or tap the palm icon to draw with touch.",
-              2800
+              "Palm lock is on. Use 2 fingers to zoom/pan, or tap the palm button to draw with touch.",
+              2600
             );
           }
         }
@@ -818,38 +1554,115 @@ export function PenNoteEditor({
       blockedTouchCountRef.current = 0;
     }
 
-    if (e.button !== 0 && !isHardwareEraser && !isPen) {
-      return;
-    }
+    if (e.button !== 0 && !isHardwareEraser && !isPen) return;
+
+    const hit = clientToPagePoint(e.clientX, e.clientY);
+    if (!hit) return;
 
     e.preventDefault();
     e.stopPropagation();
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
-      // Track via activePointerIdRef when capture is unsupported
+      // Track via activePointerIdRef
     }
     activePointerIdRef.current = e.pointerId;
+    activePageIndexRef.current = hit.pageIndex;
+    setActivePageIndex(hit.pageIndex);
     refreshPalette();
 
-    const activeTool =
-      tool === "hand" ? lastDrawTool : tool;
-    const [lx, ly, p] = extractLogicalPoint(e);
+    const activeTool = tool === "hand" ? lastDrawTool : tool;
+    const p = extractPressure(e);
+
+    // Check existing Lasso Selection move / resize handle hit first
+    const sel = selectionRef.current;
+    if (activeTool === "lasso" && sel && sel.pageIndex === hit.pageIndex && sel.indices.length > 0) {
+      const page = pagesRef.current[sel.pageIndex];
+      const bounds = page ? getSelectionBounds(page.strokes, sel.indices) : null;
+      if (page && bounds) {
+        const pad = 10;
+        const bx = bounds.minX - pad;
+        const by = bounds.minY - pad;
+        const bw = bounds.maxX - bounds.minX + pad * 2;
+        const bh = bounds.maxY - bounds.minY + pad * 2;
+        const hx = bx + bw;
+        const hy = by + bh;
+
+        if (Math.hypot(hit.x - hx, hit.y - hy) <= 24) {
+          selectionDragRef.current = {
+            mode: "resize",
+            pageIndex: sel.pageIndex,
+            startX: hit.x,
+            startY: hit.y,
+            origStrokes: sel.indices.map((i) => ({
+              ...page.strokes[i],
+              p: page.strokes[i].p.map(([x, y, pr]) => [x, y, pr]),
+            })),
+            origBounds: bounds,
+            moved: false,
+          };
+          return;
+        }
+        if (hit.x >= bx && hit.x <= bx + bw && hit.y >= by && hit.y <= by + bh) {
+          selectionDragRef.current = {
+            mode: "move",
+            pageIndex: sel.pageIndex,
+            startX: hit.x,
+            startY: hit.y,
+            origStrokes: sel.indices.map((i) => ({
+              ...page.strokes[i],
+              p: page.strokes[i].p.map(([x, y, pr]) => [x, y, pr]),
+            })),
+            origBounds: bounds,
+            moved: false,
+          };
+          return;
+        }
+      }
+      setSelection(null);
+      selectionRef.current = null;
+      redrawLiveLayer();
+    }
 
     if (activeTool === "eraser" || isHardwareEraser) {
       erasingPointerRef.current = true;
       erasedDirtyRef.current = false;
-      eraseAtPoint(lx, ly);
+      eraseAtPoint(hit.pageIndex, hit.x, hit.y);
+      return;
+    }
+
+    if (activeTool === "lasso") {
+      lassoPolygonRef.current = {
+        pageIndex: hit.pageIndex,
+        points: [[hit.x, hit.y]],
+      };
+      redrawLiveLayer();
       return;
     }
 
     erasingPointerRef.current = false;
-    activeStrokeRef.current = {
+    shapeSnappedForStrokeRef.current = false;
+    shapeHoldAnchorRef.current = null;
+
+    const rec = recordingStateRef.current;
+    const stroke: SketchStroke = {
       t: activeTool === "hl" ? "hl" : "pen",
+      ...(activeTool === "pen" && penBrush !== "ballpoint" ? { b: penBrush } : {}),
       c: color,
-      s: activeTool === "hl" ? 20 : penSize * 1.15,
-      p: [[lx, ly, p]],
+      s: activeTool === "hl" ? hlSize : penSize * 1.15,
+      p: [[hit.x, hit.y, p]],
+      ...(rec.active
+        ? {
+            at: Math.max(0, Date.now() - rec.startMs),
+            aid: rec.tempTakeId,
+          }
+        : {}),
     };
+
+    activeStrokeRef.current = { pageIndex: hit.pageIndex, stroke };
+    if (activeTool === "pen" || activeTool === "hl") {
+      scheduleShapeHoldCheck(hit.x, hit.y);
+    }
     redrawLiveLayer();
   };
 
@@ -860,16 +1673,67 @@ export function PenNoteEditor({
 
     if (handPanPointerRef.current && handPanPointerRef.current.pointerId === e.pointerId) {
       e.preventDefault();
+      const dx = e.clientX - handPanPointerRef.current.lastX;
       const dy = e.clientY - handPanPointerRef.current.lastY;
+      handPanPointerRef.current.lastX = e.clientX;
       handPanPointerRef.current.lastY = e.clientY;
-      if (Math.abs(dy) >= 0.5) {
-        updateScrollY(scrollYRef.current - dy);
+      if (
+        Math.hypot(
+          e.clientX - handPanPointerRef.current.startX,
+          e.clientY - handPanPointerRef.current.startY
+        ) > 6
+      ) {
+        handPanPointerRef.current.moved = true;
+      }
+      if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5) {
+        applyViewportTransform(
+          zoomRef.current,
+          panXRef.current + dx,
+          scrollYRef.current - dy
+        );
       }
       return;
     }
 
     if (activePointerIdRef.current !== e.pointerId) return;
-    if (e.pointerType === "touch" && twoFingerPanRef.current.active) return;
+    if (e.pointerType === "touch" && pinchRef.current.active) return;
+
+    const selDrag = selectionDragRef.current;
+    if (selDrag && selectionRef.current) {
+      e.preventDefault();
+      const pt = clientToPagePoint(e.clientX, e.clientY, selDrag.pageIndex);
+      if (!pt) return;
+      const page = pagesRef.current[selDrag.pageIndex];
+      if (!page) return;
+      if (!selDrag.moved && Math.hypot(pt.x - selDrag.startX, pt.y - selDrag.startY) > 2) {
+        pushUndoSnapshot();
+        selDrag.moved = true;
+      }
+      if (!selDrag.moved) return;
+
+      if (selDrag.mode === "move") {
+        const dx = pt.x - selDrag.startX;
+        const dy = pt.y - selDrag.startY;
+        selectionRef.current.indices.forEach((strokeIdx, arrIdx) => {
+          const orig = selDrag.origStrokes[arrIdx];
+          if (orig) page.strokes[strokeIdx] = translateStroke(orig, dx, dy);
+        });
+      } else {
+        const ob = selDrag.origBounds;
+        const origW = Math.max(24, ob.maxX - ob.minX);
+        const origH = Math.max(24, ob.maxY - ob.minY);
+        const curW = Math.max(24, pt.x - ob.minX);
+        const curH = Math.max(24, pt.y - ob.minY);
+        const factor = Math.max(0.35, Math.min(3.5, Math.max(curW / origW, curH / origH)));
+        selectionRef.current.indices.forEach((strokeIdx, arrIdx) => {
+          const orig = selDrag.origStrokes[arrIdx];
+          if (orig) page.strokes[strokeIdx] = scaleStroke(orig, ob.minX, ob.minY, factor, factor);
+        });
+      }
+      redrawCommittedLayer();
+      redrawLiveLayer();
+      return;
+    }
 
     e.preventDefault();
     const nativeEvent = e.nativeEvent;
@@ -881,8 +1745,31 @@ export function PenNoteEditor({
 
     if (erasingPointerRef.current) {
       for (const sample of events) {
-        const [lx, ly] = extractLogicalPoint(sample);
-        eraseAtPoint(lx, ly);
+        const hit = clientToPagePoint(
+          sample.clientX,
+          sample.clientY,
+          activePageIndexRef.current
+        );
+        if (hit) eraseAtPoint(hit.pageIndex, hit.x, hit.y);
+      }
+      return;
+    }
+
+    const lasso = lassoPolygonRef.current;
+    if (lasso) {
+      for (const sample of events) {
+        const hit = clientToPagePoint(sample.clientX, sample.clientY, lasso.pageIndex);
+        if (!hit) continue;
+        const last = lasso.points[lasso.points.length - 1];
+        if (!last || Math.hypot(hit.x - last[0], hit.y - last[1]) >= 4) {
+          lasso.points.push([hit.x, hit.y]);
+        }
+      }
+      if (rafDrawRef.current === 0) {
+        rafDrawRef.current = requestAnimationFrame(() => {
+          rafDrawRef.current = 0;
+          redrawLiveLayer();
+        });
       }
       return;
     }
@@ -890,15 +1777,26 @@ export function PenNoteEditor({
     const active = activeStrokeRef.current;
     if (!active) return;
 
+    if (shapeSnappedForStrokeRef.current) {
+      return;
+    }
+
+    let lastX = active.stroke.p[active.stroke.p.length - 1][0];
+    let lastY = active.stroke.p[active.stroke.p.length - 1][1];
     for (const sample of events) {
-      const [lx, ly, p] = extractLogicalPoint(sample);
-      const last = active.p[active.p.length - 1];
-      const dx = lx - last[0];
-      const dy = ly - last[1];
+      const hit = clientToPagePoint(sample.clientX, sample.clientY, active.pageIndex);
+      if (!hit) continue;
+      const p = extractPressure(sample);
+      const last = active.stroke.p[active.stroke.p.length - 1];
+      const dx = hit.x - last[0];
+      const dy = hit.y - last[1];
       if (dx * dx + dy * dy >= 1.1) {
-        active.p.push([lx, ly, p]);
+        active.stroke.p.push([hit.x, hit.y, p]);
+        lastX = hit.x;
+        lastY = hit.y;
       }
     }
+    scheduleShapeHoldCheck(lastX, lastY);
 
     if (rafDrawRef.current === 0) {
       rafDrawRef.current = requestAnimationFrame(() => {
@@ -909,14 +1807,43 @@ export function PenNoteEditor({
   };
 
   const finishPointerStroke = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (shapeHoldTimerRef.current !== null) {
+      window.clearTimeout(shapeHoldTimerRef.current);
+      shapeHoldTimerRef.current = null;
+    }
+
     if (handPanPointerRef.current && handPanPointerRef.current.pointerId === e.pointerId) {
+      const panInfo = handPanPointerRef.current;
       handPanPointerRef.current = null;
       try {
         if (e.currentTarget.hasPointerCapture(e.pointerId)) {
           e.currentTarget.releasePointerCapture(e.pointerId);
         }
       } catch {
-        // Ignore release errors
+        // Ignore
+      }
+      // Tap a voice-linked stroke in Hand mode to jump audio playback!
+      if (!panInfo.moved && audioMemosRef.current.length > 0) {
+        const hit = clientToPagePoint(e.clientX, e.clientY);
+        if (hit) {
+          const page = pagesRef.current[hit.pageIndex];
+          const tapped = page?.strokes.find(
+            (st) =>
+              st.aid &&
+              typeof st.at === "number" &&
+              hitTestStroke(hit.x, hit.y, st, 18)
+          );
+          if (tapped && tapped.aid && typeof tapped.at === "number") {
+            setVoiceBarVisible(true);
+            setActiveAudioId(tapped.aid);
+            setSeekRequest({
+              memoId: tapped.aid,
+              ms: tapped.at,
+              seq: Date.now(),
+            });
+            showToast("Jumped to voice memo timestamp", 1600);
+          }
+        }
       }
       return;
     }
@@ -928,7 +1855,14 @@ export function PenNoteEditor({
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
     } catch {
-      // Ignore release errors
+      // Ignore
+    }
+
+    if (selectionDragRef.current) {
+      const dragged = selectionDragRef.current;
+      selectionDragRef.current = null;
+      if (dragged.moved) commitDocument();
+      return;
     }
 
     if (erasingPointerRef.current) {
@@ -940,6 +1874,24 @@ export function PenNoteEditor({
       return;
     }
 
+    const lasso = lassoPolygonRef.current;
+    if (lasso) {
+      lassoPolygonRef.current = null;
+      const page = pagesRef.current[lasso.pageIndex];
+      const matched: number[] = [];
+      if (page && lasso.points.length >= 3) {
+        page.strokes.forEach((st, idx) => {
+          if (strokeIntersectsLasso(st, lasso.points)) matched.push(idx);
+        });
+      }
+      const nextSel =
+        matched.length > 0 ? { pageIndex: lasso.pageIndex, indices: matched } : null;
+      setSelection(nextSel);
+      selectionRef.current = nextSel;
+      redrawLiveLayer();
+      return;
+    }
+
     const finished = activeStrokeRef.current;
     activeStrokeRef.current = null;
     if (rafDrawRef.current !== 0) {
@@ -948,17 +1900,40 @@ export function PenNoteEditor({
     }
     redrawLiveLayer();
 
-    if (finished && finished.p.length > 0) {
-      pushUndoSnapshot();
-      strokesRef.current = [...strokesRef.current, finished];
-      redrawCommittedLayer();
-      commitDocument();
+    if (finished && finished.stroke.p.length > 0) {
+      const targetPage = pagesRef.current[finished.pageIndex];
+      if (targetPage) {
+        pushUndoSnapshot();
+        targetPage.strokes = [...targetPage.strokes, finished.stroke];
+        redrawCommittedLayer();
+        commitDocument();
+      }
     }
   };
 
   const handleStageWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (maxScrollY <= 0) return;
-    updateScrollY(scrollYRef.current + e.deltaY);
+    const stage = stageRef.current;
+    if (e.ctrlKey && stage) {
+      e.preventDefault();
+      const rect = stage.getBoundingClientRect();
+      const oldZoom = zoomRef.current;
+      const factor = e.deltaY < 0 ? 1.12 : 0.9;
+      const nextZoom = Math.max(1, Math.min(3, oldZoom * factor));
+      const oldM = getScaleAndPan(oldZoom);
+      const ax = e.clientX - rect.left;
+      const ay = e.clientY - rect.top;
+      const docX = (ax - oldM.panX) / oldM.effectiveScale;
+      const docY = (ay + oldM.scrollY) / oldM.effectiveScale;
+      const nextFit = Math.max(0.24, (stageSizeRef.current.w - 24) / baseWidth);
+      const nextScale = nextFit * nextZoom;
+      applyViewportTransform(nextZoom, ax - docX * nextScale, docY * nextScale - ay);
+      return;
+    }
+    applyViewportTransform(
+      zoomRef.current,
+      panXRef.current - e.deltaX,
+      scrollYRef.current + e.deltaY
+    );
   };
 
   const handleAddTag = () => {
@@ -970,11 +1945,12 @@ export function PenNoteEditor({
     setTagDraft("");
   };
 
-  const activeColorMeta =
-    SKETCH_COLORS.find((c) => c.id === color) ?? SKETCH_COLORS[0];
   const isLockedNote = Boolean(note.isLocked);
-  const nearBottom = maxScrollY === 0 || maxScrollY - scrollY < 32;
-  const totalCanvasViewH = docHeight * scale;
+  const renderFitScale = Math.max(0.24, (stageSize.w - 24) / baseWidth);
+  const effectiveScale = renderFitScale * zoom;
+  const { layouts, totalHeight } = computePageLayouts(pagesState);
+  const maxScrollY = Math.max(0, Math.round(totalHeight * effectiveScale - stageSize.h));
+  const totalCanvasViewH = totalHeight * effectiveScale;
   const thumbFraction =
     totalCanvasViewH > 0 ? Math.min(1, stageSize.h / totalCanvasViewH) : 1;
   const thumbHeightPx = Math.max(32, Math.round(stageSize.h * thumbFraction));
@@ -982,6 +1958,11 @@ export function PenNoteEditor({
     maxScrollY > 0
       ? Math.round((scrollY / maxScrollY) * Math.max(0, stageSize.h - thumbHeightPx - 8)) + 4
       : 4;
+  const activeLayout = layouts[activePageIndex];
+  const nearBottom =
+    activeLayout &&
+    maxScrollY - scrollY < 32 &&
+    activeLayout.height < SKETCH_MAX_HEIGHT;
 
   const currentFolderName = note.folderId
     ? folders.find((f) => f.id === note.folderId)?.name ?? null
@@ -992,7 +1973,7 @@ export function PenNoteEditor({
       className="flex h-full min-h-0 flex-1 flex-col overflow-hidden"
       style={{ backgroundColor: "var(--bg-canvas)" }}
     >
-      {/* Compact Pen Note Header (no outer page scroll) */}
+      {/* Compact Pen Note Header */}
       <header
         className="flex min-h-[52px] shrink-0 items-center gap-1.5 border-b px-2 py-1 sm:gap-2 sm:px-4"
         style={{
@@ -1133,7 +2114,10 @@ export function PenNoteEditor({
 
                 {currentFolderName && (
                   <p className="px-2.5 py-1 text-[11.5px] text-[var(--text-secondary)]">
-                    Folder: <span className="font-semibold text-[var(--text-primary)]">{currentFolderName}</span>
+                    Folder:{" "}
+                    <span className="font-semibold text-[var(--text-primary)]">
+                      {currentFolderName}
+                    </span>
                   </p>
                 )}
 
@@ -1319,7 +2303,7 @@ export function PenNoteEditor({
         </div>
       </header>
 
-      {/* ONE Single Straight-Line Stylus Toolbar (never wraps onto multiple lines) */}
+      {/* ONE Single Straight-Line Stylus Toolbar */}
       <div
         role="toolbar"
         aria-label="Pen tools"
@@ -1329,52 +2313,171 @@ export function PenNoteEditor({
           borderColor: "var(--border-subtle)",
         }}
       >
-        {(
-          [
-            {
-              id: "pen",
-              label: "Pen",
-              icon: <StylusPenGlyph size={16} />,
-            },
-            {
-              id: "hl",
-              label: "Highlighter",
-              icon: <HighlightGlyph size={16} />,
-            },
-            {
-              id: "eraser",
-              label: "Eraser",
-              icon: <EraserGlyph size={16} />,
-            },
-            {
-              id: "hand",
-              label: "Scroll page",
-              icon: <HandPanGlyph size={16} />,
-            },
-          ] as const
-        ).map((item) => {
-          const active = tool === item.id;
+        <button
+          ref={penBtnRef}
+          type="button"
+          aria-label="Pen brush options"
+          title="Pen (tap again for brush & color)"
+          aria-pressed={tool === "pen"}
+          onClick={() => {
+            if (tool === "pen") {
+              toggleToolbarPopover("pen", penBtnRef.current);
+            } else {
+              setTool("pen");
+              setLastDrawTool("pen");
+              setOpenPopover(null);
+            }
+          }}
+          className="ui-press flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-md border transition-colors"
+          style={{
+            backgroundColor: tool === "pen" ? "var(--surface-selected)" : "transparent",
+            borderColor: tool === "pen" ? "var(--accent)" : "transparent",
+            color: tool === "pen" ? "var(--accent)" : "var(--text-primary)",
+          }}
+        >
+          {penBrush === "fountain" ? (
+            <FountainPenGlyph size={15} />
+          ) : penBrush === "pencil" ? (
+            <PencilSketchGlyph size={15} />
+          ) : (
+            <StylusPenGlyph size={15} />
+          )}
+          <span
+            className="mt-0.5 h-1 w-4 rounded-full"
+            style={{ backgroundColor: getBrushColorCss(color) }}
+          />
+        </button>
+
+        <button
+          ref={hlBtnRef}
+          type="button"
+          aria-label="Highlighter options"
+          title="Highlighter (tap again for color & size)"
+          aria-pressed={tool === "hl"}
+          onClick={() => {
+            if (tool === "hl") {
+              toggleToolbarPopover("hl", hlBtnRef.current);
+            } else {
+              setTool("hl");
+              setLastDrawTool("hl");
+              setOpenPopover(null);
+            }
+          }}
+          className="ui-press flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-md border transition-colors"
+          style={{
+            backgroundColor: tool === "hl" ? "var(--surface-selected)" : "transparent",
+            borderColor: tool === "hl" ? "var(--accent)" : "transparent",
+            color: tool === "hl" ? "var(--accent)" : "var(--text-primary)",
+          }}
+        >
+          <HighlightGlyph size={15} />
+          <span
+            className="mt-0.5 h-1 w-4 rounded-full opacity-75"
+            style={{ backgroundColor: getBrushColorCss(color) }}
+          />
+        </button>
+
+        <button
+          type="button"
+          aria-label="Eraser"
+          title="Eraser"
+          aria-pressed={tool === "eraser"}
+          onClick={() => {
+            setTool("eraser");
+            setLastDrawTool("eraser");
+            setOpenPopover(null);
+          }}
+          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition-colors"
+          style={{
+            backgroundColor: tool === "eraser" ? "var(--surface-selected)" : "transparent",
+            borderColor: tool === "eraser" ? "var(--accent)" : "transparent",
+            color: tool === "eraser" ? "var(--accent)" : "var(--text-primary)",
+          }}
+        >
+          <EraserGlyph size={16} />
+        </button>
+
+        <button
+          type="button"
+          aria-label="Lasso select"
+          title="Lasso Select"
+          aria-pressed={tool === "lasso"}
+          onClick={() => {
+            setTool("lasso");
+            setLastDrawTool("lasso");
+            setOpenPopover(null);
+          }}
+          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition-colors"
+          style={{
+            backgroundColor: tool === "lasso" ? "var(--surface-selected)" : "transparent",
+            borderColor: tool === "lasso" ? "var(--accent)" : "transparent",
+            color: tool === "lasso" ? "var(--accent)" : "var(--text-primary)",
+          }}
+        >
+          <LassoGlyph size={16} />
+        </button>
+
+        <button
+          type="button"
+          aria-label="Hand pan and tap timestamps"
+          title="Scroll / Pan"
+          aria-pressed={tool === "hand"}
+          onClick={() => {
+            setTool("hand");
+            setOpenPopover(null);
+          }}
+          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition-colors"
+          style={{
+            backgroundColor: tool === "hand" ? "var(--surface-selected)" : "transparent",
+            borderColor: tool === "hand" ? "var(--accent)" : "transparent",
+            color: tool === "hand" ? "var(--accent)" : "var(--text-primary)",
+          }}
+        >
+          <HandPanGlyph size={16} />
+        </button>
+
+        <span
+          aria-hidden="true"
+          className="mx-0.5 h-5 w-px shrink-0"
+          style={{ backgroundColor: "var(--border-subtle)" }}
+        />
+
+        {/* 3 One-Tap Favorite Pen Slots */}
+        {favorites.map((slot, idx) => {
+          const isMatched =
+            (slot.brush === "hl"
+              ? tool === "hl" && hlSize === slot.size
+              : tool === "pen" && penBrush === slot.brush && penSize === slot.size) &&
+            color === slot.color;
           return (
             <button
-              key={item.id}
+              key={idx}
               type="button"
-              aria-label={item.label}
-              title={item.label}
-              aria-pressed={active}
-              onClick={() => {
-                setTool(item.id);
-                if (item.id !== "hand") {
-                  setLastDrawTool(item.id);
-                }
-              }}
-              className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]"
+              onClick={() => handleApplyFavorite(slot)}
+              aria-label={`Favorite pen slot ${idx + 1}: ${slot.brush} ${slot.color}`}
+              title={`Favorite ${idx + 1} (${slot.brush})`}
+              className="ui-press flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-transform"
               style={{
-                backgroundColor: active ? "var(--surface-selected)" : "transparent",
-                color: active ? "var(--accent)" : "var(--text-primary)",
-                boxShadow: active ? "inset 0 0 0 1px var(--accent)" : undefined,
+                borderColor: isMatched ? "var(--accent)" : "var(--border-subtle)",
+                backgroundColor: isMatched ? "var(--surface-selected)" : "transparent",
               }}
             >
-              {item.icon}
+              <span
+                className="flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold"
+                style={{
+                  backgroundColor: getBrushColorCss(slot.color),
+                  color: slot.color === "ink" ? "var(--bg-canvas)" : "#ffffff",
+                  opacity: slot.brush === "hl" ? 0.72 : 1,
+                }}
+              >
+                {slot.brush === "fountain"
+                  ? "F"
+                  : slot.brush === "pencil"
+                    ? "P"
+                    : slot.brush === "hl"
+                      ? "H"
+                      : idx + 1}
+              </span>
             </button>
           );
         })}
@@ -1385,285 +2488,401 @@ export function PenNoteEditor({
           style={{ backgroundColor: "var(--border-subtle)" }}
         />
 
-        {/* Ink color trigger */}
-        <button
-          ref={colorBtnRef}
-          type="button"
-          aria-label={`Ink color: ${activeColorMeta.label}`}
-          title={`Ink color: ${activeColorMeta.label}`}
-          aria-expanded={openPopover === "color"}
-          onClick={() => toggleToolbarPopover("color", colorBtnRef.current)}
-          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]"
-          style={{
-            backgroundColor:
-              openPopover === "color" ? "var(--surface-selected)" : "transparent",
-          }}
-        >
-          <span
-            aria-hidden="true"
-            className="h-5 w-5 rounded-[4px] border"
-            style={{
-              backgroundColor: `var(${activeColorMeta.cssVar})`,
-              borderColor: "var(--border-control)",
-              opacity: tool === "eraser" || tool === "hand" ? 0.5 : 1,
-            }}
-          />
-        </button>
-
-        {/* Stroke thickness trigger */}
-        <button
-          ref={sizeBtnRef}
-          type="button"
-          aria-label="Stroke size"
-          title="Stroke size"
-          aria-expanded={openPopover === "size"}
-          onClick={() => toggleToolbarPopover("size", sizeBtnRef.current)}
-          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]"
-          style={{
-            backgroundColor:
-              openPopover === "size" ? "var(--surface-selected)" : "transparent",
-          }}
-        >
-          <span
-            aria-hidden="true"
-            className="block w-5 rounded-full"
-            style={{
-              height: `${Math.max(2, Math.min(7, penSize))}px`,
-              backgroundColor: "var(--text-primary)",
-              opacity: tool === "hand" || tool === "eraser" ? 0.45 : 1,
-            }}
-          />
-        </button>
-
-        <span
-          aria-hidden="true"
-          className="mx-0.5 h-5 w-px shrink-0"
-          style={{ backgroundColor: "var(--border-subtle)" }}
-        />
-
-        {/* Undo / Redo */}
         <button
           type="button"
-          disabled={undoCount === 0}
           onClick={handleUndo}
+          disabled={undoCount === 0}
           aria-label="Undo stroke"
           title="Undo"
-          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-35"
+          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-30"
         >
           <UndoGlyph size={16} />
         </button>
+
         <button
           type="button"
-          disabled={redoCount === 0}
           onClick={handleRedo}
+          disabled={redoCount === 0}
           aria-label="Redo stroke"
           title="Redo"
-          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-35"
+          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-30"
         >
           <RedoGlyph size={16} />
         </button>
 
-        {/* Right group: Palm Lock + Canvas More */}
-        <div className="ml-auto flex shrink-0 items-center gap-1 pl-1">
-          <button
-            type="button"
-            aria-pressed={penOnly}
-            aria-label={
-              penOnly
-                ? "Palm lock on: stylus draws only"
-                : "Touch and stylus drawing"
-            }
-            title={
-              penOnly
-                ? "Palm lock on (stylus only, 2 fingers to scroll)"
-                : "Touch drawing enabled"
-            }
-            onClick={() => {
-              const next = !penOnly;
-              setPenOnly(next);
-              manualTouchUnlockRef.current = !next;
-              blockedTouchCountRef.current = 0;
-              showToast(
-                next
-                  ? "Palm lock on: stylus writes, 2 fingers scroll."
-                  : "Touch drawing on: finger and pen draw.",
-                1800
-              );
-            }}
-            className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border"
-            style={{
-              borderColor: penOnly ? "var(--accent)" : "var(--border-subtle)",
-              backgroundColor: penOnly ? "var(--surface-selected)" : "transparent",
-              color: penOnly ? "var(--accent)" : "var(--text-secondary)",
-            }}
-          >
-            <PalmLockGlyph size={16} />
-          </button>
+        <button
+          type="button"
+          onClick={() => {
+            setOpenPopover(null);
+            setPageDrawerOpen(true);
+          }}
+          aria-label={`Pages and PDF slides (${pagesState.length})`}
+          title="Pages & PDF slides"
+          className="ui-press flex h-10 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] font-semibold"
+          style={{
+            borderColor: "var(--border-subtle)",
+            color: "var(--text-primary)",
+          }}
+        >
+          <PagesGlyph size={14} />
+          <span>{pagesState.length}</span>
+        </button>
 
-          <button
-            ref={canvasMoreBtnRef}
-            type="button"
-            aria-label="Canvas options"
-            title="Canvas options"
-            aria-expanded={openPopover === "canvas"}
-            onClick={() => toggleToolbarPopover("canvas", canvasMoreBtnRef.current)}
-            className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-            style={{
-              borderColor:
-                openPopover === "canvas" ? "var(--accent)" : "var(--border-subtle)",
-              backgroundColor:
-                openPopover === "canvas" ? "var(--surface-selected)" : "transparent",
-            }}
-          >
-            <MoreHorizontalGlyph size={16} />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => setVoiceBarVisible((prev) => !prev)}
+          aria-label="Voice memo and ink sync"
+          aria-pressed={voiceBarVisible}
+          title="Voice Memo + Ink Sync"
+          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition-colors"
+          style={{
+            borderColor: voiceBarVisible ? "var(--accent)" : "transparent",
+            backgroundColor: voiceBarVisible ? "var(--surface-selected)" : "transparent",
+            color: voiceBarVisible ? "var(--accent)" : "var(--text-primary)",
+          }}
+        >
+          <MicGlyph size={15} />
+        </button>
+
+        <button
+          type="button"
+          aria-pressed={penOnly}
+          onClick={() => {
+            const next = !penOnly;
+            setPenOnly(next);
+            manualTouchUnlockRef.current = !next;
+            showToast(
+              next ? "Palm lock ON: Stylus writes, 2 fingers zoom & pan" : "Touch + Pen enabled"
+            );
+          }}
+          aria-label={penOnly ? "Palm lock active" : "Touch drawing enabled"}
+          title={penOnly ? "Palm Lock ON" : "Touch + Pen"}
+          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition-colors"
+          style={{
+            borderColor: penOnly ? "var(--accent)" : "transparent",
+            backgroundColor: penOnly ? "var(--surface-selected)" : "transparent",
+            color: penOnly ? "var(--accent)" : "var(--text-primary)",
+          }}
+        >
+          <PalmLockGlyph size={15} />
+        </button>
+
+        <button
+          ref={canvasMoreBtnRef}
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={openPopover === "canvas"}
+          onClick={() => toggleToolbarPopover("canvas", canvasMoreBtnRef.current)}
+          aria-label="Paper template, OCR, and canvas options"
+          title="Paper, OCR & Canvas Options"
+          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition-colors"
+          style={{
+            borderColor: openPopover === "canvas" ? "var(--accent)" : "transparent",
+            backgroundColor: openPopover === "canvas" ? "var(--surface-selected)" : "transparent",
+            color: openPopover === "canvas" ? "var(--accent)" : "var(--text-primary)",
+          }}
+        >
+          <SlidersGlyph size={15} />
+        </button>
       </div>
 
-      {/* Fixed Popovers anchored outside overflow-x-auto toolbar so they never clip */}
+      {/* Collapsible Voice Memo + Ink Sync Bar */}
+      <PenVoiceBar
+        visible={voiceBarVisible}
+        memos={audioMemos}
+        activeMemoId={activeAudioId}
+        seekRequest={seekRequest}
+        onSelectMemo={(id) => setActiveAudioId(id)}
+        onRecordStateChange={(recording, startMs) => {
+          const tempId = `__rec_${startMs}`;
+          recordingStateRef.current = {
+            active: recording,
+            startMs,
+            tempTakeId: tempId,
+          };
+        }}
+        onUploadAudio={async (blob, filename, durationMs) => {
+          if (!onUploadAttachment) return null;
+          const file = new File([blob], filename, { type: blob.type || "audio/webm" });
+          const att = await onUploadAttachment(note.id, file);
+          const tempId = recordingStateRef.current.tempTakeId;
+          if (tempId) {
+            pagesRef.current = pagesRef.current.map((pg) => ({
+              ...pg,
+              strokes: pg.strokes.map((st) =>
+                st.aid === tempId ? { ...st, aid: att.id } : st
+              ),
+            }));
+          }
+          const memo: SketchAudioMemo = {
+            id: att.id,
+            url: att.url,
+            filename: att.filename,
+            durationMs,
+            createdAt: att.createdAt,
+          };
+          const nextAudio = [...audioMemosRef.current, memo];
+          audioMemosRef.current = nextAudio;
+          setAudioMemos(nextAudio);
+          setActiveAudioId(memo.id);
+          commitDocument({ audio: nextAudio });
+          redrawCommittedLayer();
+          showToast("Voice memo synced to strokes");
+          return memo;
+        }}
+        onDeleteMemo={(id) => {
+          const nextAudio = audioMemosRef.current.filter((m) => m.id !== id);
+          audioMemosRef.current = nextAudio;
+          setAudioMemos(nextAudio);
+          if (activeAudioId === id) {
+            setActiveAudioId(nextAudio[0]?.id ?? null);
+          }
+          commitDocument({ audio: nextAudio });
+        }}
+        onPlaybackChange={(playing, currentMs, memoId) => {
+          const prevPlaying = playbackStateRef.current.playing;
+          playbackStateRef.current = { playing, currentMs, memoId };
+          if (playing || prevPlaying) {
+            redrawCommittedLayer();
+          }
+        }}
+      />
+
+      {/* Popover Menus */}
       {openPopover && (
         <div
           ref={popoverRef}
-          className="surface-pop theme-surface fixed z-50 rounded-lg border p-2"
+          role="dialog"
+          aria-label="Brush and Canvas Settings"
+          className="surface-pop fixed z-50 w-[274px] rounded-xl border p-3 shadow-2xl"
           style={{
             top: `${popoverCoords.top}px`,
             left: `${popoverCoords.left}px`,
             backgroundColor: "var(--bg-elevated)",
             borderColor: "var(--border-subtle)",
-            boxShadow: "0 12px 28px rgba(0, 0, 0, 0.24)",
+            color: "var(--text-primary)",
           }}
         >
-          {openPopover === "color" && (
-            <div className="flex items-center gap-1" role="group" aria-label="Ink colors">
-              {SKETCH_COLORS.map((swatch) => {
-                const active = color === swatch.id && tool !== "eraser";
-                return (
-                  <button
-                    key={swatch.id}
-                    type="button"
-                    aria-label={`Ink ${swatch.label}`}
-                    title={swatch.label}
-                    aria-pressed={active}
-                    onClick={() => {
-                      setColor(swatch.id);
-                      if (tool === "eraser" || tool === "hand") {
-                        setTool("pen");
-                        setLastDrawTool("pen");
-                      }
-                      setOpenPopover(null);
-                    }}
-                    className="flex h-9 w-9 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]"
-                    style={{
-                      boxShadow: active ? "inset 0 0 0 1.5px var(--accent)" : undefined,
-                    }}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="h-5 w-5 rounded-[4px] border"
-                      style={{
-                        backgroundColor: `var(${swatch.cssVar})`,
-                        borderColor: "var(--border-control)",
-                      }}
-                    />
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          {(openPopover === "pen" || openPopover === "hl") && (
+            <div className="space-y-3">
+              {openPopover === "pen" && (
+                <div>
+                  <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                    Brush Engine
+                  </p>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: "ballpoint", label: "Ballpoint", icon: <StylusPenGlyph size={13} /> },
+                        { id: "fountain", label: "Fountain", icon: <FountainPenGlyph size={13} /> },
+                        { id: "pencil", label: "Pencil", icon: <PencilSketchGlyph size={13} /> },
+                      ] as const
+                    ).map((b) => (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => setPenBrush(b.id)}
+                        className="flex min-h-[38px] items-center justify-center gap-1 rounded-md border text-[11px] font-medium"
+                        style={{
+                          borderColor:
+                            penBrush === b.id ? "var(--accent)" : "var(--border-subtle)",
+                          backgroundColor:
+                            penBrush === b.id ? "var(--surface-selected)" : "transparent",
+                          color: penBrush === b.id ? "var(--accent)" : "var(--text-primary)",
+                        }}
+                      >
+                        {b.icon}
+                        <span>{b.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
-          {openPopover === "size" && (
-            <div className="flex items-center gap-1" role="group" aria-label="Stroke sizes">
-              {PEN_WIDTHS.map((w) => {
-                const active = Math.abs(penSize - w.size) < 0.1;
-                return (
-                  <button
-                    key={w.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => {
-                      setPenSize(w.size);
-                      if (tool === "hand" || tool === "eraser") {
-                        setTool("pen");
-                        setLastDrawTool("pen");
-                      }
-                      setOpenPopover(null);
-                    }}
-                    className="flex min-h-[38px] items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium hover:bg-[var(--surface-hover)]"
-                    style={{
-                      backgroundColor: active ? "var(--surface-selected)" : "transparent",
-                      color: active ? "var(--accent)" : "var(--text-primary)",
-                    }}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="inline-block w-3.5 rounded-full"
-                      style={{
-                        height: `${w.size}px`,
-                        backgroundColor: "currentColor",
-                      }}
-                    />
-                    <span>{w.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {openPopover === "canvas" && (
-            <div className="w-[216px] space-y-2">
               <div>
-                <p className="mb-1 px-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
-                  Paper Style
+                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                  Ink Color
+                </p>
+                <div className="grid grid-cols-6 gap-1.5">
+                  {SKETCH_COLORS.map((c) => {
+                    const selected = color === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        aria-label={`Color ${c.label}`}
+                        onClick={() => setColor(c.id)}
+                        className="flex h-9 w-9 items-center justify-center rounded-full border"
+                        style={{
+                          borderColor: selected ? "var(--accent)" : "var(--border-subtle)",
+                          boxShadow: selected ? "0 0 0 2px var(--accent)" : undefined,
+                        }}
+                      >
+                        <span
+                          className="h-6 w-6 rounded-full border border-black/15"
+                          style={{ backgroundColor: `var(${c.cssVar}, ${c.fallback})` }}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                  Stroke Thickness
                 </p>
                 <div className="grid grid-cols-3 gap-1">
-                  {(
-                    [
-                      { id: "plain", label: "Blank" },
-                      { id: "ruled", label: "Ruled" },
-                      { id: "grid", label: "Grid" },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      aria-pressed={paperBg === opt.id}
-                      onClick={() => handleSelectPaperBg(opt.id)}
-                      className="min-h-[36px] rounded border px-2 text-[12px] font-medium"
-                      style={{
-                        borderColor:
-                          paperBg === opt.id ? "var(--accent)" : "var(--border-subtle)",
-                        backgroundColor:
-                          paperBg === opt.id ? "var(--surface-selected)" : "transparent",
-                        color: paperBg === opt.id ? "var(--accent)" : "var(--text-primary)",
-                      }}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+                  {(openPopover === "hl" ? HL_WIDTHS : PEN_WIDTHS).map((w) => {
+                    const currentSize = openPopover === "hl" ? hlSize : penSize;
+                    const active = currentSize === w.size;
+                    return (
+                      <button
+                        key={w.id}
+                        type="button"
+                        onClick={() => {
+                          if (openPopover === "hl") setHlSize(w.size);
+                          else setPenSize(w.size);
+                        }}
+                        className="min-h-[38px] rounded-md border text-[12px] font-medium"
+                        style={{
+                          borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                          backgroundColor: active ? "var(--surface-selected)" : "transparent",
+                          color: active ? "var(--accent)" : "var(--text-primary)",
+                        }}
+                      >
+                        {w.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
               <div
-                className="space-y-1 border-t pt-1.5"
+                className="border-t pt-2"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                  Save Current Style to Slot
+                </p>
+                <div className="grid grid-cols-3 gap-1">
+                  {[0, 1, 2].map((slotIdx) => (
+                    <button
+                      key={slotIdx}
+                      type="button"
+                      onClick={() => handleSaveFavoriteSlot(slotIdx)}
+                      className="min-h-[34px] rounded-md border text-[11px] font-medium hover:bg-[var(--surface-hover)]"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    >
+                      Set Slot {slotIdx + 1}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {openPopover === "canvas" && (
+            <div className="space-y-2.5">
+              <div>
+                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                  Paper Template
+                </p>
+                <div className="grid grid-cols-3 gap-1">
+                  {PAPER_BG_OPTIONS.map((opt) => {
+                    const active = paperBg === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => handleSelectPaperBg(opt.id)}
+                        className="min-h-[36px] rounded-md border text-[11.5px] font-medium"
+                        style={{
+                          borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                          backgroundColor: active ? "var(--surface-selected)" : "transparent",
+                          color: active ? "var(--accent)" : "var(--text-primary)",
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div
+                className="flex items-center justify-between border-t pt-2"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <div>
+                  <p className="text-[12px] font-medium">Shape Assist</p>
+                  <p className="text-[10.5px] text-[var(--text-secondary)]">
+                    Hold still at end of stroke to snap
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={shapeAssistEnabled}
+                  onClick={() => setShapeAssistEnabled((p) => !p)}
+                  className="min-h-[34px] rounded-md border px-2.5 text-[11px] font-semibold"
+                  style={{
+                    borderColor: shapeAssistEnabled ? "var(--accent)" : "var(--border-subtle)",
+                    backgroundColor: shapeAssistEnabled
+                      ? "var(--surface-selected)"
+                      : "transparent",
+                    color: shapeAssistEnabled ? "var(--accent)" : "var(--text-secondary)",
+                  }}
+                >
+                  {shapeAssistEnabled ? "On" : "Off"}
+                </button>
+              </div>
+
+              <div
+                className="space-y-1 border-t pt-2"
                 style={{ borderColor: "var(--border-subtle)" }}
               >
                 <button
                   type="button"
-                  onClick={handleAddPageSpace}
-                  disabled={docHeight >= SKETCH_MAX_HEIGHT}
-                  className="ui-press flex min-h-[38px] w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-40"
+                  onClick={() => void runHandwritingOcr(false)}
+                  className="ui-press flex min-h-[40px] w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium hover:bg-[var(--surface-hover)]"
                 >
-                  <PlusGlyph size={14} className="shrink-0 text-[var(--accent)]" />
-                  <span>Add Page Space</span>
+                  <OcrTextGlyph size={14} className="shrink-0 text-[var(--accent)]" />
+                  <span>Convert Page Handwriting (OCR)</span>
                 </button>
+
                 <button
                   type="button"
-                  onClick={handleClear}
-                  className="ui-press flex min-h-[38px] w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium hover:bg-[var(--danger-hover-bg)]"
+                  onClick={() => {
+                    setOpenPopover(null);
+                    handleAddBlankPage();
+                  }}
+                  className="ui-press flex min-h-[40px] w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium hover:bg-[var(--surface-hover)]"
+                >
+                  <PlusGlyph size={14} className="shrink-0 text-[var(--accent)]" />
+                  <span>Add New Page</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenPopover(null);
+                    handleExtendActivePage();
+                  }}
+                  className="ui-press flex min-h-[40px] w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium hover:bg-[var(--surface-hover)]"
+                >
+                  <PagesGlyph size={14} className="shrink-0 text-[var(--accent)]" />
+                  <span>Extend Page Height</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleClearActivePage}
+                  className="ui-press flex min-h-[40px] w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium hover:bg-[var(--danger-hover-bg)]"
                   style={{ color: "var(--danger)" }}
                 >
                   <TrashGlyph size={14} className="shrink-0" />
-                  <span>Clear Page</span>
+                  <span>Clear Active Page</span>
                 </button>
               </div>
             </div>
@@ -1671,7 +2890,7 @@ export function PenNoteEditor({
         </div>
       )}
 
-      {/* Full-Viewport Palm-Rejected Pen Canvas */}
+      {/* Full-Viewport Multi-Page Palm-Rejected Pen Canvas */}
       <div
         ref={stageRef}
         onWheel={handleStageWheel}
@@ -1705,7 +2924,7 @@ export function PenNoteEditor({
           }}
         />
 
-        {/* Subtle virtual scroll position indicator */}
+        {/* Scroll position bar */}
         {maxScrollY > 0 && (
           <div
             aria-hidden="true"
@@ -1720,12 +2939,111 @@ export function PenNoteEditor({
           />
         )}
 
-        {/* Bottom-of-page extend sheet button */}
-        {nearBottom && docHeight < SKETCH_MAX_HEIGHT && (
+        {/* Zoom Reset Pill */}
+        {zoom > 1.03 && (
           <button
             type="button"
-            onClick={handleAddPageSpace}
-            className="ui-press absolute bottom-3 left-1/2 z-20 flex min-h-[36px] -translate-x-1/2 items-center gap-1.5 rounded-full border px-3.5 text-[12px] font-medium shadow-sm"
+            onClick={() => applyViewportTransform(1, 0, scrollYRef.current)}
+            className="ui-press absolute right-3 bottom-3 z-30 flex min-h-[38px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold shadow-md"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--accent)",
+              color: "var(--text-primary)",
+            }}
+          >
+            <span>{Math.round(zoom * 100)}%</span>
+            <span style={{ color: "var(--accent)" }}>Reset</span>
+          </button>
+        )}
+
+        {/* Lasso Selection Floating Action Bar */}
+        {selection && selection.indices.length > 0 && (
+          <div
+            role="region"
+            aria-label="Lasso selection actions"
+            className="surface-pop absolute bottom-3 left-1/2 z-30 flex max-w-[calc(100vw-24px)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-2xl border px-2.5 py-2 shadow-2xl"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--accent)",
+            }}
+          >
+            {SKETCH_COLORS.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                aria-label={`Recolor selection ${c.label}`}
+                onClick={() => mutateSelectionStrokes((st) => ({ ...st, c: c.id }))}
+                className="h-8 w-8 rounded-full border border-black/15"
+                style={{ backgroundColor: `var(${c.cssVar}, ${c.fallback})` }}
+              />
+            ))}
+
+            <button
+              type="button"
+              onClick={handleDuplicateSelection}
+              aria-label="Duplicate selected strokes"
+              className="flex min-h-[38px] items-center gap-1 rounded-lg border px-2.5 text-xs font-medium"
+              style={{
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <CopyGlyph size={13} />
+              <span>Clone</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void runHandwritingOcr(true)}
+              aria-label="Convert selected strokes to text"
+              className="flex min-h-[38px] items-center gap-1 rounded-lg border px-2.5 text-xs font-medium"
+              style={{
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <OcrTextGlyph size={13} />
+              <span>OCR</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => mutateSelectionStrokes(() => null)}
+              aria-label="Delete selected strokes"
+              className="flex min-h-[38px] items-center gap-1 rounded-lg border px-2.5 text-xs font-medium"
+              style={{
+                borderColor: "var(--border-subtle)",
+                color: "var(--danger)",
+              }}
+            >
+              <TrashGlyph size={13} />
+              <span>Delete</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSelection(null);
+                selectionRef.current = null;
+                redrawLiveLayer();
+              }}
+              className="min-h-[38px] rounded-lg px-2.5 text-xs font-semibold"
+              style={{
+                backgroundColor: "var(--accent)",
+                color: "#ffffff",
+              }}
+            >
+              Done
+            </button>
+          </div>
+        )}
+
+        {/* Extend bottom page button */}
+        {nearBottom && !selection && zoom <= 1.03 && (
+          <button
+            type="button"
+            onClick={handleAddBlankPage}
+            className="ui-press absolute bottom-3 left-1/2 z-20 flex min-h-[38px] -translate-x-1/2 items-center gap-1.5 rounded-full border px-3.5 text-[12px] font-medium shadow-sm"
             style={{
               backgroundColor: "color-mix(in srgb, var(--bg-elevated) 92%, transparent)",
               borderColor: "var(--border-subtle)",
@@ -1733,11 +3051,11 @@ export function PenNoteEditor({
             }}
           >
             <PlusGlyph size={12} className="text-[var(--accent)]" />
-            <span>Add page space</span>
+            <span>Add Next Page</span>
           </button>
         )}
 
-        {/* Quiet status toast for palm lock / page updates */}
+        {/* Quiet status toast */}
         {statusToast && (
           <div
             role="status"
@@ -1753,6 +3071,47 @@ export function PenNoteEditor({
           </div>
         )}
       </div>
+
+      {/* Multi-Page Navigator & PDF Importer Drawer */}
+      <PenPageDrawer
+        open={pageDrawerOpen}
+        pages={pagesState}
+        activePageIndex={activePageIndex}
+        pdfImporting={pdfImporting}
+        pdfProgressLabel={pdfProgressLabel}
+        onClose={() => setPageDrawerOpen(false)}
+        onSelectPage={scrollToPage}
+        onAddPage={handleAddBlankPage}
+        onDuplicatePage={handleDuplicatePage}
+        onDeletePage={handleDeletePage}
+        onMovePage={handleMovePage}
+        onImportPdfFile={handleImportPdfFile}
+      />
+
+      {/* Handwriting OCR Modal */}
+      <PenOcrModal
+        open={ocrModalOpen}
+        loading={ocrLoading}
+        progress={ocrProgress}
+        initialText={ocrDraft}
+        error={ocrError}
+        onClose={() => setOcrModalOpen(false)}
+        onSaveForSearch={(recognized) => {
+          ocrTextRef.current = recognized;
+          setOcrText(recognized);
+          commitDocument({ ocrText: recognized });
+          showToast("Saved handwriting text to search index");
+        }}
+        onCreateTextNote={
+          onCreateTextNoteFromOcr
+            ? async (recognized) => {
+                const base = (titleRef.current || "Handwritten Note").trim();
+                await onCreateTextNoteFromOcr(`${base} (Text)`, recognized);
+                showToast("Created text note");
+              }
+            : null
+        }
+      />
     </div>
   );
 }

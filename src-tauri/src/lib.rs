@@ -1,6 +1,7 @@
 mod db;
 mod lock;
 mod server;
+mod sync;
 
 #[cfg(any(desktop, test))]
 use serde::{Deserialize, Serialize};

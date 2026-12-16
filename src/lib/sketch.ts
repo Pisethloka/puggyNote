@@ -6,25 +6,75 @@ export type SketchColorId =
   | "amber"
   | "plum";
 
-export type SketchTool = "pen" | "hl" | "eraser";
-export type SketchPaperBg = "plain" | "ruled" | "grid";
+export type SketchTool = "pen" | "hl" | "eraser" | "lasso" | "hand";
+export type SketchBrush = "ballpoint" | "fountain" | "pencil" | "hl";
+export type PenBrushStyle = "ballpoint" | "fountain" | "pencil";
+export type SketchPaperBg = "plain" | "ruled" | "grid" | "cornell" | "music";
 
 export interface SketchStroke {
   /** 'pen' = opaque ink, 'hl' = translucent highlighter */
   t: "pen" | "hl";
+  /** Optional brush engine for pen strokes (defaults to 'ballpoint' when omitted) */
+  b?: PenBrushStyle;
   c: SketchColorId;
   /** base stroke width in logical px */
   s: number;
   /** points: [x, y, pressure] */
   p: Array<[number, number, number]>;
+  /** Recording offset in milliseconds when synced with voice memo */
+  at?: number;
+  /** Attachment ID of linked voice recording */
+  aid?: string;
 }
 
+export interface SketchPdfBgRef {
+  attId: string;
+  page: number;
+  label?: string;
+}
+
+export interface SketchPage {
+  id: string;
+  w?: number;
+  h: number;
+  bg?: SketchPaperBg;
+  pdfBg?: SketchPdfBgRef;
+  strokes: SketchStroke[];
+}
+
+export interface SketchAudioMemo {
+  id: string;
+  url: string;
+  filename: string;
+  durationMs: number;
+  createdAt: string;
+}
+
+export interface SketchFavoriteSlot {
+  brush: SketchBrush;
+  color: SketchColorId;
+  size: number;
+}
+
+/** Inline SketchCanvas payload (v1) */
 export interface SketchDocument {
   v: 1;
   w?: number;
   h: number;
   bg: SketchPaperBg;
   strokes: SketchStroke[];
+}
+
+/** Full multi-page Pen Note payload (v2, backwards-compatible with v1 JSON) */
+export interface PenNoteDocument {
+  v: 2;
+  w: number;
+  h: number;
+  bg: SketchPaperBg;
+  pages: SketchPage[];
+  ocrText?: string;
+  audio?: SketchAudioMemo[];
+  favorites?: SketchFavoriteSlot[];
 }
 
 export const SKETCH_COLORS: Array<{
@@ -46,19 +96,51 @@ export const SKETCH_COLORS: Array<{
   { id: "plum", label: "Plum", cssVar: "--ink-plum", fallback: "#6e4d94" },
 ];
 
+export const PAPER_BG_OPTIONS: Array<{ id: SketchPaperBg; label: string }> = [
+  { id: "plain", label: "Blank" },
+  { id: "ruled", label: "Ruled" },
+  { id: "grid", label: "Grid" },
+  { id: "cornell", label: "Cornell" },
+  { id: "music", label: "Music" },
+];
+
+export const DEFAULT_FAVORITE_SLOTS: SketchFavoriteSlot[] = [
+  { brush: "ballpoint", color: "ink", size: 2.8 },
+  { brush: "fountain", color: "burgundy", size: 4.5 },
+  { brush: "hl", color: "amber", size: 16 },
+];
+
 export const SKETCH_MIN_HEIGHT = 240;
 export const SKETCH_MAX_HEIGHT = 6000;
 export const SKETCH_INLINE_MAX_HEIGHT = 720;
 export const SKETCH_DEFAULT_HEIGHT = 340;
 
 export const PEN_NOTE_DEFAULT_WIDTH = 960;
-export const PEN_NOTE_DEFAULT_HEIGHT = 1400;
+export const PEN_NOTE_DEFAULT_HEIGHT = 1358;
 export const PEN_NOTE_MIN_HEIGHT = 800;
 export const PEN_NOTE_STEP_HEIGHT = 600;
 
 const PEN_NOTE_FENCE_RE = /^\s*```pen-note\s*\r?\n([\s\S]*?)\r?\n```\s*$/i;
 
 const VALID_COLORS = new Set<SketchColorId>(SKETCH_COLORS.map((c) => c.id));
+const VALID_PAPER_BGS = new Set<SketchPaperBg>([
+  "plain",
+  "ruled",
+  "grid",
+  "cornell",
+  "music",
+]);
+const VALID_PEN_BRUSHES = new Set<PenBrushStyle>([
+  "ballpoint",
+  "fountain",
+  "pencil",
+]);
+const VALID_ALL_BRUSHES = new Set<SketchBrush>([
+  "ballpoint",
+  "fountain",
+  "pencil",
+  "hl",
+]);
 
 function round1(val: number): number {
   return Math.round(val * 10) / 10;
@@ -77,6 +159,77 @@ function clampWidth(w: unknown): number | undefined {
   return Math.min(2400, Math.max(320, Math.round(num)));
 }
 
+function normalizePaperBg(val: unknown, fallback: SketchPaperBg = "plain"): SketchPaperBg {
+  return typeof val === "string" && VALID_PAPER_BGS.has(val as SketchPaperBg)
+    ? (val as SketchPaperBg)
+    : fallback;
+}
+
+function sanitizeStroke(st: unknown): SketchStroke | null {
+  if (!st || typeof st !== "object") return null;
+  const raw = st as Partial<SketchStroke>;
+  if (!Array.isArray(raw.p) || raw.p.length === 0) return null;
+  const t: "pen" | "hl" = raw.t === "hl" ? "hl" : "pen";
+  const b: PenBrushStyle | undefined =
+    t === "pen" &&
+    typeof raw.b === "string" &&
+    VALID_PEN_BRUSHES.has(raw.b as PenBrushStyle) &&
+    raw.b !== "ballpoint"
+      ? (raw.b as PenBrushStyle)
+      : undefined;
+  const c: SketchColorId = VALID_COLORS.has(raw.c as SketchColorId)
+    ? (raw.c as SketchColorId)
+    : "ink";
+  const s = Number.isFinite(Number(raw.s))
+    ? Math.min(32, Math.max(1, round1(Number(raw.s))))
+    : t === "hl"
+      ? 14
+      : 2.5;
+  const points: Array<[number, number, number]> = [];
+  for (const pt of raw.p) {
+    if (!Array.isArray(pt) || pt.length < 2) continue;
+    const x = Number(pt[0]);
+    const y = Number(pt[1]);
+    const pRaw = pt.length >= 3 ? Number(pt[2]) : 0.5;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const p =
+      Number.isFinite(pRaw) && pRaw > 0
+        ? Math.min(1, Math.max(0.1, round1(pRaw)))
+        : 0.5;
+    points.push([round1(x), round1(y), p]);
+  }
+  if (points.length === 0) return null;
+
+  const out: SketchStroke = { t, c, s, p: points };
+  if (b) out.b = b;
+  if (typeof raw.at === "number" && Number.isFinite(raw.at) && raw.at >= 0) {
+    out.at = Math.round(raw.at);
+  }
+  if (typeof raw.aid === "string" && raw.aid.trim().length > 0) {
+    out.aid = raw.aid.trim().slice(0, 128);
+  }
+  return out;
+}
+
+function makePageId(index: number): string {
+  return `page-${Date.now().toString(36)}-${index}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function createEmptyPenPage(
+  bg: SketchPaperBg = "ruled",
+  index = 1,
+  pdfBg?: SketchPdfBgRef
+): SketchPage {
+  return {
+    id: makePageId(index),
+    w: PEN_NOTE_DEFAULT_WIDTH,
+    h: PEN_NOTE_DEFAULT_HEIGHT,
+    bg,
+    ...(pdfBg ? { pdfBg } : {}),
+    strokes: [],
+  };
+}
+
 export function createEmptySketchDocument(): SketchDocument {
   return {
     v: 1,
@@ -86,13 +239,22 @@ export function createEmptySketchDocument(): SketchDocument {
   };
 }
 
-export function createEmptyPenNoteDocument(bg: SketchPaperBg = "ruled"): SketchDocument {
+export function createEmptyPenNoteDocument(bg: SketchPaperBg = "ruled"): PenNoteDocument {
   return {
-    v: 1,
+    v: 2,
     w: PEN_NOTE_DEFAULT_WIDTH,
     h: PEN_NOTE_DEFAULT_HEIGHT,
     bg,
-    strokes: [],
+    pages: [
+      {
+        id: "p1",
+        w: PEN_NOTE_DEFAULT_WIDTH,
+        h: PEN_NOTE_DEFAULT_HEIGHT,
+        bg,
+        strokes: [],
+      },
+    ],
+    favorites: DEFAULT_FAVORITE_SLOTS.map((slot) => ({ ...slot })),
   };
 }
 
@@ -117,39 +279,14 @@ export function parseSketchPayload(
   if (!raw || !raw.trim()) return fallback;
   try {
     const parsed = JSON.parse(raw) as Partial<SketchDocument>;
-    const bg: SketchPaperBg =
-      parsed.bg === "ruled" || parsed.bg === "grid" ? parsed.bg : "plain";
+    const bg = normalizePaperBg(parsed.bg, "plain");
     const w = clampWidth(parsed.w);
     const h = clampHeight(parsed.h, defaultHeight);
     const rawStrokes = Array.isArray(parsed.strokes) ? parsed.strokes : [];
     const strokes: SketchStroke[] = [];
     for (const st of rawStrokes) {
-      if (!st || !Array.isArray(st.p) || st.p.length === 0) continue;
-      const t: "pen" | "hl" = st.t === "hl" ? "hl" : "pen";
-      const c: SketchColorId = VALID_COLORS.has(st.c as SketchColorId)
-        ? (st.c as SketchColorId)
-        : "ink";
-      const s = Number.isFinite(Number(st.s))
-        ? Math.min(28, Math.max(1, round1(Number(st.s))))
-        : t === "hl"
-          ? 14
-          : 2.5;
-      const points: Array<[number, number, number]> = [];
-      for (const pt of st.p) {
-        if (!Array.isArray(pt) || pt.length < 2) continue;
-        const x = Number(pt[0]);
-        const y = Number(pt[1]);
-        const pRaw = pt.length >= 3 ? Number(pt[2]) : 0.5;
-        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-        const p =
-          Number.isFinite(pRaw) && pRaw > 0
-            ? Math.min(1, Math.max(0.1, round1(pRaw)))
-            : 0.5;
-        points.push([round1(x), round1(y), p]);
-      }
-      if (points.length > 0) {
-        strokes.push({ t, c, s, p: points });
-      }
+      const clean = sanitizeStroke(st);
+      if (clean) strokes.push(clean);
     }
     return w ? { v: 1, w, h, bg, strokes } : { v: 1, h, bg, strokes };
   } catch {
@@ -163,48 +300,249 @@ export function serializeSketchPayload(doc: SketchDocument): string {
     v: 1,
     ...(cleanW ? { w: cleanW } : {}),
     h: clampHeight(doc.h),
-    bg: doc.bg === "ruled" || doc.bg === "grid" ? doc.bg : "plain",
-    strokes: doc.strokes.map((st) => ({
-      t: st.t === "hl" ? "hl" : "pen",
-      c: VALID_COLORS.has(st.c) ? st.c : "ink",
-      s: Math.min(28, Math.max(1, round1(st.s))),
-      p: st.p.map(([x, y, p]) => [
-        round1(x),
-        round1(y),
-        Math.min(1, Math.max(0.1, round1(p > 0 ? p : 0.5))),
-      ]),
-    })),
+    bg: normalizePaperBg(doc.bg, "plain"),
+    strokes: doc.strokes
+      .map((st) => sanitizeStroke(st))
+      .filter((st): st is SketchStroke => st !== null),
   };
   return JSON.stringify(clean);
 }
 
-export function parsePenNoteContent(content: string): SketchDocument {
-  const match = content.match(PEN_NOTE_FENCE_RE);
-  if (!match) return createEmptyPenNoteDocument("ruled");
-  const parsed = parseSketchPayload(match[1], PEN_NOTE_DEFAULT_HEIGHT);
-  return {
-    ...parsed,
-    w: parsed.w ?? PEN_NOTE_DEFAULT_WIDTH,
-    h: Math.max(PEN_NOTE_MIN_HEIGHT, parsed.h),
-  };
+function sanitizeFavorites(raw: unknown): SketchFavoriteSlot[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return DEFAULT_FAVORITE_SLOTS.map((slot) => ({ ...slot }));
+  }
+  const slots: SketchFavoriteSlot[] = [];
+  for (let i = 0; i < 3; i += 1) {
+    const candidate = raw[i] as Partial<SketchFavoriteSlot> | undefined;
+    const def = DEFAULT_FAVORITE_SLOTS[i] ?? DEFAULT_FAVORITE_SLOTS[0];
+    if (!candidate || typeof candidate !== "object") {
+      slots.push({ ...def });
+      continue;
+    }
+    const brush = VALID_ALL_BRUSHES.has(candidate.brush as SketchBrush)
+      ? (candidate.brush as SketchBrush)
+      : def.brush;
+    const color = VALID_COLORS.has(candidate.color as SketchColorId)
+      ? (candidate.color as SketchColorId)
+      : def.color;
+    const size = Number.isFinite(Number(candidate.size))
+      ? Math.min(32, Math.max(1, round1(Number(candidate.size))))
+      : def.size;
+    slots.push({ brush, color, size });
+  }
+  return slots;
 }
 
-export function serializePenNoteContent(doc: SketchDocument): string {
-  const normalized: SketchDocument = {
-    ...doc,
-    w: doc.w ?? PEN_NOTE_DEFAULT_WIDTH,
-    h: Math.max(PEN_NOTE_MIN_HEIGHT, doc.h),
+function sanitizeAudioList(raw: unknown): SketchAudioMemo[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const memos: SketchAudioMemo[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const m = item as Partial<SketchAudioMemo>;
+    if (typeof m.id !== "string" || !m.id.trim()) continue;
+    const url =
+      typeof m.url === "string" && m.url.trim()
+        ? m.url.trim()
+        : `/api/attachments/${m.id.trim()}`;
+    const filename =
+      typeof m.filename === "string" && m.filename.trim()
+        ? m.filename.trim()
+        : "voice-memo.webm";
+    const durationMs =
+      typeof m.durationMs === "number" && Number.isFinite(m.durationMs)
+        ? Math.max(0, Math.round(m.durationMs))
+        : 0;
+    const createdAt =
+      typeof m.createdAt === "string" && m.createdAt.trim()
+        ? m.createdAt
+        : new Date().toISOString();
+    memos.push({ id: m.id.trim(), url, filename, durationMs, createdAt });
+  }
+  return memos.length > 0 ? memos : undefined;
+}
+
+export function parsePenNoteContent(content: string): PenNoteDocument {
+  const match = content.match(PEN_NOTE_FENCE_RE);
+  if (!match) return createEmptyPenNoteDocument("ruled");
+  try {
+    const parsed = JSON.parse(match[1]) as Partial<Omit<PenNoteDocument, "v">> & {
+      v?: number;
+      strokes?: unknown[];
+    };
+    const defaultW = clampWidth(parsed.w) ?? PEN_NOTE_DEFAULT_WIDTH;
+    const defaultH = Math.max(
+      PEN_NOTE_MIN_HEIGHT,
+      clampHeight(parsed.h, PEN_NOTE_DEFAULT_HEIGHT)
+    );
+    const defaultBg = normalizePaperBg(parsed.bg, "ruled");
+
+    const pages: SketchPage[] = [];
+    if (Array.isArray(parsed.pages) && parsed.pages.length > 0) {
+      parsed.pages.forEach((rawPage, idx) => {
+        if (!rawPage || typeof rawPage !== "object") return;
+        const pageW = clampWidth(rawPage.w) ?? defaultW;
+        const pageH = Math.max(
+          PEN_NOTE_MIN_HEIGHT,
+          clampHeight(rawPage.h, defaultH)
+        );
+        const pageBg = normalizePaperBg(rawPage.bg, defaultBg);
+        const rawStrokes = Array.isArray(rawPage.strokes) ? rawPage.strokes : [];
+        const strokes = rawStrokes
+          .map((st) => sanitizeStroke(st))
+          .filter((st): st is SketchStroke => st !== null);
+        let pdfBg: SketchPdfBgRef | undefined;
+        if (
+          rawPage.pdfBg &&
+          typeof rawPage.pdfBg === "object" &&
+          typeof rawPage.pdfBg.attId === "string" &&
+          rawPage.pdfBg.attId.trim()
+        ) {
+          const pg = Number(rawPage.pdfBg.page);
+          pdfBg = {
+            attId: rawPage.pdfBg.attId.trim(),
+            page: Number.isFinite(pg) && pg >= 1 ? Math.round(pg) : 1,
+            ...(typeof rawPage.pdfBg.label === "string" && rawPage.pdfBg.label.trim()
+              ? { label: rawPage.pdfBg.label.trim().slice(0, 120) }
+              : {}),
+          };
+        }
+        pages.push({
+          id:
+            typeof rawPage.id === "string" && rawPage.id.trim()
+              ? rawPage.id.trim()
+              : `p${idx + 1}`,
+          w: pageW,
+          h: pageH,
+          bg: pageBg,
+          ...(pdfBg ? { pdfBg } : {}),
+          strokes,
+        });
+      });
+    } else {
+      const rawStrokes = Array.isArray(parsed.strokes) ? parsed.strokes : [];
+      const strokes = rawStrokes
+        .map((st) => sanitizeStroke(st))
+        .filter((st): st is SketchStroke => st !== null);
+      pages.push({
+        id: "p1",
+        w: defaultW,
+        h: defaultH,
+        bg: defaultBg,
+        strokes,
+      });
+    }
+
+    if (pages.length === 0) {
+      pages.push({
+        id: "p1",
+        w: defaultW,
+        h: defaultH,
+        bg: defaultBg,
+        strokes: [],
+      });
+    }
+
+    const ocrText =
+      typeof parsed.ocrText === "string" && parsed.ocrText.trim()
+        ? parsed.ocrText
+        : undefined;
+    const audio = sanitizeAudioList(parsed.audio);
+    const favorites = sanitizeFavorites(parsed.favorites);
+
+    return {
+      v: 2,
+      w: defaultW,
+      h: defaultH,
+      bg: defaultBg,
+      pages,
+      ...(ocrText ? { ocrText } : {}),
+      ...(audio ? { audio } : {}),
+      favorites,
+    };
+  } catch {
+    return createEmptyPenNoteDocument("ruled");
+  }
+}
+
+export function serializePenNoteContent(doc: PenNoteDocument): string {
+  const defaultW = clampWidth(doc.w) ?? PEN_NOTE_DEFAULT_WIDTH;
+  const defaultH = Math.max(
+    PEN_NOTE_MIN_HEIGHT,
+    clampHeight(doc.h, PEN_NOTE_DEFAULT_HEIGHT)
+  );
+  const defaultBg = normalizePaperBg(doc.bg, "ruled");
+  const pages = (doc.pages.length > 0
+    ? doc.pages
+    : [{ id: "p1", w: defaultW, h: defaultH, bg: defaultBg, strokes: [] }]
+  ).map((pg, idx) => {
+    const cleanW = clampWidth(pg.w) ?? defaultW;
+    const cleanH = Math.max(
+      PEN_NOTE_MIN_HEIGHT,
+      clampHeight(pg.h, defaultH)
+    );
+    const cleanBg = normalizePaperBg(pg.bg, defaultBg);
+    const strokes = pg.strokes
+      .map((st) => sanitizeStroke(st))
+      .filter((st): st is SketchStroke => st !== null);
+    const out: SketchPage = {
+      id: pg.id?.trim() || `p${idx + 1}`,
+      w: cleanW,
+      h: cleanH,
+      bg: cleanBg,
+      ...(pg.pdfBg?.attId ? { pdfBg: pg.pdfBg } : {}),
+      strokes,
+    };
+    return out;
+  });
+
+  const payload: PenNoteDocument = {
+    v: 2,
+    w: defaultW,
+    h: defaultH,
+    bg: defaultBg,
+    pages,
+    ...(doc.ocrText && doc.ocrText.trim() ? { ocrText: doc.ocrText.trim() } : {}),
+    ...(doc.audio && doc.audio.length > 0 ? { audio: doc.audio } : {}),
+    favorites: sanitizeFavorites(doc.favorites),
   };
-  return `\`\`\`pen-note\n${serializeSketchPayload(normalized)}\n\`\`\``;
+  return `\`\`\`pen-note\n${JSON.stringify(payload)}\n\`\`\``;
+}
+
+export function extractPenNoteOcrText(content: string): string {
+  if (!isPenNoteContent(content)) return "";
+  const doc = parsePenNoteContent(content);
+  return doc.ocrText ?? "";
+}
+
+export function extractPenNoteMeta(content: string): {
+  pageCount: number;
+  audioCount: number;
+  hasPdfBg: boolean;
+  hasOcr: boolean;
+} {
+  if (!isPenNoteContent(content)) {
+    return { pageCount: 0, audioCount: 0, hasPdfBg: false, hasOcr: false };
+  }
+  const doc = parsePenNoteContent(content);
+  return {
+    pageCount: doc.pages.length,
+    audioCount: doc.audio?.length ?? 0,
+    hasPdfBg: doc.pages.some((p) => Boolean(p.pdfBg?.attId)),
+    hasOcr: Boolean(doc.ocrText && doc.ocrText.trim().length > 0),
+  };
 }
 
 export function extractPenNoteSvgPreview(
   content: string,
-  maxStrokes = 48
+  maxStrokes = 56
 ): {
   width: number;
   height: number;
   bg: SketchPaperBg;
+  pdfBgAttId?: string;
+  pageCount: number;
+  audioCount: number;
   paths: Array<{
     d: string;
     color: SketchColorId;
@@ -214,8 +552,11 @@ export function extractPenNoteSvgPreview(
 } | null {
   if (!isPenNoteContent(content)) return null;
   const doc = parsePenNoteContent(content);
-  const width = doc.w ?? PEN_NOTE_DEFAULT_WIDTH;
-  const previewHeight = Math.max(540, Math.min(doc.h, 760));
+  const firstPage = doc.pages[0];
+  const width = firstPage?.w ?? doc.w ?? PEN_NOTE_DEFAULT_WIDTH;
+  const pageH = firstPage?.h ?? doc.h;
+  const previewHeight = Math.max(540, Math.min(pageH, 760));
+  const strokes = firstPage?.strokes ?? [];
   const paths: Array<{
     d: string;
     color: SketchColorId;
@@ -223,7 +564,7 @@ export function extractPenNoteSvgPreview(
     isHighlighter: boolean;
   }> = [];
 
-  for (const stroke of doc.strokes.slice(0, maxStrokes)) {
+  for (const stroke of strokes.slice(0, maxStrokes)) {
     const pts = stroke.p;
     if (pts.length === 0) continue;
     let d = "";
@@ -251,9 +592,102 @@ export function extractPenNoteSvgPreview(
   return {
     width,
     height: previewHeight,
-    bg: doc.bg,
+    bg: firstPage?.bg ?? doc.bg,
+    pdfBgAttId: firstPage?.pdfBg?.attId,
+    pageCount: doc.pages.length,
+    audioCount: doc.audio?.length ?? 0,
     paths,
   };
+}
+
+export function drawPaperTemplate(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  bg: SketchPaperBg,
+  lineColor: string,
+  accentLineColor?: string
+): void {
+  if (bg === "plain") return;
+
+  ctx.save();
+  ctx.strokeStyle = lineColor;
+  ctx.lineWidth = 1;
+
+  if (bg === "ruled") {
+    ctx.globalAlpha = 0.28;
+    for (let y = 44; y < height; y += 36) {
+      ctx.beginPath();
+      ctx.moveTo(0, y + 0.5);
+      ctx.lineTo(width, y + 0.5);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = accentLineColor ?? lineColor;
+    ctx.globalAlpha = 0.22;
+    ctx.beginPath();
+    ctx.moveTo(74.5, 0);
+    ctx.lineTo(74.5, height);
+    ctx.stroke();
+  } else if (bg === "grid") {
+    ctx.globalAlpha = 0.24;
+    for (let x = 32; x < width; x += 32) {
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, 0);
+      ctx.lineTo(x + 0.5, height);
+      ctx.stroke();
+    }
+    for (let y = 32; y < height; y += 32) {
+      ctx.beginPath();
+      ctx.moveTo(0, y + 0.5);
+      ctx.lineTo(width, y + 0.5);
+      ctx.stroke();
+    }
+  } else if (bg === "cornell") {
+    const headerY = 112;
+    const footerY = Math.max(headerY + 240, height - 168);
+    const cueX = Math.min(230, Math.round(width * 0.24));
+
+    // Ruled lines inside main note area
+    ctx.globalAlpha = 0.24;
+    for (let y = headerY + 36; y < footerY; y += 36) {
+      ctx.beginPath();
+      ctx.moveTo(cueX, y + 0.5);
+      ctx.lineTo(width, y + 0.5);
+      ctx.stroke();
+    }
+
+    // Structural dividers (top header, cue column, summary footer)
+    ctx.strokeStyle = accentLineColor ?? lineColor;
+    ctx.globalAlpha = 0.36;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(0, headerY + 0.5);
+    ctx.lineTo(width, headerY + 0.5);
+    ctx.moveTo(cueX + 0.5, headerY);
+    ctx.lineTo(cueX + 0.5, footerY);
+    ctx.moveTo(0, footerY + 0.5);
+    ctx.lineTo(width, footerY + 0.5);
+    ctx.stroke();
+  } else if (bg === "music") {
+    ctx.globalAlpha = 0.34;
+    const staffMarginX = 36;
+    const lineGap = 11;
+    const staffGap = 64;
+    const staffHeight = lineGap * 4;
+    let y = 64;
+    while (y + staffHeight < height - 48) {
+      for (let i = 0; i < 5; i += 1) {
+        const ly = y + i * lineGap + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(staffMarginX, ly);
+        ctx.lineTo(width - staffMarginX, ly);
+        ctx.stroke();
+      }
+      y += staffHeight + staffGap;
+    }
+  }
+
+  ctx.restore();
 }
 
 export function hitTestStroke(
@@ -294,17 +728,23 @@ export function hitTestStroke(
 export function renderStrokeToCanvas(
   ctx: CanvasRenderingContext2D,
   stroke: SketchStroke,
-  resolvedColor: string
+  resolvedColor: string,
+  options?: { opacityScale?: number }
 ): void {
   const pts = stroke.p;
   if (pts.length === 0) return;
+
+  const opacityScale =
+    typeof options?.opacityScale === "number"
+      ? Math.max(0.05, Math.min(1, options.opacityScale))
+      : 1;
 
   ctx.save();
   ctx.strokeStyle = resolvedColor;
   ctx.fillStyle = resolvedColor;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  ctx.globalAlpha = stroke.t === "hl" ? 0.32 : 1;
+  ctx.globalAlpha = (stroke.t === "hl" ? 0.32 : 1) * opacityScale;
 
   if (pts.length === 1) {
     const [x, y, pr] = pts[0];
@@ -337,7 +777,74 @@ export function renderStrokeToCanvas(
     return;
   }
 
-  // Smooth variable-pressure pen segments using quadratic midpoints
+  const brush = stroke.b ?? "ballpoint";
+
+  if (brush === "pencil") {
+    let prevMidX = pts[0][0];
+    let prevMidY = pts[0][1];
+    for (let i = 1; i < pts.length; i += 1) {
+      const prev = pts[i - 1];
+      const cur = pts[i];
+      const midX = (prev[0] + cur[0]) / 2;
+      const midY = (prev[1] + cur[1]) / 2;
+      const pressure = cur[2] > 0 ? cur[2] : 0.5;
+      const w = Math.max(0.8, stroke.s * (0.55 + pressure * 0.65));
+
+      ctx.globalAlpha = Math.min(0.92, (0.36 + pressure * 0.48) * opacityScale);
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(prevMidX, prevMidY);
+      ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
+      ctx.stroke();
+
+      // Subtle graphite grain parallel pass
+      ctx.globalAlpha = Math.min(0.45, (0.14 + pressure * 0.2) * opacityScale);
+      ctx.lineWidth = Math.max(0.6, w * 0.65);
+      const jitter = ((i % 3) - 1) * 0.55;
+      ctx.beginPath();
+      ctx.moveTo(prevMidX + jitter, prevMidY - jitter);
+      ctx.quadraticCurveTo(prev[0] - jitter, prev[1] + jitter, midX + jitter, midY);
+      ctx.stroke();
+
+      prevMidX = midX;
+      prevMidY = midY;
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (brush === "fountain") {
+    let prevMidX = pts[0][0];
+    let prevMidY = pts[0][1];
+    for (let i = 1; i < pts.length; i += 1) {
+      const prev = pts[i - 1];
+      const cur = pts[i];
+      const midX = (prev[0] + cur[0]) / 2;
+      const midY = (prev[1] + cur[1]) / 2;
+      const dx = cur[0] - prev[0];
+      const dy = cur[1] - prev[1];
+      const angle = Math.atan2(dy, dx);
+      const nibFactor = 0.45 + 0.55 * Math.abs(Math.sin(angle - Math.PI / 4));
+      const pressure = cur[2] > 0 ? cur[2] : 0.5;
+      ctx.lineWidth = Math.max(0.85, stroke.s * (0.45 + pressure * 1.15) * nibFactor);
+      ctx.beginPath();
+      ctx.moveTo(prevMidX, prevMidY);
+      ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
+      ctx.stroke();
+      prevMidX = midX;
+      prevMidY = midY;
+    }
+    const tail = pts[pts.length - 1];
+    ctx.lineWidth = Math.max(0.85, stroke.s * 0.55);
+    ctx.beginPath();
+    ctx.moveTo(prevMidX, prevMidY);
+    ctx.lineTo(tail[0], tail[1]);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  // Ballpoint: crisp variable-pressure quadratic midpoints
   let prevMidX = pts[0][0];
   let prevMidY = pts[0][1];
   for (let i = 1; i < pts.length; i += 1) {
@@ -361,4 +868,137 @@ export function renderStrokeToCanvas(
   ctx.lineTo(tail[0], tail[1]);
   ctx.stroke();
   ctx.restore();
+}
+
+export interface StrokeBounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+export function getStrokeBounds(stroke: SketchStroke): StrokeBounds {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const pad = Math.max(2, stroke.s * 0.55);
+  for (const [x, y] of stroke.p) {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  if (!Number.isFinite(minX)) {
+    return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+  }
+  return {
+    minX: minX - pad,
+    minY: minY - pad,
+    maxX: maxX + pad,
+    maxY: maxY + pad,
+  };
+}
+
+export function getSelectionBounds(
+  strokes: SketchStroke[],
+  indices: number[]
+): StrokeBounds | null {
+  if (indices.length === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let found = false;
+  for (const idx of indices) {
+    const st = strokes[idx];
+    if (!st || st.p.length === 0) continue;
+    found = true;
+    const b = getStrokeBounds(st);
+    if (b.minX < minX) minX = b.minX;
+    if (b.minY < minY) minY = b.minY;
+    if (b.maxX > maxX) maxX = b.maxX;
+    if (b.maxY > maxY) maxY = b.maxY;
+  }
+  return found ? { minX, minY, maxX, maxY } : null;
+}
+
+export function pointInPolygon(
+  px: number,
+  py: number,
+  poly: Array<[number, number]>
+): boolean {
+  if (poly.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0];
+    const yi = poly[i][1];
+    const xj = poly[j][0];
+    const yj = poly[j][1];
+    const intersect =
+      yi > py !== yj > py &&
+      px < ((xj - xi) * (py - yi)) / (yj - yi || 1e-9) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+export function strokeIntersectsLasso(
+  stroke: SketchStroke,
+  poly: Array<[number, number]>
+): boolean {
+  if (poly.length < 3 || stroke.p.length === 0) return false;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [px, py] of poly) {
+    if (px < minX) minX = px;
+    if (py < minY) minY = py;
+    if (px > maxX) maxX = px;
+    if (py > maxY) maxY = py;
+  }
+  const sb = getStrokeBounds(stroke);
+  if (sb.maxX < minX || sb.minX > maxX || sb.maxY < minY || sb.minY > maxY) {
+    return false;
+  }
+
+  let insideCount = 0;
+  const step = stroke.p.length > 24 ? Math.ceil(stroke.p.length / 24) : 1;
+  let sampled = 0;
+  for (let i = 0; i < stroke.p.length; i += step) {
+    sampled += 1;
+    if (pointInPolygon(stroke.p[i][0], stroke.p[i][1], poly)) {
+      insideCount += 1;
+    }
+  }
+  return insideCount > 0 && insideCount >= Math.max(1, Math.floor(sampled * 0.25));
+}
+
+export function translateStroke(
+  stroke: SketchStroke,
+  dx: number,
+  dy: number
+): SketchStroke {
+  return {
+    ...stroke,
+    p: stroke.p.map(([x, y, pr]) => [round1(x + dx), round1(y + dy), pr]),
+  };
+}
+
+export function scaleStroke(
+  stroke: SketchStroke,
+  originX: number,
+  originY: number,
+  sx: number,
+  sy: number
+): SketchStroke {
+  return {
+    ...stroke,
+    p: stroke.p.map(([x, y, pr]) => [
+      round1(originX + (x - originX) * sx),
+      round1(originY + (y - originY) * sy),
+      pr,
+    ]),
+  };
 }

@@ -871,3 +871,117 @@ export function PalmLockGlyph({ size = 15, className = "" }: GlyphProps) {
     </svg>
   );
 }
+
+export function LassoGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <ellipse
+        cx="9"
+        cy="7.8"
+        rx="6"
+        ry="4.5"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeDasharray="3.1 2.2"
+      />
+      <path
+        d="M9.4 12.2C9.4 14.1 8 15.3 6.2 15.3C5 15.3 4.2 14.5 4.2 13.5C4.2 12.5 5 11.8 6.2 11.8C7.6 11.8 9.2 12.4 9.4 12.2Z"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function FountainPenGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M11.6 2.5L15.5 6.4L13.1 8.8L9.2 4.9L11.6 2.5Z"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M9.2 4.9L4.3 9.2L2.8 15.2L8.8 13.7L13.1 8.8"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
+      />
+      <path d="M2.8 15.2L6.8 11.2" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function PencilSketchGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M12.3 2.8L15.2 5.7L6.3 14.6L2.7 15.3L3.4 11.7L12.3 2.8Z"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
+      />
+      <path d="M10.5 4.6L13.4 7.5" stroke="currentColor" strokeWidth="1.3" />
+    </svg>
+  );
+}
+
+export function PagesGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <rect x="5" y="2.6" width="9.5" height="11.5" rx="1.6" stroke="currentColor" strokeWidth="1.35" />
+      <path
+        d="M3.5 5.4V14C3.5 14.9 4.2 15.6 5.1 15.6H12"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+      />
+      <path d="M7.5 6.2H12M7.5 8.8H12M7.5 11.4H10.5" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function MicGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <rect x="6.5" y="2.4" width="5" height="8" rx="2.5" stroke="currentColor" strokeWidth="1.4" />
+      <path
+        d="M4.2 8.8C4.2 11.5 6.3 13.4 9 13.4C11.7 13.4 13.8 11.5 13.8 8.8"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
+      <path d="M9 13.4V15.8M6.6 15.8H11.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function StopSquareGlyph({ size = 13, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true" className={className}>
+      <rect x="3.5" y="3.5" width="9" height="9" rx="1.6" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function OcrTextGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <path d="M2.6 5.5V3.5C2.6 3 3 2.6 3.5 2.6H5.5M12.5 2.6H14.5C15 2.6 15.4 3 15.4 3.5V5.5M15.4 12.5V14.5C15.4 15 15 15.4 14.5 15.4H12.5M5.5 15.4H3.5C3 15.4 2.6 15 2.6 14.5V12.5" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+      <path d="M6 12.5L9 5.5L12 12.5M7.1 10.2H10.9" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function WifiSyncGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <path d="M2.6 7.1C6.2 3.8 11.8 3.8 15.4 7.1" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <path d="M5.1 9.8C7.3 7.8 10.7 7.8 12.9 9.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <path d="M7.6 12.5C8.4 11.8 9.6 11.8 10.4 12.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <path d="M9 14.6L9.1 14.7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  );
+}
