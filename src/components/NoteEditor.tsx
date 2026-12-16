@@ -407,7 +407,7 @@ function NoteEditorInner({
     query: string;
   } | null>(null);
   const [wikiIndex, setWikiIndex] = useState(0);
-  const [backlinksOpen, setBacklinksOpen] = useState(true);
+  const [backlinksOpen, setBacklinksOpen] = useState(false);
   const [togglingAutoSync, setTogglingAutoSync] = useState(false);
 
   const titleRef = useRef(title);
