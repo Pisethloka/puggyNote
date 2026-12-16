@@ -48,6 +48,7 @@ import {
   CloseGlyph,
   CodeBlockGlyph,
   DividerGlyph,
+  ExternalLinkGlyph,
   FlashcardsGlyph,
   HighlightGlyph,
   LinkGlyph,
@@ -56,7 +57,6 @@ import {
   PlusGlyph,
   QuoteGlyph,
   SourceCodeGlyph,
-  StylusPenGlyph,
   TableGlyph,
   TextColorGlyph,
   UnderlineGlyph,
@@ -83,7 +83,6 @@ export interface RichDocumentHandle {
   focus: () => void;
   undo: () => void;
   redo: () => void;
-  insertSketch: () => void;
   toggleBold: () => void;
   toggleHighlight: () => void;
   toggleTaskList: () => void;
@@ -154,7 +153,6 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
   { id: "ordered", label: "Numbered List", keywords: "ol numbers steps", hint: "1." },
   { id: "checklist", label: "Task Checklist", keywords: "todo checkbox tasks", hint: "[]" },
   { id: "table", label: "Table (3x3)", keywords: "table grid rows columns", hint: "3x3" },
-  { id: "sketch", label: "Sketch / Pen Canvas", keywords: "draw pen stylus ink canvas sketch diagram", hint: "/sketch" },
   { id: "note", label: "Note Callout", keywords: "callout info note box", hint: "[!NOTE]" },
   { id: "tip", label: "Tip Callout", keywords: "callout tip hint box", hint: "[!TIP]" },
   { id: "warning", label: "Warning Callout", keywords: "callout warn alert box", hint: "[!WARNING]" },
@@ -231,6 +229,11 @@ export const RichDocumentEditor = forwardRef<
   const [bubbleColorOpen, setBubbleColorOpen] = useState(false);
   const [bubbleLinkOpen, setBubbleLinkOpen] = useState(false);
   const [bubbleLinkInput, setBubbleLinkInput] = useState("");
+  const [tappedLink, setTappedLink] = useState<{
+    href: string;
+    left: number;
+    top: number;
+  } | null>(null);
   const [, setSelectionRevision] = useState(0);
 
   const pendingSyncTimerRef = useRef<number | null>(null);
@@ -249,6 +252,7 @@ export const RichDocumentEditor = forwardRef<
   const insertTriggerRef = useRef<HTMLButtonElement>(null);
   const linkMenuRef = useRef<HTMLFormElement>(null);
   const linkTriggerRef = useRef<HTMLButtonElement>(null);
+  const tappedLinkRef = useRef<HTMLDivElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
 
   const onMarkdownChangeRef = useRef(onMarkdownChange);
@@ -401,9 +405,6 @@ export const RichDocumentEditor = forwardRef<
           chain
             .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
             .run();
-          break;
-        case "sketch":
-          chain.insertSketchBlock().run();
           break;
         case "note":
         case "tip":
@@ -595,7 +596,6 @@ export const RichDocumentEditor = forwardRef<
           HTMLAttributes: {
             rel: "noopener noreferrer",
             target: "_blank",
-            title: "Ctrl+Click to open link",
           },
         },
       }),
@@ -620,7 +620,7 @@ export const RichDocumentEditor = forwardRef<
         lowlight,
       }),
       Placeholder.configure({
-        placeholder: "Type '/' for commands, '[[' to link notes, or drop files...",
+        placeholder: "Start writing, type '/' to insert, or '[[' to link notes...",
       }),
       FindReplaceExtension,
     ],
@@ -946,6 +946,9 @@ export const RichDocumentEditor = forwardRef<
       const target = e.target as Node | null;
       if (!target) return;
       if (bubbleRef.current?.contains(target)) return;
+      if (!tappedLinkRef.current?.contains(target)) {
+        setTappedLink(null);
+      }
       if (surface?.contains(target)) return;
       dismissSelectionBubble();
     };
@@ -968,6 +971,7 @@ export const RichDocumentEditor = forwardRef<
 
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      setTappedLink(null);
       if (bubbleColorOpen || bubbleLinkOpen) {
         e.preventDefault();
         setBubbleColorOpen(false);
@@ -1227,9 +1231,6 @@ export const RichDocumentEditor = forwardRef<
       redo: () => {
         editor?.chain().focus().redo().run();
       },
-      insertSketch: () => {
-        executeSlashCommand("sketch");
-      },
       toggleBold: () => {
         editor?.chain().focus().toggleBold().run();
       },
@@ -1258,7 +1259,7 @@ export const RichDocumentEditor = forwardRef<
         setInsertMenuOpen((prev) => !prev);
       },
     }),
-    [editor, executeSlashCommand, findQuery, flushMarkdownNow, scrollRangeIntoView]
+    [editor, findQuery, flushMarkdownNow, scrollRangeIntoView]
   );
 
   function insertWikiCandidate(cand: NoteItem) {
@@ -1334,7 +1335,18 @@ export const RichDocumentEditor = forwardRef<
       if (e.ctrlKey || e.metaKey) {
         e.stopPropagation();
         void openExternalUrl(href);
+        setTappedLink(null);
+        return;
       }
+      e.stopPropagation();
+      const rect = anchor.getBoundingClientRect();
+      const left = Math.max(12, Math.min(window.innerWidth - 260, rect.left));
+      const top = rect.top > 76 ? rect.top - 8 : rect.bottom + 8;
+      setTappedLink({ href, left, top });
+      return;
+    }
+    if (tappedLink) {
+      setTappedLink(null);
     }
   }
 
@@ -1417,16 +1429,6 @@ export const RichDocumentEditor = forwardRef<
           </select>
 
           <button
-            type="button"
-            aria-label="Insert sketch or pen canvas"
-            title="Insert Pen / Sketch Canvas (/sketch)"
-            onClick={() => executeSlashCommand("sketch")}
-            className="ui-press ui-ripple-host flex min-h-[40px] min-w-[38px] shrink-0 items-center justify-center rounded px-1.5 text-[var(--text-primary)] hover:bg-[var(--surface-hover)] sm:min-h-[34px] sm:min-w-[32px]"
-          >
-            <StylusPenGlyph size={14} />
-          </button>
-
-          <button
             ref={insertTriggerRef}
             type="button"
             aria-expanded={insertMenuOpen}
@@ -1478,8 +1480,8 @@ export const RichDocumentEditor = forwardRef<
 
           <button
             type="button"
-            aria-label="Bold (Ctrl+B)"
-            title="Bold (Ctrl+B)"
+            aria-label="Bold"
+            title="Bold"
             aria-pressed={editor?.isActive("bold") ?? false}
             onClick={() => editor?.chain().focus().toggleBold().run()}
             className="ui-press ui-ripple-host min-h-[40px] min-w-[38px] shrink-0 rounded px-1.5 text-[13px] font-bold hover:bg-[var(--surface-hover)] sm:min-h-[34px] sm:min-w-[32px]"
@@ -1497,8 +1499,8 @@ export const RichDocumentEditor = forwardRef<
 
           <button
             type="button"
-            aria-label="Italic (Ctrl+I)"
-            title="Italic (Ctrl+I)"
+            aria-label="Italic"
+            title="Italic"
             aria-pressed={editor?.isActive("italic") ?? false}
             onClick={() => editor?.chain().focus().toggleItalic().run()}
             className="ui-press ui-ripple-host min-h-[40px] min-w-[38px] shrink-0 rounded px-1.5 font-serif text-[13.5px] italic hover:bg-[var(--surface-hover)] sm:min-h-[34px] sm:min-w-[32px]"
@@ -1516,8 +1518,8 @@ export const RichDocumentEditor = forwardRef<
 
           <button
             type="button"
-            aria-label="Underline (Ctrl+U)"
-            title="Underline (Ctrl+U)"
+            aria-label="Underline"
+            title="Underline"
             aria-pressed={editor?.isActive("underline") ?? false}
             onClick={() => editor?.chain().focus().toggleUnderline().run()}
             className="ui-press ui-ripple-host flex min-h-[40px] min-w-[38px] shrink-0 items-center justify-center rounded px-1.5 hover:bg-[var(--surface-hover)] sm:min-h-[34px] sm:min-w-[32px]"
@@ -1740,21 +1742,6 @@ export const RichDocumentEditor = forwardRef<
               </span>
               <span className="font-mono text-[10.5px] text-[var(--text-secondary)]">
                 /table
-              </span>
-            </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => executeSlashCommand("sketch")}
-              className="flex min-h-[36px] w-full items-center justify-between gap-2 rounded px-2.5 text-left text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-            >
-              <span className="flex items-center gap-2">
-                <StylusPenGlyph size={14} className="shrink-0 text-[var(--accent)]" />
-                <span>Sketch / Pen Canvas</span>
-              </span>
-              <span className="font-mono text-[10.5px] text-[var(--text-secondary)]">
-                /sketch
               </span>
             </button>
 
@@ -2168,6 +2155,50 @@ export const RichDocumentEditor = forwardRef<
       </div>
 
       {/* Floating selection menu (quick access when highlighting text anywhere in long notes) */}
+      {tappedLink && (
+        <div
+          ref={tappedLinkRef}
+          role="dialog"
+          aria-label="Open web link"
+          className="surface-pop no-print fixed z-50 flex max-w-[calc(100vw-24px)] items-center gap-2 rounded-lg border px-2.5 py-1.5 shadow-xl"
+          style={{
+            left: `${tappedLink.left}px`,
+            top: `${tappedLink.top}px`,
+            transform: tappedLink.top < 120 ? "none" : "translateY(-100%)",
+            backgroundColor: "var(--bg-elevated)",
+            borderColor: "var(--border-control)",
+          }}
+        >
+          <span className="max-w-[160px] truncate text-[12px] text-[var(--text-secondary)]">
+            {tappedLink.href.replace(/^https?:\/\//i, "")}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const targetUrl = tappedLink.href;
+              setTappedLink(null);
+              void openExternalUrl(targetUrl);
+            }}
+            className="flex min-h-[34px] shrink-0 items-center gap-1 rounded px-2.5 text-[12px] font-semibold"
+            style={{
+              backgroundColor: "var(--accent)",
+              color: "var(--accent-fg)",
+            }}
+          >
+            <ExternalLinkGlyph size={12} />
+            <span>Open</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTappedLink(null)}
+            aria-label="Dismiss link popup"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+          >
+            <CloseGlyph size={13} />
+          </button>
+        </div>
+      )}
+
       {selectionBubble && !slashTrigger && !wikiTrigger && (
         <div
           ref={bubbleRef}
@@ -2221,7 +2252,7 @@ export const RichDocumentEditor = forwardRef<
             <button
               type="button"
               aria-label="Selection bold"
-              title="Bold (Ctrl+B)"
+              title="Bold"
               aria-pressed={editor?.isActive("bold") ?? false}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => editor?.chain().focus().toggleBold().run()}
@@ -2241,7 +2272,7 @@ export const RichDocumentEditor = forwardRef<
             <button
               type="button"
               aria-label="Selection italic"
-              title="Italic (Ctrl+I)"
+              title="Italic"
               aria-pressed={editor?.isActive("italic") ?? false}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => editor?.chain().focus().toggleItalic().run()}
@@ -2261,7 +2292,7 @@ export const RichDocumentEditor = forwardRef<
             <button
               type="button"
               aria-label="Selection underline"
-              title="Underline (Ctrl+U)"
+              title="Underline"
               aria-pressed={editor?.isActive("underline") ?? false}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => editor?.chain().focus().toggleUnderline().run()}

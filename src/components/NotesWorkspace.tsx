@@ -28,6 +28,7 @@ import type {
   WorkspaceData,
 } from "@/types/notes";
 import { extractTitleFromMarkdown } from "@/lib/markdown";
+import { createEmptyPenNoteContent, isPenNoteContent } from "@/lib/sketch";
 import { formatShortDateLabel, toLocalDateKey } from "@/lib/calendar";
 import { isTaskCompletedOnDate } from "@/lib/calendar-tasks";
 import { formatTimerClock, useFocusTimer } from "@/lib/useFocusTimer";
@@ -35,7 +36,6 @@ import { installGlobalClickMotion, spawnClickRipple } from "@/lib/motion";
 import { StyledSelect, type StyledSelectOption } from "@/components/StyledSelect";
 import { Sidebar, type DragPayload } from "@/components/Sidebar";
 import { WorkspaceCompanionBanner } from "@/components/WorkspaceCompanionBanner";
-import { DesktopTitlebar } from "@/components/DesktopTitlebar";
 import { AppWaterDropEntrance } from "@/components/AppWaterDropEntrance";
 import { FileGrid } from "@/components/FileGrid";
 import { ContextMenu, type ContextTarget } from "@/components/ContextMenu";
@@ -51,6 +51,12 @@ const LazyNoteEditor = lazy(() =>
     default: m.NoteEditor,
   }))
 );
+
+const LazyPenNoteEditor = lazy(() =>
+  import("@/components/PenNoteEditor").then((m) => ({
+    default: m.PenNoteEditor,
+  }))
+);
 import {
   BackupRestoreDialog,
   DeleteConfirmDialog,
@@ -58,7 +64,6 @@ import {
   NameDialog,
   PasscodeDialog,
   QuickSwitcherDialog,
-  ShortcutsDialog,
   TemplatesDialog,
   type PasscodeDialogMode,
 } from "@/components/Dialogs";
@@ -72,7 +77,6 @@ import {
   CopyGlyph,
   FolderMoveGlyph,
   GridViewGlyph,
-  KeyboardGlyph,
   ListViewGlyph,
   LockGlyph,
   MenuGlyph,
@@ -86,7 +90,7 @@ import {
   SearchGlyph,
   SidebarGlyph,
   StarGlyph,
-  SyncGlyph,
+  StylusPenGlyph,
   TemplateGlyph,
   TimerGlyph,
   TrashGlyph,
@@ -106,7 +110,6 @@ type DialogState =
   | { kind: "templates" }
   | { kind: "save-template"; note: NoteItem }
   | { kind: "backup" }
-  | { kind: "shortcuts" }
   | {
       kind: "passcode";
       mode: PasscodeDialogMode;
@@ -155,8 +158,6 @@ export function NotesWorkspace() {
   const [trashedNotes, setTrashedNotes] = useState<NoteItem[]>([]);
   const [templates, setTemplates] = useState<NoteTemplateItem[]>([]);
   const [calendarTasks, setCalendarTasks] = useState<CalendarTaskItem[]>([]);
-  const [autoSyncExports, setAutoSyncExports] = useState(false);
-  const [hintsDismissed, setHintsDismissed] = useState(true);
   const [unlockedFolderIds, setUnlockedFolderIds] = useState<Set<string>>(
     () => new Set()
   );
@@ -338,8 +339,6 @@ export function NotesWorkspace() {
     setTrashedNotes(data.trashedNotes ?? []);
     setTemplates(data.templates ?? []);
     setCalendarTasks(data.calendarTasks ?? []);
-    setAutoSyncExports(Boolean(data.autoSyncExports));
-    setHintsDismissed(Boolean(data.hintsDismissed));
   }, []);
 
   const announce = useCallback((message: string) => {
@@ -440,6 +439,7 @@ export function NotesWorkspace() {
     () => (activeNoteId ? notes.find((n) => n.id === activeNoteId) ?? null : null),
     [activeNoteId, notes]
   );
+  const activeIsPenNote = Boolean(activeNote && isPenNoteContent(activeNote.content));
 
   const breadcrumbs = useMemo(() => {
     const trail: FolderItem[] = [];
@@ -814,6 +814,15 @@ export function NotesWorkspace() {
       }
     },
     [announce, refreshWorkspaceSilent, viewMode]
+  );
+
+  const handleCreatePenNote = useCallback(
+    (folderId: string | null) =>
+      handleCreateNote(folderId, {
+        title: "Untitled Pen Note",
+        content: createEmptyPenNoteContent("ruled"),
+      }),
+    [handleCreateNote]
   );
 
   const handleSaveNote = useCallback(
@@ -1622,44 +1631,6 @@ export function NotesWorkspace() {
     announce("Locked all protected items");
   }, [activeNote, announce, currentFolder]);
 
-  const handleToggleAutoSync = useCallback(
-    async (next: boolean) => {
-      setActionError(null);
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ autoSyncExports: next }),
-      });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        const message = payload.error || "Could not update auto-sync setting.";
-        setActionError(message);
-        throw new Error(message);
-      }
-      const resolved = Boolean(payload.autoSyncExports);
-      setAutoSyncExports(resolved);
-      announce(
-        resolved
-          ? "Auto-sync to exports/ enabled"
-          : "Auto-sync to exports/ disabled"
-      );
-    },
-    [announce]
-  );
-
-  const handleDismissHints = useCallback(async () => {
-    setHintsDismissed(true);
-    try {
-      await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ hintsDismissed: true }),
-      });
-    } catch {
-      // Dismissed in current view; backend persists when reachable
-    }
-  }, []);
-
   const handleCreateLinkedNote = useCallback(
     async (title: string) => {
       setActionError(null);
@@ -2144,7 +2115,6 @@ export function NotesWorkspace() {
       <div
         className={`app-shell-root theme-canvas flex h-full w-full flex-col overflow-hidden${entranceActive ? " water-drop-workspace-reveal" : ""}`}
       >
-      <DesktopTitlebar />
       <div className="app-shell-body flex min-h-0 flex-1 overflow-hidden">
       <Sidebar
         folders={folders}
@@ -2470,24 +2440,43 @@ export function NotesWorkspace() {
             )}
 
             {viewMode !== "calendar" && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  spawnClickRipple(e);
-                  void handleCreateNote(
-                    viewMode === "browse" ? currentFolderId : null
-                  );
-                }}
-                aria-label="New Note"
-                className="ui-press ui-ripple-host hidden min-h-[44px] items-center gap-1.5 rounded-md px-3 text-[13.5px] font-semibold transition-colors sm:flex sm:px-3.5"
-                style={{
-                  backgroundColor: "var(--accent)",
-                  color: "var(--accent-fg)",
-                }}
-              >
-                <PlusGlyph size={15} />
-                <span>New Note</span>
-              </button>
+              <div className="hidden items-center gap-1.5 sm:flex">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    spawnClickRipple(e);
+                    void handleCreatePenNote(
+                      viewMode === "browse" ? currentFolderId : null
+                    );
+                  }}
+                  aria-label="New Pen Note"
+                  title="New Pen Note"
+                  className="ui-press ui-ripple-host flex min-h-[44px] items-center gap-1.5 rounded-md border px-3 text-[13.5px] font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+                  style={{ borderColor: "var(--accent)" }}
+                >
+                  <StylusPenGlyph size={15} className="text-[var(--accent)]" />
+                  <span>Pen</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    spawnClickRipple(e);
+                    void handleCreateNote(
+                      viewMode === "browse" ? currentFolderId : null
+                    );
+                  }}
+                  aria-label="New Text Note"
+                  title="New Text Note"
+                  className="ui-press ui-ripple-host flex min-h-[44px] items-center gap-1.5 rounded-md px-3 text-[13.5px] font-semibold transition-colors sm:px-3.5"
+                  style={{
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                  }}
+                >
+                  <PlusGlyph size={15} />
+                  <span>Text</span>
+                </button>
+              </div>
             )}
 
             {hasUnlockedItems && (
@@ -2692,40 +2681,10 @@ export function NotesWorkspace() {
                       setCompactMoreOpen(false);
                       setDialogState({ kind: "quick-switcher" });
                     }}
-                    className="ui-press flex min-h-[42px] w-full items-center justify-between gap-2 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                    className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                   >
-                    <span className="flex items-center gap-2.5">
-                      <CommandGlyph size={15} className="shrink-0 text-[var(--accent)]" />
-                      <span>Quick Switcher</span>
-                    </span>
-                    <kbd className="kbd-cap">Ctrl+P</kbd>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      void handleToggleAutoSync(!autoSyncExports);
-                    }}
-                    className="ui-press flex min-h-[42px] w-full items-center justify-between gap-2 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <SyncGlyph size={15} className="shrink-0 text-[var(--accent)]" />
-                      <span>Auto-sync exports/</span>
-                    </span>
-                    <span
-                      className="rounded px-1.5 py-0.5 text-[11px] font-semibold"
-                      style={{
-                        backgroundColor: autoSyncExports
-                          ? "var(--surface-selected)"
-                          : "transparent",
-                        color: autoSyncExports
-                          ? "var(--accent)"
-                          : "var(--text-secondary)",
-                      }}
-                    >
-                      {autoSyncExports ? "On" : "Off"}
-                    </span>
+                    <CommandGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                    <span>Quick Switcher</span>
                   </button>
 
                   {hasUnlockedItems && (
@@ -2742,19 +2701,6 @@ export function NotesWorkspace() {
                       <span>Lock All Protected</span>
                     </button>
                   )}
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setCompactMoreOpen(false);
-                      setDialogState({ kind: "shortcuts" });
-                    }}
-                    className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                  >
-                    <KeyboardGlyph size={15} className="shrink-0 text-[var(--accent)]" />
-                    <span>Keyboard Shortcuts</span>
-                  </button>
 
                   <div
                     className="mt-1.5 border-t pt-2"
@@ -2901,22 +2847,17 @@ export function NotesWorkspace() {
           </div>
         )}
 
-        {/* Fixed-height contextual action bar; first-install tips can be dismissed forever */}
-        {!activeNote && (selectedItems.length > 0 || (!loading && !hintsDismissed)) && (
+        {/* Selection action bar (only shown when items are selected) */}
+        {!activeNote && selectedItems.length > 0 && (
           <div
             role="region"
             aria-label="Selected item actions"
-            className={`no-print min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2 sm:px-6 ${
-              selectedItems.length > 0 ? "flex" : "hidden sm:flex"
-            }`}
+            className="no-print flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2 sm:px-6"
             style={{
-              backgroundColor:
-                selectedItems.length > 0 ? "var(--bg-chrome)" : "var(--bg-canvas)",
+              backgroundColor: "var(--bg-chrome)",
               borderColor: "var(--border-subtle)",
             }}
           >
-            {selectedItems.length > 0 ? (
-              <>
                 <div className="flex w-full min-w-0 items-center justify-between gap-2 sm:w-auto sm:justify-start sm:gap-2.5">
                   <div className="flex min-w-0 items-center gap-2.5">
                     {selectedItems.length > 1 ? (
@@ -3292,27 +3233,6 @@ export function NotesWorkspace() {
                     </>
                   ) : null}
                 </div>
-              </>
-            ) : (
-              <div className="flex w-full items-center justify-between gap-3">
-                <p className="text-[13px] text-[var(--text-secondary)]">
-                  {viewMode === "trash"
-                    ? "Select trashed items to restore or permanently remove them."
-                    : viewMode === "calendar"
-                      ? "Select a day to list tasks, choose a prefix (Important, Personal, Optional, Exam), or drag tasks between days."
-                      : "Click to select, Ctrl+Click for multi-select, double-click to open, right-click for actions, or drag onto a folder."}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void handleDismissHints()}
-                  aria-label="Dismiss tips permanently"
-                  title="Dismiss tips permanently"
-                  className="ui-press flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                >
-                  <CloseGlyph size={15} />
-                </button>
-              </div>
-            )}
           </div>
         )}
 
@@ -3344,7 +3264,9 @@ export function NotesWorkspace() {
             e.preventDefault();
             setContextTarget({ type: "workspace", x: e.clientX, y: e.clientY });
           }}
-          className="smooth-scroll-pane flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden focus:outline-none"
+          className={`smooth-scroll-pane flex min-h-0 flex-1 flex-col ${
+            activeIsPenNote ? "overflow-hidden" : "overflow-y-auto overflow-x-hidden"
+          } focus:outline-none`}
         >
           {activeNote ? (
             <Suspense
@@ -3368,55 +3290,81 @@ export function NotesWorkspace() {
                 </div>
               }
             >
-              <LazyNoteEditor
-                key={activeNote.id}
-                note={activeNote}
-                folders={folders}
-                allNotes={notes}
-                unlockedFolderIds={unlockedFolderIds}
-                unlockedNoteIds={unlockedNoteIds}
-                autoSyncExports={autoSyncExports}
-                onToggleAutoSync={handleToggleAutoSync}
-                onOpenNoteById={attemptOpenNoteById}
-                onCreateLinkedNote={handleCreateLinkedNote}
-                onNoteLockAction={handleNoteLockAction}
-                onBack={() => {
-                  setActiveNoteId(null);
-                  setSelectedItems([]);
-                  setAnchorKey(null);
-                }}
-                onOpenMobileMenu={() => setMobileMenuOpen(true)}
-                onSaveNote={handleSaveNote}
-                onUploadAttachment={handleUploadAttachment}
-                onDeleteAttachment={handleDeleteAttachment}
-                onMoveNote={(note) =>
-                  setDialogState({
-                    kind: "move-items",
-                    title: `Move "${note.title}"`,
-                    items: [{ type: "note", id: note.id }],
-                    initialFolderId: note.folderId,
-                  })
-                }
-                onDeleteNote={(note) =>
-                  setDialogState({ kind: "trash-note", note })
-                }
-                onSaveAsTemplate={handleSaveAsTemplate}
-                onNoteRestored={(restored) => {
-                  setNotes((prev) =>
-                    prev.map((n) => (n.id === restored.id ? restored : n))
-                  );
-                  announce(`Restored version of ${restored.title}`);
-                }}
-                sidebarToggle={sidebarToggleControl}
-                theme={theme}
-                onChangeTheme={applyTheme}
-                onOpenShortcuts={() => setDialogState({ kind: "shortcuts" })}
-                onFlashcardDeckComplete={(count) =>
-                  focusTimer.triggerCustomCheer(
-                    `Reviewed ${count} card${count === 1 ? "" : "s"}!`
-                  )
-                }
-              />
+              {activeIsPenNote ? (
+                <LazyPenNoteEditor
+                  key={activeNote.id}
+                  note={activeNote}
+                  folders={folders}
+                  onNoteLockAction={handleNoteLockAction}
+                  onBack={() => {
+                    setActiveNoteId(null);
+                    setSelectedItems([]);
+                    setAnchorKey(null);
+                  }}
+                  onSaveNote={handleSaveNote}
+                  onMoveNote={(note) =>
+                    setDialogState({
+                      kind: "move-items",
+                      title: `Move "${note.title}"`,
+                      items: [{ type: "note", id: note.id }],
+                      initialFolderId: note.folderId,
+                    })
+                  }
+                  onDeleteNote={(note) =>
+                    setDialogState({ kind: "trash-note", note })
+                  }
+                  sidebarToggle={sidebarToggleControl}
+                  theme={theme}
+                  onChangeTheme={applyTheme}
+                />
+              ) : (
+                <LazyNoteEditor
+                  key={activeNote.id}
+                  note={activeNote}
+                  folders={folders}
+                  allNotes={notes}
+                  unlockedFolderIds={unlockedFolderIds}
+                  unlockedNoteIds={unlockedNoteIds}
+                  onOpenNoteById={attemptOpenNoteById}
+                  onCreateLinkedNote={handleCreateLinkedNote}
+                  onNoteLockAction={handleNoteLockAction}
+                  onBack={() => {
+                    setActiveNoteId(null);
+                    setSelectedItems([]);
+                    setAnchorKey(null);
+                  }}
+                  onOpenMobileMenu={() => setMobileMenuOpen(true)}
+                  onSaveNote={handleSaveNote}
+                  onUploadAttachment={handleUploadAttachment}
+                  onDeleteAttachment={handleDeleteAttachment}
+                  onMoveNote={(note) =>
+                    setDialogState({
+                      kind: "move-items",
+                      title: `Move "${note.title}"`,
+                      items: [{ type: "note", id: note.id }],
+                      initialFolderId: note.folderId,
+                    })
+                  }
+                  onDeleteNote={(note) =>
+                    setDialogState({ kind: "trash-note", note })
+                  }
+                  onSaveAsTemplate={handleSaveAsTemplate}
+                  onNoteRestored={(restored) => {
+                    setNotes((prev) =>
+                      prev.map((n) => (n.id === restored.id ? restored : n))
+                    );
+                    announce(`Restored version of ${restored.title}`);
+                  }}
+                  sidebarToggle={sidebarToggleControl}
+                  theme={theme}
+                  onChangeTheme={applyTheme}
+                  onFlashcardDeckComplete={(count) =>
+                    focusTimer.triggerCustomCheer(
+                      `Reviewed ${count} card${count === 1 ? "" : "s"}!`
+                    )
+                  }
+                />
+              )}
             </Suspense>
           ) : viewMode === "calendar" ? (
             <div className="flex-1 px-3.5 py-4 sm:px-7 sm:py-6">
@@ -3732,6 +3680,11 @@ export function NotesWorkspace() {
                     viewMode === "browse" ? currentFolderId : null
                   )
                 }
+                onCreatePenNote={() =>
+                  void handleCreatePenNote(
+                    viewMode === "browse" ? currentFolderId : null
+                  )
+                }
                 onCreateFolder={() =>
                   setDialogState({
                     kind: "create-folder",
@@ -3765,6 +3718,9 @@ export function NotesWorkspace() {
         onNewNoteHere={() =>
           void handleCreateNote(viewMode === "browse" ? currentFolderId : null)
         }
+        onNewPenNoteHere={() =>
+          void handleCreatePenNote(viewMode === "browse" ? currentFolderId : null)
+        }
         onOpenTemplates={() => setDialogState({ kind: "templates" })}
         onImportMarkdown={() => importMdInputRef.current?.click()}
         onOpenFolder={attemptOpenFolder}
@@ -3781,6 +3737,7 @@ export function NotesWorkspace() {
         }
         onMoveOutFolder={(folder) => void handleMoveOutFolder(folder)}
         onNewNoteInFolder={(folder) => void handleCreateNote(folder.id)}
+        onNewPenNoteInFolder={(folder) => void handleCreatePenNote(folder.id)}
         onChangeFolderTabColor={(folder, tabColor) =>
           void handleUpdateFolder(folder.id, { tabColor })
         }
@@ -3992,8 +3949,6 @@ export function NotesWorkspace() {
 
       {dialogState?.kind === "backup" && (
         <BackupRestoreDialog
-          autoSyncExports={autoSyncExports}
-          onToggleAutoSync={handleToggleAutoSync}
           onRestored={(ws) => {
             applyWorkspace(ws);
             setUnlockedFolderIds(new Set());
@@ -4005,10 +3960,6 @@ export function NotesWorkspace() {
           }}
           onClose={() => setDialogState(null)}
         />
-      )}
-
-      {dialogState?.kind === "shortcuts" && (
-        <ShortcutsDialog onClose={() => setDialogState(null)} />
       )}
 
       {dialogState?.kind === "passcode" && (() => {
@@ -4072,25 +4023,48 @@ export function NotesWorkspace() {
       </div>
 
       {!activeNote && viewMode !== "calendar" && viewMode !== "trash" && (
-        <button
-          type="button"
-          onClick={(e) => {
-            spawnClickRipple(e);
-            void handleCreateNote(
-              viewMode === "browse" ? currentFolderId : null
-            );
-          }}
-          aria-label="New Note"
-          className="no-print ui-press ui-ripple-host fixed right-4 bottom-4 z-30 flex h-14 items-center gap-2 rounded-full px-5 text-[14px] font-semibold shadow-lg sm:hidden"
-          style={{
-            backgroundColor: "var(--accent)",
-            color: "var(--accent-fg)",
-            boxShadow: "0 8px 24px rgba(0, 0, 0, 0.28)",
-          }}
-        >
-          <PlusGlyph size={17} />
-          <span>New Note</span>
-        </button>
+        <div className="no-print fixed right-4 bottom-4 z-30 flex items-center gap-2 sm:hidden">
+          <button
+            type="button"
+            onClick={(e) => {
+              spawnClickRipple(e);
+              void handleCreatePenNote(
+                viewMode === "browse" ? currentFolderId : null
+              );
+            }}
+            aria-label="New Pen Note"
+            className="ui-press ui-ripple-host flex h-14 items-center gap-1.5 rounded-full border px-4 text-[14px] font-semibold shadow-lg"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--accent)",
+              color: "var(--text-primary)",
+              boxShadow: "0 8px 24px rgba(0, 0, 0, 0.24)",
+            }}
+          >
+            <StylusPenGlyph size={16} className="text-[var(--accent)]" />
+            <span>Pen</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              spawnClickRipple(e);
+              void handleCreateNote(
+                viewMode === "browse" ? currentFolderId : null
+              );
+            }}
+            aria-label="New Text Note"
+            className="ui-press ui-ripple-host flex h-14 items-center gap-1.5 rounded-full px-4 text-[14px] font-semibold shadow-lg"
+            style={{
+              backgroundColor: "var(--accent)",
+              color: "var(--accent-fg)",
+              boxShadow: "0 8px 24px rgba(0, 0, 0, 0.28)",
+            }}
+          >
+            <PlusGlyph size={17} />
+            <span>Text</span>
+          </button>
+        </div>
       )}
 
       {backExitToastVisible && (

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   SKETCH_COLORS,
-  SKETCH_MAX_HEIGHT,
+  SKETCH_INLINE_MAX_HEIGHT,
   SKETCH_MIN_HEIGHT,
   hitTestStroke,
   parseSketchPayload,
@@ -14,7 +14,16 @@ import {
   type SketchStroke,
   type SketchTool,
 } from "@/lib/sketch";
-import { StylusPenGlyph, TrashGlyph } from "@/components/icons/UiGlyphs";
+import {
+  EraserGlyph,
+  HighlightGlyph,
+  MoreHorizontalGlyph,
+  PalmLockGlyph,
+  RedoGlyph,
+  StylusPenGlyph,
+  TrashGlyph,
+  UndoGlyph,
+} from "@/components/icons/UiGlyphs";
 
 interface SketchCanvasProps {
   rawPayload: string;
@@ -42,14 +51,26 @@ export function SketchCanvas({
   const [penSize, setPenSize] = useState<number>(3.5);
   const [paperBg, setPaperBg] = useState<SketchPaperBg>(initialDoc.bg);
   const [height, setHeight] = useState<number>(initialDoc.h);
-  const [penOnly, setPenOnly] = useState<boolean>(false);
-  const [stylusDetected, setStylusDetected] = useState<boolean>(false);
+  const [penOnly, setPenOnly] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 600 : false
+  );
   const [undoCount, setUndoCount] = useState<number>(0);
   const [redoCount, setRedoCount] = useState<number>(0);
+  const [openMenu, setOpenMenu] = useState<null | "color" | "size" | "more">(null);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({
+    top: 80,
+    left: 16,
+  });
 
   const stageRef = useRef<HTMLDivElement>(null);
   const baseCanvasRef = useRef<HTMLCanvasElement>(null);
   const liveCanvasRef = useRef<HTMLCanvasElement>(null);
+  const colorBtnRef = useRef<HTMLButtonElement>(null);
+  const sizeBtnRef = useRef<HTMLButtonElement>(null);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const menuPopRef = useRef<HTMLDivElement>(null);
+  const manualUnlockRef = useRef<boolean>(false);
+  const lastPenAtRef = useRef<number>(0);
 
   const strokesRef = useRef<SketchStroke[]>(initialDoc.strokes);
   const undoStackRef = useRef<SketchStroke[][]>([]);
@@ -268,7 +289,7 @@ export function SketchCanvas({
 
   const handleStepHeight = (delta: number) => {
     const nextH = Math.min(
-      SKETCH_MAX_HEIGHT,
+      SKETCH_INLINE_MAX_HEIGHT,
       Math.max(SKETCH_MIN_HEIGHT, height + delta)
     );
     if (nextH === height) return;
@@ -277,12 +298,57 @@ export function SketchCanvas({
     commitDocument(paperBg, nextH);
   };
 
-  const cyclePaperBg = () => {
-    const order: SketchPaperBg[] = ["plain", "ruled", "grid"];
-    const nextBg = order[(order.indexOf(paperBg) + 1) % order.length];
-    setPaperBg(nextBg);
-    requestAnimationFrame(() => redrawCommittedLayer(nextBg, height));
-    commitDocument(nextBg, height);
+  // Keep native touch scrolling disabled inside the canvas so resting palms do not nudge the note
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const stopTouchScroll = (e: TouchEvent) => {
+      e.preventDefault();
+    };
+    stage.addEventListener("touchstart", stopTouchScroll, { passive: false });
+    stage.addEventListener("touchmove", stopTouchScroll, { passive: false });
+    return () => {
+      stage.removeEventListener("touchstart", stopTouchScroll);
+      stage.removeEventListener("touchmove", stopTouchScroll);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (
+        !menuPopRef.current?.contains(target) &&
+        !colorBtnRef.current?.contains(target) &&
+        !sizeBtnRef.current?.contains(target) &&
+        !moreBtnRef.current?.contains(target)
+      ) {
+        setOpenMenu(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenMenu(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openMenu]);
+
+  const toggleMenu = (kind: "color" | "size" | "more", btn: HTMLButtonElement | null) => {
+    if (openMenu === kind) {
+      setOpenMenu(null);
+      return;
+    }
+    if (btn && typeof window !== "undefined") {
+      const rect = btn.getBoundingClientRect();
+      const width = kind === "color" ? 240 : 210;
+      const left = Math.max(10, Math.min(window.innerWidth - width - 10, rect.left));
+      setMenuPos({ top: rect.bottom + 6, left });
+    }
+    setOpenMenu(kind);
   };
 
   const extractCanvasPoint = (
@@ -313,19 +379,28 @@ export function SketchCanvas({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (openMenu) setOpenMenu(null);
     const isPen = e.pointerType === "pen";
     const isHardwareEraser =
       (e.pointerType as string) === "eraser" || (isPen && (e.buttons & 32) !== 0);
 
-    // Auto-enable palm rejection as soon as an active stylus touches the canvas
-    if (isPen && !stylusDetected) {
-      setStylusDetected(true);
-      setPenOnly(true);
+    // Auto-enable palm rejection when stylus hovers or touches unless manually unlocked
+    if (isPen) {
+      lastPenAtRef.current = performance.now();
+      if (!penOnly && !manualUnlockRef.current) {
+        setPenOnly(true);
+      }
     }
 
-    // Palm rejection: let fingers scroll naturally when Pen Only mode is on
-    if (penOnly && e.pointerType === "touch") {
-      return;
+    // Palm rejection: drop touch strokes when Pen Only is active, palm-sized contact, or stylus nearby
+    if (e.pointerType === "touch") {
+      const palmBlob =
+        (typeof e.width === "number" && e.width > 30) ||
+        (typeof e.height === "number" && e.height > 30);
+      const recentPen = performance.now() - lastPenAtRef.current < 1400;
+      if (penOnly || palmBlob || recentPen) {
+        return;
+      }
     }
 
     // Secondary clicks ignored except stylus barrel eraser
@@ -437,6 +512,9 @@ export function SketchCanvas({
     }
   };
 
+  const activeColorMeta =
+    SKETCH_COLORS.find((c) => c.id === color) ?? SKETCH_COLORS[0];
+
   return (
     <div
       contentEditable={false}
@@ -447,24 +525,21 @@ export function SketchCanvas({
         backgroundColor: "var(--bg-canvas)",
       }}
     >
-      {/* Stylus / Sketch Toolbar (touch-friendly, palm-safe) */}
+      {/* Single straight-line stylus toolbar */}
       <div
-        className="no-print flex flex-wrap items-center gap-1 border-b px-2 py-1.5"
+        role="toolbar"
+        aria-label="Sketch tools"
+        className="no-print no-scrollbar flex h-11 flex-nowrap items-center gap-1 overflow-x-auto border-b px-2"
         style={{
           backgroundColor: "var(--bg-chrome)",
           borderColor: "var(--border-subtle)",
         }}
       >
-        <span className="mr-1 inline-flex items-center gap-1 px-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--text-secondary)]">
-          <StylusPenGlyph size={13} className="text-[var(--accent)]" />
-          <span className="hidden sm:inline">Sketch</span>
-        </span>
-
         {(
           [
-            { id: "pen", label: "Pen" },
-            { id: "hl", label: "Highlight" },
-            { id: "eraser", label: "Eraser" },
+            { id: "pen", label: "Pen", icon: <StylusPenGlyph size={15} /> },
+            { id: "hl", label: "Highlighter", icon: <HighlightGlyph size={15} /> },
+            { id: "eraser", label: "Eraser", icon: <EraserGlyph size={15} /> },
           ] as const
         ).map((item) => {
           const active = tool === item.id;
@@ -472,17 +547,18 @@ export function SketchCanvas({
             <button
               key={item.id}
               type="button"
+              aria-label={item.label}
+              title={item.label}
               aria-pressed={active}
               onClick={() => setTool(item.id)}
-              className="ui-press min-h-[34px] rounded px-2 text-[12px] font-medium hover:bg-[var(--surface-hover)]"
+              className="ui-press flex h-9 w-9 shrink-0 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]"
               style={{
-                backgroundColor: active
-                  ? "var(--surface-selected)"
-                  : "transparent",
+                backgroundColor: active ? "var(--surface-selected)" : "transparent",
                 color: active ? "var(--accent)" : "var(--text-primary)",
+                boxShadow: active ? "inset 0 0 0 1px var(--accent)" : undefined,
               }}
             >
-              {item.label}
+              {item.icon}
             </button>
           );
         })}
@@ -493,164 +569,264 @@ export function SketchCanvas({
           style={{ backgroundColor: "var(--border-subtle)" }}
         />
 
-        <div className="flex items-center gap-0.5" role="group" aria-label="Ink colors">
-          {SKETCH_COLORS.map((swatch) => {
-            const active = color === swatch.id && tool !== "eraser";
-            return (
-              <button
-                key={swatch.id}
-                type="button"
-                aria-label={`Ink ${swatch.label}`}
-                title={swatch.label}
-                aria-pressed={active}
-                onClick={() => {
-                  setColor(swatch.id);
-                  if (tool === "eraser") setTool("pen");
-                }}
-                className="flex h-8 w-8 items-center justify-center rounded hover:bg-[var(--surface-hover)]"
-                style={{
-                  boxShadow: active ? "inset 0 0 0 1.5px var(--accent)" : undefined,
-                }}
-              >
-                <span
-                  aria-hidden="true"
-                  className="h-3.5 w-3.5 rounded-[3px] border"
-                  style={{
-                    backgroundColor: `var(${swatch.cssVar})`,
-                    borderColor: "var(--border-subtle)",
-                  }}
-                />
-              </button>
-            );
-          })}
-        </div>
+        <button
+          ref={colorBtnRef}
+          type="button"
+          aria-label={`Ink color: ${activeColorMeta.label}`}
+          title={`Ink color: ${activeColorMeta.label}`}
+          aria-expanded={openMenu === "color"}
+          onClick={() => toggleMenu("color", colorBtnRef.current)}
+          className="ui-press flex h-9 w-9 shrink-0 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]"
+        >
+          <span
+            aria-hidden="true"
+            className="h-4 w-4 rounded-[3px] border"
+            style={{
+              backgroundColor: `var(${activeColorMeta.cssVar})`,
+              borderColor: "var(--border-control)",
+              opacity: tool === "eraser" ? 0.45 : 1,
+            }}
+          />
+        </button>
 
-        {tool === "pen" && (
-          <>
-            <span
-              aria-hidden="true"
-              className="mx-0.5 h-4 w-px shrink-0"
-              style={{ backgroundColor: "var(--border-subtle)" }}
-            />
-            {PEN_WIDTHS.map((w) => {
-              const active = Math.abs(penSize - w.size) < 0.1;
-              return (
-                <button
-                  key={w.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setPenSize(w.size)}
-                  className="min-h-[32px] rounded px-1.5 text-[11.5px] font-medium hover:bg-[var(--surface-hover)]"
-                  style={{
-                    backgroundColor: active
-                      ? "var(--surface-selected)"
-                      : "transparent",
-                    color: active ? "var(--accent)" : "var(--text-secondary)",
-                  }}
-                >
-                  {w.label}
-                </button>
-              );
-            })}
-          </>
-        )}
+        <button
+          ref={sizeBtnRef}
+          type="button"
+          aria-label="Stroke width"
+          title="Stroke width"
+          aria-expanded={openMenu === "size"}
+          onClick={() => toggleMenu("size", sizeBtnRef.current)}
+          className="ui-press flex h-9 w-9 shrink-0 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]"
+        >
+          <span
+            aria-hidden="true"
+            className="block w-4 rounded-full"
+            style={{
+              height: `${Math.max(2, Math.min(6, penSize))}px`,
+              backgroundColor: "var(--text-primary)",
+              opacity: tool === "eraser" ? 0.45 : 1,
+            }}
+          />
+        </button>
 
-        <div className="ml-auto flex flex-wrap items-center gap-1">
+        <span
+          aria-hidden="true"
+          className="mx-0.5 h-4 w-px shrink-0"
+          style={{ backgroundColor: "var(--border-subtle)" }}
+        />
+
+        <button
+          type="button"
+          disabled={undoCount === 0}
+          onClick={handleUndo}
+          aria-label="Undo stroke"
+          title="Undo"
+          className="ui-press flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-35"
+        >
+          <UndoGlyph size={15} />
+        </button>
+        <button
+          type="button"
+          disabled={redoCount === 0}
+          onClick={handleRedo}
+          aria-label="Redo stroke"
+          title="Redo"
+          className="ui-press flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-35"
+        >
+          <RedoGlyph size={15} />
+        </button>
+
+        <div className="ml-auto flex shrink-0 items-center gap-1 pl-1">
           <button
             type="button"
             aria-pressed={penOnly}
-            onClick={() => setPenOnly((v) => !v)}
-            title={
-              penOnly
-                ? "Palm rejection on: stylus draws, fingers scroll"
-                : "Allow mouse, finger, and stylus drawing"
-            }
-            className="min-h-[32px] rounded border px-2 text-[11.5px] font-medium hover:bg-[var(--surface-hover)]"
+            aria-label={penOnly ? "Palm lock on: stylus only" : "Touch and stylus drawing"}
+            title={penOnly ? "Palm lock on" : "Touch drawing enabled"}
+            onClick={() => {
+              const next = !penOnly;
+              setPenOnly(next);
+              manualUnlockRef.current = !next;
+            }}
+            className="ui-press flex h-9 w-9 shrink-0 items-center justify-center rounded-md border"
             style={{
               borderColor: penOnly ? "var(--accent)" : "var(--border-subtle)",
               backgroundColor: penOnly ? "var(--surface-selected)" : "transparent",
               color: penOnly ? "var(--accent)" : "var(--text-secondary)",
             }}
           >
-            {penOnly ? "Pen Only" : "Touch + Pen"}
+            <PalmLockGlyph size={15} />
           </button>
 
           <button
+            ref={moreBtnRef}
             type="button"
-            onClick={cyclePaperBg}
-            title="Switch canvas background (Blank, Ruled, Grid)"
-            className="min-h-[32px] rounded border px-2 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+            aria-label="Sketch options"
+            title="Sketch options"
+            aria-expanded={openMenu === "more"}
+            onClick={() => toggleMenu("more", moreBtnRef.current)}
+            className="ui-press flex h-9 w-9 shrink-0 items-center justify-center rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
             style={{ borderColor: "var(--border-subtle)" }}
           >
-            {paperBg === "plain" ? "Blank" : paperBg === "ruled" ? "Ruled" : "Grid"}
-          </button>
-
-          <button
-            type="button"
-            disabled={undoCount === 0}
-            onClick={handleUndo}
-            aria-label="Undo stroke"
-            className="min-h-[32px] rounded px-2 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-40"
-          >
-            Undo
-          </button>
-          <button
-            type="button"
-            disabled={redoCount === 0}
-            onClick={handleRedo}
-            aria-label="Redo stroke"
-            className="min-h-[32px] rounded px-2 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-40"
-          >
-            Redo
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleStepHeight(-80)}
-            disabled={height <= SKETCH_MIN_HEIGHT}
-            aria-label="Shorter canvas"
-            title="Reduce canvas height"
-            className="min-h-[32px] min-w-[28px] rounded px-1.5 text-[12px] font-semibold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] disabled:opacity-40"
-          >
-            -H
-          </button>
-          <button
-            type="button"
-            onClick={() => handleStepHeight(80)}
-            disabled={height >= SKETCH_MAX_HEIGHT}
-            aria-label="Taller canvas"
-            title="Increase canvas height"
-            className="min-h-[32px] min-w-[28px] rounded px-1.5 text-[12px] font-semibold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] disabled:opacity-40"
-          >
-            +H
-          </button>
-
-          <button
-            type="button"
-            onClick={handleClear}
-            className="min-h-[32px] rounded px-2 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-          >
-            Clear
-          </button>
-
-          <button
-            type="button"
-            onClick={onDeleteBlock}
-            aria-label="Delete sketch block"
-            title="Delete sketch block"
-            className="flex h-8 w-8 items-center justify-center rounded hover:bg-[var(--danger-hover-bg)]"
-            style={{ color: "var(--danger)" }}
-          >
-            <TrashGlyph size={14} />
+            <MoreHorizontalGlyph size={15} />
           </button>
         </div>
       </div>
 
-      {/* Dual-layer high-DPI pen surface */}
+      {openMenu && (
+        <div
+          ref={menuPopRef}
+          className="surface-pop theme-surface fixed z-50 rounded-lg border p-2"
+          style={{
+            top: `${menuPos.top}px`,
+            left: `${menuPos.left}px`,
+            backgroundColor: "var(--bg-elevated)",
+            borderColor: "var(--border-subtle)",
+            boxShadow: "0 12px 28px rgba(0,0,0,0.24)",
+          }}
+        >
+          {openMenu === "color" && (
+            <div className="flex items-center gap-1" role="group" aria-label="Ink colors">
+              {SKETCH_COLORS.map((swatch) => {
+                const active = color === swatch.id && tool !== "eraser";
+                return (
+                  <button
+                    key={swatch.id}
+                    type="button"
+                    aria-label={`Ink ${swatch.label}`}
+                    onClick={() => {
+                      setColor(swatch.id);
+                      if (tool === "eraser") setTool("pen");
+                      setOpenMenu(null);
+                    }}
+                    className="flex h-9 w-9 items-center justify-center rounded hover:bg-[var(--surface-hover)]"
+                    style={{
+                      boxShadow: active ? "inset 0 0 0 1.5px var(--accent)" : undefined,
+                    }}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-4.5 w-4.5 rounded-[3px] border"
+                      style={{
+                        backgroundColor: `var(${swatch.cssVar})`,
+                        borderColor: "var(--border-control)",
+                      }}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {openMenu === "size" && (
+            <div className="flex items-center gap-1" role="group" aria-label="Stroke widths">
+              {PEN_WIDTHS.map((w) => {
+                const active = Math.abs(penSize - w.size) < 0.1;
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => {
+                      setPenSize(w.size);
+                      if (tool === "eraser") setTool("pen");
+                      setOpenMenu(null);
+                    }}
+                    className="min-h-[36px] rounded px-2.5 text-[12px] font-medium hover:bg-[var(--surface-hover)]"
+                    style={{
+                      backgroundColor: active ? "var(--surface-selected)" : "transparent",
+                      color: active ? "var(--accent)" : "var(--text-primary)",
+                    }}
+                  >
+                    {w.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {openMenu === "more" && (
+            <div className="w-[196px] space-y-2">
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    { id: "plain", label: "Blank" },
+                    { id: "ruled", label: "Ruled" },
+                    { id: "grid", label: "Grid" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setPaperBg(opt.id);
+                      requestAnimationFrame(() => redrawCommittedLayer(opt.id, height));
+                      commitDocument(opt.id, height);
+                      setOpenMenu(null);
+                    }}
+                    className="min-h-[34px] rounded border text-[11.5px] font-medium"
+                    style={{
+                      borderColor: paperBg === opt.id ? "var(--accent)" : "var(--border-subtle)",
+                      backgroundColor: paperBg === opt.id ? "var(--surface-selected)" : "transparent",
+                      color: paperBg === opt.id ? "var(--accent)" : "var(--text-primary)",
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleStepHeight(-80)}
+                  disabled={height <= SKETCH_MIN_HEIGHT}
+                  className="min-h-[34px] rounded border text-[12px] font-medium text-[var(--text-primary)] disabled:opacity-40"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  Shorter
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStepHeight(80)}
+                  disabled={height >= SKETCH_INLINE_MAX_HEIGHT}
+                  className="min-h-[34px] rounded border text-[12px] font-medium text-[var(--text-primary)] disabled:opacity-40"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  Taller
+                </button>
+              </div>
+              <div className="space-y-1 border-t pt-1" style={{ borderColor: "var(--border-subtle)" }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleClear();
+                    setOpenMenu(null);
+                  }}
+                  className="flex min-h-[36px] w-full items-center rounded px-2 text-left text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                >
+                  Clear sketch
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    onDeleteBlock();
+                  }}
+                  className="flex min-h-[36px] w-full items-center gap-2 rounded px-2 text-left text-[12px] font-medium hover:bg-[var(--danger-hover-bg)]"
+                  style={{ color: "var(--danger)" }}
+                >
+                  <TrashGlyph size={13} />
+                  <span>Delete block</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Dual-layer high-DPI pen surface (touchAction always none for true palm rejection) */}
       <div
         ref={stageRef}
         className="relative w-full select-none overflow-hidden"
-        style={{ height: `${height}px` }}
+        style={{ height: `${height}px`, touchAction: "none" }}
       >
         <canvas
           ref={baseCanvasRef}
@@ -662,13 +838,22 @@ export function SketchCanvas({
           role="img"
           aria-label="Handwritten sketch canvas"
           data-pen-only={penOnly ? "true" : "false"}
+          onPointerEnter={(e) => {
+            if (e.pointerType === "pen") {
+              lastPenAtRef.current = performance.now();
+              if (!penOnly && !manualUnlockRef.current) setPenOnly(true);
+            }
+          }}
           onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
+          onPointerMove={(e) => {
+            if (e.pointerType === "pen") lastPenAtRef.current = performance.now();
+            handlePointerMove(e);
+          }}
           onPointerUp={finishPointerStroke}
           onPointerCancel={finishPointerStroke}
           className="relative z-10 block h-full w-full cursor-crosshair"
           style={{
-            touchAction: penOnly ? "pan-y" : "none",
+            touchAction: "none",
           }}
         />
       </div>

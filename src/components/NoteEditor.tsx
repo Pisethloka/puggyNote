@@ -68,7 +68,6 @@ import {
   FolderMoveGlyph,
   HighlightGlyph,
   HistoryGlyph,
-  KeyboardGlyph,
   LinkGlyph,
   LockGlyph,
   MoreHorizontalGlyph,
@@ -76,14 +75,11 @@ import {
   PaperclipGlyph,
   PinGlyph,
   PlusGlyph,
-  PrintGlyph,
   RedoGlyph,
   SearchGlyph,
   SourceCodeGlyph,
   SplitPaneGlyph,
   StarGlyph,
-  StylusPenGlyph,
-  SyncGlyph,
   TagGlyph,
   TemplateGlyph,
   TrashGlyph,
@@ -98,8 +94,6 @@ interface NoteEditorProps {
   allNotes: NoteItem[];
   unlockedFolderIds: Set<string>;
   unlockedNoteIds: Set<string>;
-  autoSyncExports: boolean;
-  onToggleAutoSync: (next: boolean) => Promise<void>;
   onOpenNoteById: (noteId: string) => void;
   onCreateLinkedNote: (title: string) => Promise<void>;
   onNoteLockAction: (
@@ -135,7 +129,6 @@ interface NoteEditorProps {
   onOpenMobileMenu?: () => void;
   theme?: ThemeId;
   onChangeTheme?: (theme: ThemeId) => void;
-  onOpenShortcuts?: () => void;
   onFlashcardDeckComplete?: (cardCount: number) => void;
 }
 
@@ -332,8 +325,6 @@ function NoteEditorInner({
   allNotes,
   unlockedFolderIds,
   unlockedNoteIds,
-  autoSyncExports,
-  onToggleAutoSync,
   onOpenNoteById,
   onCreateLinkedNote,
   onNoteLockAction,
@@ -349,7 +340,6 @@ function NoteEditorInner({
   onOpenMobileMenu,
   theme,
   onChangeTheme,
-  onOpenShortcuts,
   onFlashcardDeckComplete,
 }: NoteEditorProps) {
   const [title, setTitle] = useState(note.title);
@@ -395,7 +385,6 @@ function NoteEditorInner({
   const [exporting, setExporting] = useState(false);
   const [exportFeedback, setExportFeedback] = useState(false);
   const [exportStatusLabel, setExportStatusLabel] = useState<string | null>(null);
-  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [compactNoteMenuOpen, setCompactNoteMenuOpen] = useState(false);
   const [lightboxAttachment, setLightboxAttachment] = useState<AttachmentItem | null>(
     null
@@ -419,8 +408,7 @@ function NoteEditorInner({
     query: string;
   } | null>(null);
   const [wikiIndex, setWikiIndex] = useState(0);
-  const [backlinksOpen, setBacklinksOpen] = useState(true);
-  const [togglingAutoSync, setTogglingAutoSync] = useState(false);
+  const [backlinksOpen, setBacklinksOpen] = useState(false);
 
   const titleRef = useRef(title);
   const contentRef = useRef(content);
@@ -434,8 +422,6 @@ function NoteEditorInner({
   const rawTextareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const displayMenuRef = useRef<HTMLDivElement>(null);
-  const exportMenuRef = useRef<HTMLDivElement>(null);
-  const exportTriggerRef = useRef<HTMLButtonElement>(null);
   const exportFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
@@ -733,10 +719,6 @@ function NoteEditorInner({
         e.preventDefault();
         setCompactNoteMenuOpen(false);
         compactNoteTriggerRef.current?.focus();
-      } else if (exportMenuOpen) {
-        e.preventDefault();
-        setExportMenuOpen(false);
-        exportTriggerRef.current?.focus();
       } else if (findOpen) {
         e.preventDefault();
         setFindOpen(false);
@@ -754,7 +736,6 @@ function NoteEditorInner({
     applyContentZoom,
     compactNoteMenuOpen,
     displayMenuOpen,
-    exportMenuOpen,
     findOpen,
     findQuery,
     flashcardsOpen,
@@ -807,10 +788,6 @@ function NoteEditorInner({
         setCompactNoteMenuOpen(false);
         return true;
       }
-      if (exportMenuOpen) {
-        setExportMenuOpen(false);
-        return true;
-      }
       if (displayMenuOpen) {
         setDisplayMenuOpen(false);
         return true;
@@ -836,7 +813,6 @@ function NoteEditorInner({
   }, [
     compactNoteMenuOpen,
     displayMenuOpen,
-    exportMenuOpen,
     findOpen,
     flashcardsOpen,
     flushSave,
@@ -986,7 +962,7 @@ function NoteEditorInner({
   }, [applyContentZoom]);
 
   useEffect(() => {
-    if (!displayMenuOpen && !exportMenuOpen && !compactNoteMenuOpen && !splitPickerOpen) {
+    if (!displayMenuOpen && !compactNoteMenuOpen && !splitPickerOpen) {
       return;
     }
     const handlePointer = (e: PointerEvent) => {
@@ -996,13 +972,6 @@ function NoteEditorInner({
         !displayMenuRef.current.contains(e.target as Node)
       ) {
         setDisplayMenuOpen(false);
-      }
-      if (
-        exportMenuOpen &&
-        exportMenuRef.current &&
-        !exportMenuRef.current.contains(e.target as Node)
-      ) {
-        setExportMenuOpen(false);
       }
       if (
         compactNoteMenuOpen &&
@@ -1021,7 +990,7 @@ function NoteEditorInner({
     };
     window.addEventListener("pointerdown", handlePointer);
     return () => window.removeEventListener("pointerdown", handlePointer);
-  }, [compactNoteMenuOpen, displayMenuOpen, exportMenuOpen, splitPickerOpen]);
+  }, [compactNoteMenuOpen, displayMenuOpen, splitPickerOpen]);
 
   const handleFindMetrics = useCallback((matchCount: number, activeIndex: number) => {
     setDocFindMatchCount(matchCount);
@@ -1381,7 +1350,6 @@ function NoteEditorInner({
 
   async function handleExportSaveAs() {
     if (exporting) return;
-    setExportMenuOpen(false);
     setExporting(true);
     try {
       if (!rawMarkdownMode && richEditorRef.current) {
@@ -1450,46 +1418,6 @@ function NoteEditorInner({
     }
   }
 
-  async function handleExportToAppFolder() {
-    if (exporting) return;
-    setExportMenuOpen(false);
-    setExporting(true);
-    try {
-      await flushSave();
-      const res = await fetch(`/api/notes/${note.id}/export-folder`, {
-        method: "POST",
-      });
-      if (!res.ok) return;
-      flashExportStatus("Saved to exports/");
-    } finally {
-      setExporting(false);
-    }
-  }
-
-  async function handleExportAllToAppFolder() {
-    if (exporting) return;
-    setExportMenuOpen(false);
-    setExporting(true);
-    try {
-      await flushSave();
-      const res = await fetch("/api/export/folder", {
-        method: "POST",
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as { exportedNotes?: number };
-      const count = data.exportedNotes ?? 0;
-      flashExportStatus(
-        count === 1 ? "Exported 1 note" : `Exported ${count} notes`
-      );
-    } finally {
-      setExporting(false);
-    }
-  }
-
-  function handlePrint() {
-    window.print();
-  }
-
   const editorFontPx = Number((BASE_EDITOR_FONT_PX * contentZoom).toFixed(2));
   const zoomPercent = Math.round(contentZoom * 100);
   const fontClass =
@@ -1550,11 +1478,6 @@ function NoteEditorInner({
     };
   }, [content, splitNote]);
 
-  const printHtml = useMemo(() => {
-    void katexVersion;
-    return renderStaticNoteHtml(content, getLoadedKatex());
-  }, [content, katexVersion]);
-
   const splitNoteHtml = useMemo(() => {
     void katexVersion;
     if (!splitNote || splitNoteIsLocked) return "";
@@ -1600,8 +1523,8 @@ function NoteEditorInner({
             return next;
           });
         }}
-        aria-label="Find and replace (Ctrl+F)"
-        title="Find & Replace (Ctrl+F)"
+        aria-label="Find and replace"
+        title="Find & Replace"
         className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded transition-colors hover:bg-[var(--surface-hover)]"
         style={{
           backgroundColor: findOpen ? "var(--surface-selected)" : "transparent",
@@ -1968,7 +1891,7 @@ function NoteEditorInner({
                   });
                 }
               }}
-              className="ui-press ui-ripple-host hidden h-11 w-11 items-center justify-center gap-1.5 rounded-md border text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] sm:flex md:h-auto md:min-h-[44px] md:w-auto md:px-3"
+              className="ui-press ui-ripple-host hidden h-11 items-center justify-center gap-1.5 rounded-md border px-3 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] md:flex"
               style={{
                 borderColor:
                   splitNote || splitPickerOpen
@@ -2139,16 +2062,13 @@ function NoteEditorInner({
             />
           </button>
 
-          <div ref={exportMenuRef} className="relative hidden sm:block">
+          <div className="hidden sm:block">
             <button
-              ref={exportTriggerRef}
               type="button"
               disabled={exporting}
-              aria-haspopup="menu"
-              aria-expanded={exportMenuOpen}
               onClick={(e) => {
                 spawnClickRipple(e);
-                setExportMenuOpen((prev) => !prev);
+                void handleExportSaveAs();
               }}
               aria-label="Export note as Markdown"
               className="ui-press ui-ripple-host flex h-11 w-11 items-center justify-center gap-1.5 rounded-md border text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-60 md:h-auto md:min-h-[44px] md:w-auto md:px-3"
@@ -2166,118 +2086,7 @@ function NoteEditorInner({
                     ? "Saving..."
                     : "Export .md"}
               </span>
-              <ChevronDownGlyph
-                size={13}
-                className={`hidden md:inline transition-transform duration-150 ${
-                  exportMenuOpen ? "rotate-180" : ""
-                }`}
-              />
             </button>
-
-            {exportMenuOpen && (
-              <div
-                role="menu"
-                aria-label="Export Markdown options"
-                className="surface-pop theme-surface absolute right-0 top-[calc(100%+6px)] z-40 w-64 max-w-[calc(100vw-24px)] border p-1.5"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  backgroundColor: "var(--bg-elevated)",
-                  boxShadow: "0 12px 30px rgba(0,0,0,0.22)",
-                }}
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => void handleExportSaveAs()}
-                  className="ui-press flex min-h-[42px] w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface-hover)]"
-                >
-                  <DownloadGlyph size={15} className="mt-0.5 shrink-0 text-[var(--accent)]" />
-                  <div className="min-w-0">
-                    <p className="text-[13px] font-medium text-[var(--text-primary)]">
-                      Save As...
-                    </p>
-                    <p className="text-[11.5px] text-[var(--text-secondary)]">
-                      Choose any folder
-                    </p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => void handleExportToAppFolder()}
-                  className="ui-press flex min-h-[42px] w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface-hover)]"
-                >
-                  <FolderMoveGlyph size={15} className="mt-0.5 shrink-0 text-[var(--accent)]" />
-                  <div className="min-w-0">
-                    <p className="text-[13px] font-medium text-[var(--text-primary)]">
-                      Save to App Folder
-                    </p>
-                    <p className="text-[11.5px] text-[var(--text-secondary)]">
-                      Mirror in exports/&lt;folder&gt;
-                    </p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => void handleExportAllToAppFolder()}
-                  className="ui-press flex min-h-[42px] w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface-hover)]"
-                >
-                  <AllNotesGlyph size={15} className="mt-0.5 shrink-0 text-[var(--accent)]" />
-                  <div className="min-w-0">
-                    <p className="text-[13px] font-medium text-[var(--text-primary)]">
-                      Export All Notes
-                    </p>
-                    <p className="text-[11.5px] text-[var(--text-secondary)]">
-                      Mirror all folders in exports/
-                    </p>
-                  </div>
-                </button>
-
-                <div
-                  className="mt-1 border-t pt-1"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={autoSyncExports}
-                    disabled={togglingAutoSync}
-                    onClick={async () => {
-                      setTogglingAutoSync(true);
-                      try {
-                        await onToggleAutoSync(!autoSyncExports);
-                      } finally {
-                        setTogglingAutoSync(false);
-                      }
-                    }}
-                    className="ui-press flex min-h-[42px] w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50"
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <SyncGlyph size={15} className="shrink-0 text-[var(--accent)]" />
-                      <span className="truncate text-[12.5px] font-medium text-[var(--text-primary)]">
-                        Auto-sync exports/
-                      </span>
-                    </span>
-                    <span
-                      className="rounded px-1.5 py-0.5 text-[11px] font-semibold"
-                      style={{
-                        backgroundColor: autoSyncExports
-                          ? "var(--accent)"
-                          : "var(--bg-chrome)",
-                        color: autoSyncExports
-                          ? "var(--accent-fg)"
-                          : "var(--text-secondary)",
-                      }}
-                    >
-                      {togglingAutoSync ? "..." : autoSyncExports ? "On" : "Off"}
-                    </span>
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
 
           {/* Note & Workspace actions overflow menu (all widths) */}
@@ -2481,19 +2290,6 @@ function NoteEditorInner({
                   <span>{splitNote ? "Close Split Note" : "Split-Note View"}</span>
                 </button>
 
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setCompactNoteMenuOpen(false);
-                    handlePrint();
-                  }}
-                  className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                >
-                  <PrintGlyph size={15} className="shrink-0 text-[var(--accent)]" />
-                  <span>Print / Save PDF</span>
-                </button>
-
                 {!note.isLocked ? (
                   <button
                     type="button"
@@ -2658,21 +2454,6 @@ function NoteEditorInner({
                     ))}
                   </div>
                 </div>
-
-                {onOpenShortcuts && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setCompactNoteMenuOpen(false);
-                      onOpenShortcuts();
-                    }}
-                    className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                  >
-                    <KeyboardGlyph size={15} className="shrink-0 text-[var(--accent)]" />
-                    <span>Keyboard Shortcuts</span>
-                  </button>
-                )}
 
                 {theme && onChangeTheme && (
                   <div
@@ -3294,7 +3075,7 @@ function NoteEditorInner({
             <button
               type="button"
               aria-label="Zoom out content"
-              title="Zoom out (Ctrl+-)"
+              title="Zoom out"
               disabled={contentZoom <= MIN_CONTENT_ZOOM + 0.001}
               onClick={() => stepContentZoom(-KEYBOARD_ZOOM_STEP)}
               className="ui-press ui-ripple-host flex min-h-[30px] min-w-[28px] items-center justify-center rounded-l-md text-[13.5px] font-semibold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
@@ -3304,7 +3085,7 @@ function NoteEditorInner({
             <button
               type="button"
               aria-label="Reset content zoom"
-              title="Reset zoom to 100% (Ctrl+0)"
+              title="Reset zoom to 100%"
               onClick={() => applyContentZoom(1)}
               className="ui-press ui-ripple-host min-h-[30px] px-2 text-[11.5px] font-semibold tabular-nums text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
             >
@@ -3313,7 +3094,7 @@ function NoteEditorInner({
             <button
               type="button"
               aria-label="Zoom in content"
-              title="Zoom in (Ctrl++)"
+              title="Zoom in"
               disabled={contentZoom >= MAX_CONTENT_ZOOM - 0.001}
               onClick={() => stepContentZoom(KEYBOARD_ZOOM_STEP)}
               className="ui-press ui-ripple-host flex min-h-[30px] min-w-[28px] items-center justify-center rounded-r-md text-[13.5px] font-semibold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
@@ -3837,28 +3618,17 @@ function NoteEditorInner({
         )}
       </div>
 
-      {/* Samsung Notes-inspired mobile bottom tool dock above soft keyboard */}
+      {/* Compact keyboard formatting dock above soft keyboard */}
       {!rawMarkdownMode && (
         <div
           role="toolbar"
-          aria-label="Quick formatting and stylus dock"
+          aria-label="Quick formatting dock"
           className="no-print sticky bottom-0 z-30 mt-auto flex items-center justify-around gap-1 border-t px-1.5 py-1.5 md:hidden"
           style={{
             backgroundColor: "var(--bg-canvas)",
             borderColor: "var(--border-subtle)",
           }}
         >
-          <button
-            type="button"
-            aria-label="Quick insert sketch canvas"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => richEditorRef.current?.insertSketch()}
-            className="ui-press flex h-11 min-w-[44px] flex-1 flex-col items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-          >
-            <StylusPenGlyph size={15} className="text-[var(--accent)]" />
-            <span className="mt-0.5 text-[10px] font-medium">Sketch</span>
-          </button>
-
           <button
             type="button"
             aria-label="Quick toggle checklist"
@@ -3926,25 +3696,6 @@ function NoteEditorInner({
           </button>
         </div>
       )}
-
-      {/* Clean print-only formatted document */}
-      <article className="print-only mx-auto max-w-3xl space-y-3 p-6 text-[15px] leading-[1.65] text-[#1c1b1a]">
-        <header className="border-b border-[#c9c3ba] pb-3">
-          <h1 className="text-[24px] font-bold text-[#1c1b1a]">
-            {title || "Untitled Note"}
-          </h1>
-          <p className="mt-1 text-[12px] text-[#57534e]">
-            {parentFolder ? parentFolder.name : "All Notes"} | {updatedLabel}
-            {note.tags.length > 0
-              ? ` | ${note.tags.map((t) => `#${t}`).join(" ")}`
-              : ""}
-          </p>
-        </header>
-        <div
-          className="tiptap-doc space-y-2"
-          dangerouslySetInnerHTML={{ __html: printHtml }}
-        />
-      </article>
 
       <FlashcardStudyModal
         open={flashcardsOpen}

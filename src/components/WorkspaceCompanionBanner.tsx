@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { FocusStatsSummary, ThemeId } from "@/types/notes";
 import type {
   AmbientSoundId,
@@ -80,6 +80,40 @@ export function WorkspaceCompanionBanner({
     }
     window.dispatchEvent(new Event(COMPANION_EVENT));
   }, []);
+
+  const [arrowVisible, setArrowVisible] = useState(false);
+  const meadowBoxRef = useRef<HTMLDivElement>(null);
+  const hideArrowTimerRef = useRef<number | null>(null);
+
+  const revealArrowBriefly = useCallback(() => {
+    setArrowVisible(true);
+    if (hideArrowTimerRef.current !== null) {
+      window.clearTimeout(hideArrowTimerRef.current);
+    }
+    hideArrowTimerRef.current = window.setTimeout(() => {
+      setArrowVisible(false);
+      hideArrowTimerRef.current = null;
+    }, 4500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (hideArrowTimerRef.current !== null) {
+        window.clearTimeout(hideArrowTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!arrowVisible) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!meadowBoxRef.current?.contains(e.target as Node)) {
+        setArrowVisible(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [arrowVisible]);
 
   const phaseColor =
     focusTimer.phase === "focus" ? "var(--accent)" : "var(--ink-green)";
@@ -177,7 +211,9 @@ export function WorkspaceCompanionBanner({
       <div className="flex flex-col md:grid md:grid-cols-[minmax(280px,330px)_1fr]">
         {/* Mobile shows meadow first cleanly above controls; desktop puts timer left & meadow right */}
         <div
-          className="order-1 relative border-b md:order-2 md:border-b-0 md:border-l"
+          ref={meadowBoxRef}
+          onClick={revealArrowBriefly}
+          className="order-1 relative cursor-pointer border-b md:order-2 md:border-b-0 md:border-l"
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <SidebarPugRunner
@@ -191,14 +227,24 @@ export function WorkspaceCompanionBanner({
           />
           <button
             type="button"
-            onClick={() => setCollapsed(true)}
+            onClick={(e) => {
+              e.stopPropagation();
+              setArrowVisible(false);
+              setCollapsed(true);
+            }}
             aria-expanded="true"
+            aria-hidden={!arrowVisible}
+            tabIndex={arrowVisible ? 0 : -1}
             aria-label="Minimize study companion"
             title="Minimize study companion"
-            className="ui-press absolute right-2 top-2 z-20 flex h-8 w-8 cursor-pointer items-center justify-center rounded border shadow-sm"
+            className={`ui-press absolute right-2 top-2 z-20 flex h-9 w-9 cursor-pointer items-center justify-center rounded border transition-opacity duration-200 ${
+              arrowVisible
+                ? "opacity-45 hover:opacity-75 active:opacity-85"
+                : "pointer-events-none opacity-0"
+            }`}
             style={{
-              backgroundColor: "color-mix(in srgb, var(--bg-elevated) 88%, transparent)",
-              borderColor: "var(--border-subtle)",
+              backgroundColor: "color-mix(in srgb, var(--bg-elevated) 38%, transparent)",
+              borderColor: "color-mix(in srgb, var(--border-subtle) 45%, transparent)",
               color: "var(--text-primary)",
             }}
           >

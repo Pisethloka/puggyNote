@@ -9,6 +9,11 @@ import type {
   ViewMode,
 } from "@/types/notes";
 import type { DragPayload } from "@/components/Sidebar";
+import {
+  SKETCH_COLORS,
+  extractPenNoteSvgPreview,
+  isPenNoteContent,
+} from "@/lib/sketch";
 import { FolderIcon } from "@/components/icons/FolderIcon";
 import { NoteIcon } from "@/components/icons/NoteIcon";
 import {
@@ -58,6 +63,7 @@ interface FileGridProps {
   onContextMenuWorkspace: (x: number, y: number) => void;
   onStartPointerDrag: (payload: DragPayload, startX: number, startY: number) => void;
   onCreateNote: () => void;
+  onCreatePenNote?: () => void;
   onCreateFolder: () => void;
   onClearSearch: () => void;
 }
@@ -138,6 +144,7 @@ function FileGridInner({
   onContextMenuWorkspace,
   onStartPointerDrag,
   onCreateNote,
+  onCreatePenNote,
   onCreateFolder,
   onClearSearch,
 }: FileGridProps) {
@@ -344,7 +351,7 @@ function FileGridInner({
             No favorite notes yet
           </p>
           <p className="max-w-sm text-[13.5px] text-[var(--text-secondary)]">
-            Right-click any note or open it and mark it as a favorite to keep it pinned here.
+            Tap the menu on any note or open it and tap the star to pin it here.
           </p>
         </div>
       );
@@ -389,10 +396,21 @@ function FileGridInner({
                 &ldquo;{currentFolder.name}&rdquo; is empty
               </p>
               <p className="max-w-sm text-[13.5px] text-[var(--text-secondary)]">
-                Create a new note or subfolder here, drag items in, or drop onto the bar above to move out.
+                Create a pen or text note, or add a subfolder here.
               </p>
             </div>
             <div className="mt-1 flex flex-wrap items-center justify-center gap-2.5">
+              {onCreatePenNote && (
+                <button
+                  type="button"
+                  onClick={onCreatePenNote}
+                  className="flex min-h-[44px] items-center gap-1.5 rounded-md border px-4 text-[13.5px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                  style={{ borderColor: "var(--accent)" }}
+                >
+                  <StylusPenGlyph size={15} className="text-[var(--accent)]" />
+                  <span>New Pen Note</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onCreateNote}
@@ -403,7 +421,7 @@ function FileGridInner({
                 }}
               >
                 <PlusGlyph size={15} />
-                <span>New Note</span>
+                <span>New Text Note</span>
               </button>
               <button
                 type="button"
@@ -439,6 +457,17 @@ function FileGridInner({
           </p>
         </div>
         <div className="mt-1 flex flex-wrap items-center justify-center gap-2.5">
+          {onCreatePenNote && (
+            <button
+              type="button"
+              onClick={onCreatePenNote}
+              className="flex min-h-[44px] items-center gap-1.5 rounded-md border px-4 text-[13.5px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+              style={{ borderColor: "var(--accent)" }}
+            >
+              <StylusPenGlyph size={15} className="text-[var(--accent)]" />
+              <span>New Pen Note</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onCreateNote}
@@ -449,7 +478,7 @@ function FileGridInner({
             }}
           >
             <PlusGlyph size={15} />
-            <span>New Note</span>
+            <span>New Text Note</span>
           </button>
           <button
             type="button"
@@ -614,8 +643,10 @@ function FileGridInner({
         {notes.map((note) => {
           const isSelected = isSelectedItem("note", note.id);
           const isDraggingSelf = isBeingDragged("note", note.id);
+          const isPen = isPenNoteContent(note.content);
           const detailsParts: string[] = [];
           if (note.isPinned) detailsParts.push("Pinned");
+          if (isPen) detailsParts.push("Pen note");
           if (note.attachmentCount > 0) {
             const hasFiles = note.attachments.some(
               (a) => !a.mimeType.toLowerCase().startsWith("image/")
@@ -639,7 +670,7 @@ function FileGridInner({
               ? detailsParts.join(" / ")
               : note.isFavorite
                 ? "Favorite"
-                : "Note";
+                : "Text note";
 
           return (
             <button
@@ -701,14 +732,28 @@ function FileGridInner({
               }}
             >
               <span className="flex min-w-0 items-center gap-2.5">
-                <NoteIcon
-                  size={20}
-                  hasImages={note.attachmentCount > 0}
-                  isFavorite={note.isFavorite}
-                  selected={isSelected}
-                  coverStamp={note.coverStamp}
-                  className="shrink-0"
-                />
+                {isPen ? (
+                  <span
+                    aria-hidden="true"
+                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded border"
+                    style={{
+                      borderColor: isSelected ? "var(--accent)" : "var(--border-subtle)",
+                      backgroundColor: "var(--bg-chrome)",
+                      color: "var(--accent)",
+                    }}
+                  >
+                    <StylusPenGlyph size={12} />
+                  </span>
+                ) : (
+                  <NoteIcon
+                    size={20}
+                    hasImages={note.attachmentCount > 0}
+                    isFavorite={note.isFavorite}
+                    selected={isSelected}
+                    coverStamp={note.coverStamp}
+                    className="shrink-0"
+                  />
+                )}
                 <span className="truncate text-[13.5px] font-semibold text-[var(--text-primary)]">
                   {note.title}
                 </span>
@@ -952,7 +997,10 @@ function FileGridInner({
                 (note.inheritedLockFolderId !== null &&
                   unlockedFolderIds.has(note.inheritedLockFolderId));
               const showLockShield = isLocked && !isUnlocked;
-              const summary = showLockShield ? null : extractNotePreview(note.content);
+              const isPen = !showLockShield && isPenNoteContent(note.content);
+              const penPreview = isPen ? extractPenNoteSvgPreview(note.content) : null;
+              const summary =
+                showLockShield || isPen ? null : extractNotePreview(note.content);
 
               return (
                 <div key={note.id} className="relative">
@@ -1041,6 +1089,54 @@ function FileGridInner({
                           <LockGlyph size={13} className="shrink-0 text-[var(--accent)]" />
                           <span>Locked note</span>
                         </div>
+                      ) : isPen && penPreview ? (
+                        <div
+                          className="relative mt-1 h-[68px] w-full overflow-hidden rounded border"
+                          style={{
+                            borderColor: "var(--border-subtle)",
+                            backgroundColor: "var(--bg-canvas)",
+                            backgroundImage:
+                              penPreview.bg === "ruled"
+                                ? "repeating-linear-gradient(to bottom, transparent 0 13px, color-mix(in srgb, var(--border-subtle) 55%, transparent) 13px 14px)"
+                                : penPreview.bg === "grid"
+                                  ? "linear-gradient(to right, color-mix(in srgb, var(--border-subtle) 45%, transparent) 1px, transparent 1px), linear-gradient(to bottom, color-mix(in srgb, var(--border-subtle) 45%, transparent) 1px, transparent 1px)"
+                                  : undefined,
+                            backgroundSize:
+                              penPreview.bg === "grid" ? "14px 14px" : undefined,
+                          }}
+                        >
+                          {penPreview.paths.length > 0 ? (
+                            <svg
+                              viewBox={`0 0 ${penPreview.width} ${penPreview.height}`}
+                              preserveAspectRatio="xMidYMin meet"
+                              aria-hidden="true"
+                              className="h-full w-full"
+                            >
+                              {penPreview.paths.map((p, idx) => {
+                                const colorMeta =
+                                  SKETCH_COLORS.find((c) => c.id === p.color) ??
+                                  SKETCH_COLORS[0];
+                                return (
+                                  <path
+                                    key={idx}
+                                    d={p.d}
+                                    fill="none"
+                                    stroke={`var(${colorMeta.cssVar})`}
+                                    strokeWidth={Math.max(5, p.width * 1.4)}
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    opacity={p.isHighlighter ? 0.35 : 0.92}
+                                  />
+                                );
+                              })}
+                            </svg>
+                          ) : (
+                            <span className="flex h-full items-center justify-center gap-1.5 text-[11.5px] font-medium text-[var(--text-secondary)]">
+                              <StylusPenGlyph size={12} className="text-[var(--accent)]" />
+                              <span>Blank pen sheet</span>
+                            </span>
+                          )}
+                        </div>
                       ) : summary && summary.preview ? (
                         <p className="line-clamp-3 break-words text-[12px] leading-[1.45] text-[var(--text-secondary)]">
                           {summary.preview}
@@ -1071,8 +1167,11 @@ function FileGridInner({
                         {note.isFavorite && (
                           <StarGlyph size={11} filled className="text-[var(--accent)]" />
                         )}
-                        {summary?.hasSketch && (
-                          <StylusPenGlyph size={11} className="text-[var(--accent)]" />
+                        {(isPen || summary?.hasSketch) && (
+                          <span className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-[var(--accent)]">
+                            <StylusPenGlyph size={11} />
+                            {isPen && <span>Pen</span>}
+                          </span>
                         )}
                         {summary && summary.tasksTotal > 0 && (
                           <span className="inline-flex items-center gap-0.5 tabular-nums">

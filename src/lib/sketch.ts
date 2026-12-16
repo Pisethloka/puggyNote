@@ -21,6 +21,7 @@ export interface SketchStroke {
 
 export interface SketchDocument {
   v: 1;
+  w?: number;
   h: number;
   bg: SketchPaperBg;
   strokes: SketchStroke[];
@@ -46,8 +47,16 @@ export const SKETCH_COLORS: Array<{
 ];
 
 export const SKETCH_MIN_HEIGHT = 240;
-export const SKETCH_MAX_HEIGHT = 720;
+export const SKETCH_MAX_HEIGHT = 6000;
+export const SKETCH_INLINE_MAX_HEIGHT = 720;
 export const SKETCH_DEFAULT_HEIGHT = 340;
+
+export const PEN_NOTE_DEFAULT_WIDTH = 960;
+export const PEN_NOTE_DEFAULT_HEIGHT = 1400;
+export const PEN_NOTE_MIN_HEIGHT = 800;
+export const PEN_NOTE_STEP_HEIGHT = 600;
+
+const PEN_NOTE_FENCE_RE = /^\s*```pen-note\s*\r?\n([\s\S]*?)\r?\n```\s*$/i;
 
 const VALID_COLORS = new Set<SketchColorId>(SKETCH_COLORS.map((c) => c.id));
 
@@ -55,10 +64,17 @@ function round1(val: number): number {
   return Math.round(val * 10) / 10;
 }
 
-function clampHeight(h: unknown): number {
+function clampHeight(h: unknown, defaultHeight = SKETCH_DEFAULT_HEIGHT): number {
   const num = Number(h);
-  if (!Number.isFinite(num)) return SKETCH_DEFAULT_HEIGHT;
+  if (!Number.isFinite(num)) return defaultHeight;
   return Math.min(SKETCH_MAX_HEIGHT, Math.max(SKETCH_MIN_HEIGHT, Math.round(num)));
+}
+
+function clampWidth(w: unknown): number | undefined {
+  if (w === undefined || w === null) return undefined;
+  const num = Number(w);
+  if (!Number.isFinite(num) || num <= 0) return undefined;
+  return Math.min(2400, Math.max(320, Math.round(num)));
 }
 
 export function createEmptySketchDocument(): SketchDocument {
@@ -70,14 +86,41 @@ export function createEmptySketchDocument(): SketchDocument {
   };
 }
 
-export function parseSketchPayload(raw: string): SketchDocument {
-  const fallback = createEmptySketchDocument();
+export function createEmptyPenNoteDocument(bg: SketchPaperBg = "ruled"): SketchDocument {
+  return {
+    v: 1,
+    w: PEN_NOTE_DEFAULT_WIDTH,
+    h: PEN_NOTE_DEFAULT_HEIGHT,
+    bg,
+    strokes: [],
+  };
+}
+
+export function createEmptyPenNoteContent(bg: SketchPaperBg = "ruled"): string {
+  return serializePenNoteContent(createEmptyPenNoteDocument(bg));
+}
+
+export function isPenNoteContent(content: string): boolean {
+  return PEN_NOTE_FENCE_RE.test(content);
+}
+
+export function parseSketchPayload(
+  raw: string,
+  defaultHeight = SKETCH_DEFAULT_HEIGHT
+): SketchDocument {
+  const fallback: SketchDocument = {
+    v: 1,
+    h: defaultHeight,
+    bg: "plain",
+    strokes: [],
+  };
   if (!raw || !raw.trim()) return fallback;
   try {
     const parsed = JSON.parse(raw) as Partial<SketchDocument>;
     const bg: SketchPaperBg =
       parsed.bg === "ruled" || parsed.bg === "grid" ? parsed.bg : "plain";
-    const h = clampHeight(parsed.h);
+    const w = clampWidth(parsed.w);
+    const h = clampHeight(parsed.h, defaultHeight);
     const rawStrokes = Array.isArray(parsed.strokes) ? parsed.strokes : [];
     const strokes: SketchStroke[] = [];
     for (const st of rawStrokes) {
@@ -108,15 +151,17 @@ export function parseSketchPayload(raw: string): SketchDocument {
         strokes.push({ t, c, s, p: points });
       }
     }
-    return { v: 1, h, bg, strokes };
+    return w ? { v: 1, w, h, bg, strokes } : { v: 1, h, bg, strokes };
   } catch {
     return fallback;
   }
 }
 
 export function serializeSketchPayload(doc: SketchDocument): string {
+  const cleanW = clampWidth(doc.w);
   const clean: SketchDocument = {
     v: 1,
+    ...(cleanW ? { w: cleanW } : {}),
     h: clampHeight(doc.h),
     bg: doc.bg === "ruled" || doc.bg === "grid" ? doc.bg : "plain",
     strokes: doc.strokes.map((st) => ({
@@ -131,6 +176,84 @@ export function serializeSketchPayload(doc: SketchDocument): string {
     })),
   };
   return JSON.stringify(clean);
+}
+
+export function parsePenNoteContent(content: string): SketchDocument {
+  const match = content.match(PEN_NOTE_FENCE_RE);
+  if (!match) return createEmptyPenNoteDocument("ruled");
+  const parsed = parseSketchPayload(match[1], PEN_NOTE_DEFAULT_HEIGHT);
+  return {
+    ...parsed,
+    w: parsed.w ?? PEN_NOTE_DEFAULT_WIDTH,
+    h: Math.max(PEN_NOTE_MIN_HEIGHT, parsed.h),
+  };
+}
+
+export function serializePenNoteContent(doc: SketchDocument): string {
+  const normalized: SketchDocument = {
+    ...doc,
+    w: doc.w ?? PEN_NOTE_DEFAULT_WIDTH,
+    h: Math.max(PEN_NOTE_MIN_HEIGHT, doc.h),
+  };
+  return `\`\`\`pen-note\n${serializeSketchPayload(normalized)}\n\`\`\``;
+}
+
+export function extractPenNoteSvgPreview(
+  content: string,
+  maxStrokes = 48
+): {
+  width: number;
+  height: number;
+  bg: SketchPaperBg;
+  paths: Array<{
+    d: string;
+    color: SketchColorId;
+    width: number;
+    isHighlighter: boolean;
+  }>;
+} | null {
+  if (!isPenNoteContent(content)) return null;
+  const doc = parsePenNoteContent(content);
+  const width = doc.w ?? PEN_NOTE_DEFAULT_WIDTH;
+  const previewHeight = Math.max(540, Math.min(doc.h, 760));
+  const paths: Array<{
+    d: string;
+    color: SketchColorId;
+    width: number;
+    isHighlighter: boolean;
+  }> = [];
+
+  for (const stroke of doc.strokes.slice(0, maxStrokes)) {
+    const pts = stroke.p;
+    if (pts.length === 0) continue;
+    let d = "";
+    if (pts.length === 1) {
+      const [x, y] = pts[0];
+      d = `M ${round1(x)} ${round1(y)} L ${round1(x + 0.2)} ${round1(y + 0.2)}`;
+    } else {
+      const step = pts.length > 48 ? Math.ceil(pts.length / 48) : 1;
+      const parts: string[] = [`M ${round1(pts[0][0])} ${round1(pts[0][1])}`];
+      for (let i = step; i < pts.length; i += step) {
+        parts.push(`L ${round1(pts[i][0])} ${round1(pts[i][1])}`);
+      }
+      const last = pts[pts.length - 1];
+      parts.push(`L ${round1(last[0])} ${round1(last[1])}`);
+      d = parts.join(" ");
+    }
+    paths.push({
+      d,
+      color: stroke.c,
+      width: stroke.s,
+      isHighlighter: stroke.t === "hl",
+    });
+  }
+
+  return {
+    width,
+    height: previewHeight,
+    bg: doc.bg,
+    paths,
+  };
 }
 
 export function hitTestStroke(

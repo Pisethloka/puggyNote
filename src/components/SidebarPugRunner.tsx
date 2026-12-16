@@ -1117,8 +1117,8 @@ export function SidebarPugRunner({
             return prev;
           });
         }}
-        aria-label="Cute pixel pug companion (click to pet, double-click to sprint)"
-        title={isRunning ? "Sprinting across" : "Click to pet (double-click to sprint)"}
+        aria-label="Cute pixel pug companion (tap to pet, double-tap to sprint)"
+        title={isRunning ? "Sprinting across" : "Tap to pet (double-tap to sprint)"}
         className="absolute bottom-0 left-0 z-10 focus-visible:outline-2"
         style={{
           transform: `translateX(${posX}px)`,

@@ -135,7 +135,6 @@ export function CalendarView({
   const [dropDateKey, setDropDateKey] = useState<string | null>(null);
 
   const composerInputRef = useRef<HTMLInputElement>(null);
-  const dayPanelRef = useRef<HTMLDivElement>(null);
 
   const categoryOptions: Array<StyledSelectOption<CalendarTaskCategory>> = useMemo(
     () =>
@@ -584,8 +583,6 @@ export function CalendarView({
         <div key={gridAnimSeq} className={`calendar-desktop-grid ${slideClass}`}>
           {dayCells.map((cell, cellIdx) => {
             const cellTasks = tasksByDate.get(cell.dateKey) ?? [];
-            const visibleTasks = cellTasks.slice(0, 3);
-            const overflowCount = cellTasks.length - visibleTasks.length;
             const isSelectedDay = selectedDateKey === cell.dateKey;
             const isDropTarget = dropDateKey === cell.dateKey && draggedTaskId !== null;
             const col = cellIdx % 7;
@@ -647,7 +644,7 @@ export function CalendarView({
                       spawnClickRipple(e);
                       selectDate(cell.dateKey, true);
                     }}
-                    className="ui-press ui-ripple-host flex h-6 w-6 items-center justify-center rounded border text-[var(--text-secondary)] opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    className="ui-press ui-ripple-host flex h-6 w-6 items-center justify-center rounded border text-[var(--text-secondary)] opacity-60 transition-opacity hover:opacity-100 active:opacity-100 focus-visible:opacity-100 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                     style={{ borderColor: "var(--border-subtle)" }}
                   >
                     <PlusGlyph size={12} />
@@ -675,7 +672,7 @@ export function CalendarView({
                 </div>
 
                 <div className="flex flex-1 flex-col gap-1">
-                  {visibleTasks.map((task) => {
+                  {cellTasks.map((task) => {
                     const isDragged = draggedTaskId === task.id;
                     const isCompleted = isTaskCompletedOnDate(task, cell.dateKey);
                     const linkedNote = task.noteId ? noteMap.get(task.noteId) ?? null : null;
@@ -775,24 +772,6 @@ export function CalendarView({
                       </div>
                     );
                   })}
-
-                  {overflowCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        spawnClickRipple(e);
-                        selectDate(cell.dateKey);
-                        dayPanelRef.current?.scrollIntoView({
-                          behavior: "smooth",
-                          block: "nearest",
-                        });
-                      }}
-                      className="ui-press ui-ripple-host w-full rounded px-1.5 py-0.5 text-left text-[11px] font-semibold text-[var(--accent)] hover:bg-[var(--surface-hover)]"
-                    >
-                      +{overflowCount} more
-                    </button>
-                  )}
                 </div>
               </div>
             );
@@ -890,7 +869,6 @@ export function CalendarView({
 
       {/* Selected Day Task Checklist Panel (always visible below calendar) */}
       <div
-        ref={dayPanelRef}
         aria-label={`Tasks for ${formatShortDateLabel(selectedDateKey)}`}
         className="theme-surface border p-4"
         style={{

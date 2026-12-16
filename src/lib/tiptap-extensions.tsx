@@ -637,7 +637,13 @@ function MathBlockView({
               {latex}
             </pre>
           )}
-          <div className="no-print absolute top-2 right-2 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+          <div
+            className={`no-print absolute top-2 right-2 flex items-center gap-1 transition-opacity ${
+              selected
+                ? "opacity-100"
+                : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+            }`}
+          >
             <button
               type="button"
               onClick={(e) => {
@@ -881,7 +887,11 @@ function DocumentImageView({
 
       <div
         contentEditable={false}
-        className="no-print absolute top-2 right-2 flex items-center gap-1 rounded-md border p-1 opacity-0 shadow-md transition-opacity group-hover:opacity-100 focus-within:opacity-100"
+        className={`no-print absolute top-2 right-2 flex items-center gap-1 rounded-md border p-1 shadow-md transition-opacity ${
+          selected
+            ? "opacity-100"
+            : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+        }`}
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-subtle)",

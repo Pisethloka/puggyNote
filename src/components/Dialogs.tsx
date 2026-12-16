@@ -21,7 +21,6 @@ import {
   EyeGlyph,
   EyeOffGlyph,
   LockGlyph,
-  SyncGlyph,
   TrashGlyph,
 } from "@/components/icons/UiGlyphs";
 
@@ -638,19 +637,14 @@ export function QuickSwitcherDialog({
 }
 
 interface BackupRestoreDialogProps {
-  autoSyncExports: boolean;
-  onToggleAutoSync: (next: boolean) => Promise<void>;
   onRestored: (workspace: WorkspaceData) => void;
   onClose: () => void;
 }
 
 export function BackupRestoreDialog({
-  autoSyncExports,
-  onToggleAutoSync,
   onRestored,
   onClose,
 }: BackupRestoreDialogProps) {
-  const [togglingSync, setTogglingSync] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [autoBackups, setAutoBackups] = useState<AutoBackupItem[]>([]);
   const [autoLoading, setAutoLoading] = useState(true);
@@ -803,60 +797,6 @@ export function BackupRestoreDialog({
               }
             }}
           />
-        </div>
-
-        <div
-          className="rounded-md border p-3"
-          style={{
-            borderColor: "var(--border-subtle)",
-            backgroundColor: "var(--bg-canvas)",
-          }}
-        >
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <SyncGlyph size={14} className="shrink-0 text-[var(--accent)]" />
-                <span className="text-[13.5px] font-semibold text-[var(--text-primary)]">
-                  Auto-sync to exports/ on save
-                </span>
-              </div>
-              <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
-                Automatically keeps exports/&lt;Folder&gt;/&lt;Title&gt;.md updated when notes are edited or moved. Locked notes stay excluded.
-              </p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autoSyncExports}
-              disabled={togglingSync}
-              onClick={async () => {
-                setTogglingSync(true);
-                setErrorMessage(null);
-                try {
-                  await onToggleAutoSync(!autoSyncExports);
-                  setStatusMessage(
-                    !autoSyncExports
-                      ? "Auto-sync enabled and exports/ updated."
-                      : "Auto-sync turned off."
-                  );
-                } catch (err) {
-                  setErrorMessage(
-                    err instanceof Error ? err.message : "Could not update auto-sync."
-                  );
-                } finally {
-                  setTogglingSync(false);
-                }
-              }}
-              className="min-h-[36px] shrink-0 rounded-md border px-3 text-[12.5px] font-semibold disabled:opacity-50"
-              style={{
-                borderColor: autoSyncExports ? "var(--accent)" : "var(--border-control)",
-                backgroundColor: autoSyncExports ? "var(--accent)" : "transparent",
-                color: autoSyncExports ? "var(--accent-fg)" : "var(--text-primary)",
-              }}
-            >
-              {togglingSync ? "Saving..." : autoSyncExports ? "On" : "Off"}
-            </button>
-          </div>
         </div>
 
         <div
@@ -1088,50 +1028,6 @@ export function TemplatesDialog({
             {errorMessage}
           </p>
         )}
-      </div>
-    </ModalFrame>
-  );
-}
-
-export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
-  const shortcuts = [
-    { keys: "Ctrl + P", action: "Open Quick Switcher to jump to any note or folder" },
-    { keys: "N", action: "Create a new note in the current view" },
-    { keys: "Shift + N", action: "Create a new folder" },
-    { keys: "/ or Ctrl + K", action: "Focus the search input" },
-    { keys: "Ctrl + Click", action: "Add or remove an item from selection" },
-    { keys: "Shift + Click", action: "Select a range of items" },
-    { keys: "Ctrl + A", action: "Select all visible items" },
-    { keys: "Arrow keys", action: "Move selection across folders and notes" },
-    { keys: "Enter", action: "Open the selected folder or note" },
-    { keys: "F2", action: "Rename the selected folder or note" },
-    { keys: "Delete", action: "Move selected items to Trash" },
-    { keys: "Ctrl + S", action: "Save the active note immediately" },
-    { keys: "Ctrl + B / I / E", action: "Apply Bold, Italic, or inline Code while writing" },
-    { keys: "Ctrl + F / H", action: "Find or Find & Replace inside the active note" },
-    { keys: "Tab / Shift + Tab", action: "Indent or outdent lines and lists" },
-    { keys: "Ctrl + + / - / 0", action: "Zoom note content in, out, or reset to 100%" },
-    { keys: "Pinch gesture", action: "Zoom note content in or out on touchpad or touchscreen" },
-    { keys: "Escape", action: "Close menus, dialogs, or clear selection" },
-  ];
-
-  return (
-    <ModalFrame title="Keyboard Shortcuts" onClose={onClose} maxWidthClass="max-w-lg">
-      <div className="smooth-scroll-pane max-h-[65vh] overflow-y-auto pr-1">
-        <ul className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
-          {shortcuts.map((item) => (
-            <li
-              key={item.keys}
-              className="flex items-center justify-between gap-4 py-2.5"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              <span className="text-[13.5px] text-[var(--text-primary)]">
-                {item.action}
-              </span>
-              <kbd className="kbd-cap shrink-0">{item.keys}</kbd>
-            </li>
-          ))}
-        </ul>
       </div>
     </ModalFrame>
   );

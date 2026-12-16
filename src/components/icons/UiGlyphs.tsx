@@ -827,3 +827,47 @@ export function RedoGlyph({ size = 15, className = "" }: GlyphProps) {
     </svg>
   );
 }
+
+export function EraserGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M7.2 14.5H15M3.3 11.2L9.8 4.7C10.4 4.1 11.4 4.1 12 4.7L14.3 7C14.9 7.6 14.9 8.6 14.3 9.2L9 14.5H5.5L3.3 12.3C2.7 11.7 2.7 11.8 3.3 11.2Z"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path d="M6.4 8.2L10.8 12.6" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function HandPanGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M6.2 9.2V4.3C6.2 3.7 6.7 3.2 7.3 3.2C7.9 3.2 8.4 3.7 8.4 4.3V8.2M8.4 8.2V3.2C8.4 2.6 8.9 2.1 9.5 2.1C10.1 2.1 10.6 2.6 10.6 3.2V8.2M10.6 8.2V4.1C10.6 3.5 11.1 3 11.7 3C12.3 3 12.8 3.5 12.8 4.1V8.6M12.8 8.6V6C12.8 5.4 13.3 4.9 13.9 4.9C14.5 4.9 15 5.4 15 6V11.2C15 13.8 12.9 15.6 10.1 15.6C8.1 15.6 6.7 14.7 5.5 13.1L3.3 10.3C2.9 9.8 3 9 3.5 8.6C4 8.2 4.8 8.3 5.2 8.8L6.2 9.9"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function PalmLockGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M6.4 9V4.8C6.4 4.2 6.8 3.8 7.4 3.8C8 3.8 8.4 4.2 8.4 4.8V8.4M8.4 8.4V3.9C8.4 3.3 8.8 2.9 9.4 2.9C10 2.9 10.4 3.3 10.4 3.9V8.4M10.4 8.4V4.7C10.4 4.1 10.8 3.7 11.4 3.7C12 3.7 12.4 4.1 12.4 4.7V8.8M12.4 8.8V6.4C12.4 5.8 12.8 5.4 13.4 5.4C14 5.4 14.4 5.8 14.4 6.4V11.1C14.4 13.6 12.5 15.3 10 15.3C8.2 15.3 6.9 14.5 5.8 13.1L3.9 10.6C3.5 10.1 3.6 9.4 4.1 9C4.6 8.6 5.3 8.7 5.7 9.2L6.4 10"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path d="M3 15L15 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}

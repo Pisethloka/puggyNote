@@ -19,6 +19,7 @@ import {
   PlusGlyph,
   RestoreGlyph,
   StarGlyph,
+  StylusPenGlyph,
   TemplateGlyph,
   TrashGlyph,
   UnlockGlyph,
@@ -56,6 +57,7 @@ interface ContextMenuProps {
   onNewFolderHere: () => void;
   onNewSubfolder: (folder: FolderItem) => void;
   onNewNoteHere: () => void;
+  onNewPenNoteHere?: () => void;
   onOpenTemplates: () => void;
   onImportMarkdown: () => void;
   onOpenFolder: (folder: FolderItem) => void;
@@ -63,6 +65,7 @@ interface ContextMenuProps {
   onMoveFolder: (folder: FolderItem) => void;
   onMoveOutFolder: (folder: FolderItem) => void;
   onNewNoteInFolder: (folder: FolderItem) => void;
+  onNewPenNoteInFolder?: (folder: FolderItem) => void;
   onChangeFolderTabColor: (folder: FolderItem, color: FolderTabColor) => void;
   onChangeFolderCoverStamp: (folder: FolderItem, stamp: CoverStampId | null) => void;
   onFolderLockAction: (folder: FolderItem, action: "set" | "unlock" | "lock-now" | "change" | "remove") => void;
@@ -93,6 +96,7 @@ export function ContextMenu({
   onNewFolderHere,
   onNewSubfolder,
   onNewNoteHere,
+  onNewPenNoteHere,
   onOpenTemplates,
   onImportMarkdown,
   onOpenFolder,
@@ -100,6 +104,7 @@ export function ContextMenu({
   onMoveFolder,
   onMoveOutFolder,
   onNewNoteInFolder,
+  onNewPenNoteInFolder,
   onChangeFolderTabColor,
   onChangeFolderCoverStamp,
   onFolderLockAction,
@@ -312,6 +317,21 @@ export function ContextMenu({
             <span>{currentFolder ? "New Subfolder" : "New Folder"}</span>
           </button>
 
+          {onNewPenNoteHere && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onNewPenNoteHere();
+                onClose();
+              }}
+              className="flex min-h-[40px] w-full items-center gap-2.5 px-3 text-left text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+            >
+              <StylusPenGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+              <span>New Pen Note</span>
+            </button>
+          )}
+
           <button
             type="button"
             role="menuitem"
@@ -322,7 +342,7 @@ export function ContextMenu({
             className="flex min-h-[40px] w-full items-center gap-2.5 px-3 text-left text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
           >
             <PlusGlyph size={15} className="shrink-0 text-[var(--text-secondary)]" />
-            <span>New Note</span>
+            <span>New Text Note</span>
           </button>
 
           <button
@@ -479,6 +499,21 @@ export function ContextMenu({
             <span>Rename</span>
           </button>
 
+          {onNewPenNoteInFolder && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onNewPenNoteInFolder(target.folder);
+                onClose();
+              }}
+              className="flex min-h-[40px] w-full items-center gap-2.5 px-3 text-left text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+            >
+              <StylusPenGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+              <span>New Pen Note</span>
+            </button>
+          )}
+
           <button
             type="button"
             role="menuitem"
@@ -489,7 +524,7 @@ export function ContextMenu({
             className="flex min-h-[40px] w-full items-center gap-2.5 px-3 text-left text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
           >
             <PlusGlyph size={15} className="shrink-0 text-[var(--text-secondary)]" />
-            <span>New Note</span>
+            <span>New Text Note</span>
           </button>
 
           <button
