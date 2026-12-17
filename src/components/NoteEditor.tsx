@@ -1744,7 +1744,7 @@ function NoteEditorInner({
     >
       {/* Unified Editor Top Bar (sticky on phone/small tablet so Back/Undo/Redo stay anchored) */}
       <div
-        className="no-print sticky top-0 z-30 flex flex-nowrap items-center justify-between gap-2 border-b px-3 py-2 sm:flex-wrap sm:px-6 sm:py-2.5 md:static"
+        className="no-print sticky top-0 z-40 flex flex-nowrap items-center justify-between gap-2 border-b px-3 py-2 sm:flex-wrap sm:px-6 sm:py-2.5 md:relative"
         style={{
           borderColor: "var(--border-subtle)",
           backgroundColor: "var(--bg-canvas)",
@@ -1923,7 +1923,7 @@ function NoteEditorInner({
                 <div
                   role="menu"
                   aria-label="Choose a note to open in Split-Note View"
-                  className="surface-pop theme-surface fixed inset-x-3 bottom-3 z-50 border p-2.5 sm:absolute sm:inset-auto sm:right-0 sm:top-[calc(100%+6px)] sm:z-40 sm:w-72 sm:max-w-[calc(100vw-24px)] sm:p-2"
+                  className="surface-pop theme-surface fixed inset-x-3 bottom-3 z-50 border p-2.5 sm:absolute sm:inset-auto sm:right-0 sm:top-[calc(100%+6px)] sm:z-50 sm:w-72 sm:max-w-[calc(100vw-24px)] sm:p-2"
                   style={{
                     borderColor: "var(--border-subtle)",
                     backgroundColor: "var(--bg-elevated)",
@@ -2125,7 +2125,7 @@ function NoteEditorInner({
                 <div
                   role="menu"
                   aria-label="More note actions"
-                  className="surface-pop theme-surface smooth-scroll-pane fixed inset-x-3 bottom-3 z-50 max-h-[78dvh] overflow-y-auto rounded-xl border p-2 sm:absolute sm:inset-auto sm:right-0 sm:top-[calc(100%+6px)] sm:z-40 sm:max-h-[80vh] sm:w-[252px] sm:max-w-[calc(100vw-24px)] sm:p-1.5"
+                  className="surface-pop theme-surface smooth-scroll-pane fixed inset-x-3 bottom-3 z-50 max-h-[78dvh] overflow-y-auto rounded-xl border p-2 sm:absolute sm:inset-auto sm:right-0 sm:top-[calc(100%+6px)] sm:z-50 sm:max-h-[80vh] sm:w-[252px] sm:max-w-[calc(100vw-24px)] sm:p-1.5"
                   style={{
                     borderColor: "var(--border-subtle)",
                     backgroundColor: "var(--bg-elevated)",
@@ -2836,7 +2836,7 @@ function NoteEditorInner({
                 {rawMarkdownMode ? (
                   <div className="relative flex flex-col">
                     <div
-                      className="sticky top-0 z-30 mb-3 flex flex-col gap-2 py-1.5"
+                      className="sticky top-0 z-20 mb-3 flex flex-col gap-2 py-1.5"
                       style={{ backgroundColor: "var(--bg-canvas)" }}
                     >
                       <div

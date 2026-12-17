@@ -2204,7 +2204,7 @@ export function NotesWorkspace() {
         {/* Workspace top bar (hidden when editing a note so NoteEditor owns the single top bar) */}
         {!activeNote && (
           <header
-            className="theme-header no-print shrink-0 z-30 flex flex-col gap-2 border-b px-3 py-2 sm:px-6 sm:py-2.5"
+            className="theme-header no-print relative shrink-0 z-40 flex flex-col gap-2 border-b px-3 py-2 sm:px-6 sm:py-2.5"
             style={{
               backgroundColor: "var(--bg-canvas)",
               borderColor: "var(--border-subtle)",
@@ -2534,7 +2534,7 @@ export function NotesWorkspace() {
                   <div
                     role="menu"
                     aria-label="Workspace options"
-                    className="surface-pop theme-surface smooth-scroll-pane fixed inset-x-3 bottom-3 z-50 max-h-[78dvh] overflow-y-auto rounded-xl border p-2.5 sm:absolute sm:inset-auto sm:right-0 sm:top-[calc(100%+6px)] sm:z-40 sm:max-h-[82vh] sm:w-[264px] sm:max-w-[calc(100vw-24px)] sm:p-2"
+                    className="surface-pop theme-surface smooth-scroll-pane fixed inset-x-3 bottom-3 z-50 max-h-[78dvh] overflow-y-auto rounded-xl border p-2.5 sm:absolute sm:inset-auto sm:right-0 sm:top-[calc(100%+6px)] sm:z-50 sm:max-h-[82vh] sm:w-[264px] sm:max-w-[calc(100vw-24px)] sm:p-2"
                     style={{
                       borderColor: "var(--border-subtle)",
                       backgroundColor: "var(--bg-elevated)",

@@ -394,10 +394,25 @@ export function SketchCanvas({
 
     // Palm rejection: drop touch strokes when Pen Only is active, palm-sized contact, or stylus nearby
     if (e.pointerType === "touch") {
+      const bridge =
+        typeof window !== "undefined"
+          ? (window as unknown as {
+              PuggyAndroid?: {
+                getStylusElapsedMs?: () => number;
+                isStylusDown?: () => boolean;
+                isPalmActive?: () => boolean;
+              };
+            }).PuggyAndroid
+          : undefined;
       const palmBlob =
-        (typeof e.width === "number" && e.width > 30) ||
-        (typeof e.height === "number" && e.height > 30);
-      const recentPen = performance.now() - lastPenAtRef.current < 1400;
+        Boolean(bridge?.isPalmActive?.()) ||
+        (typeof e.width === "number" && e.width > 24) ||
+        (typeof e.height === "number" && e.height > 24);
+      const recentPen =
+        performance.now() - lastPenAtRef.current < 1000 ||
+        Boolean(bridge?.isStylusDown?.()) ||
+        (typeof bridge?.getStylusElapsedMs === "function" &&
+          bridge.getStylusElapsedMs() < 1000);
       if (penOnly || palmBlob || recentPen) {
         return;
       }

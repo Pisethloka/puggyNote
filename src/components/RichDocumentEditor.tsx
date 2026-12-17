@@ -1390,7 +1390,7 @@ export const RichDocumentEditor = forwardRef<
       <div
         ref={toolbarRef}
         data-stuck={toolbarStuck ? "true" : "false"}
-        className={`no-print static z-30 mb-3 flex flex-col transition-shadow duration-150 md:sticky md:top-0 ${
+        className={`no-print static z-20 mb-3 flex flex-col transition-shadow duration-150 md:sticky md:top-0 ${
           toolbarStuck ? "-mx-1 px-1" : ""
         }`}
         style={{

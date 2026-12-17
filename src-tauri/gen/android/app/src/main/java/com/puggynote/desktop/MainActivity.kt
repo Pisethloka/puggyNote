@@ -3,6 +3,8 @@ package com.puggynote.desktop
 import android.annotation.SuppressLint
 import android.graphics.Color
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -17,6 +19,87 @@ class MainActivity : TauriActivity() {
   override val handleBackNavigation: Boolean = false
   private var activeWebView: WebView? = null
 
+  @Volatile
+  private var lastStylusTimeMs: Long = 0L
+
+  @Volatile
+  private var stylusCurrentlyDown: Boolean = false
+
+  @Volatile
+  private var hardwarePalmActive: Boolean = false
+
+  @Volatile
+  private var lastPalmTimeMs: Long = 0L
+
+  private fun inspectMotionEvent(ev: MotionEvent) {
+    val action = ev.actionMasked
+    val upIdx = if (
+      action == MotionEvent.ACTION_UP ||
+      action == MotionEvent.ACTION_POINTER_UP ||
+      action == MotionEvent.ACTION_CANCEL
+    ) {
+      ev.actionIndex
+    } else {
+      -1
+    }
+    val density = resources.displayMetrics.density.coerceAtLeast(1f)
+    val now = SystemClock.uptimeMillis()
+
+    var sawStylus = false
+    var anyStylusDown = false
+    var nonStylusActive = 0
+    var palmDetected = false
+
+    val count = ev.pointerCount
+    for (i in 0 until count) {
+      val tool = ev.getToolType(i)
+      val isStylus = tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER
+      val isLifting = action == MotionEvent.ACTION_CANCEL || i == upIdx
+      if (isStylus) {
+        sawStylus = true
+        if (!isLifting) {
+          anyStylusDown = true
+        }
+      } else if (!isLifting) {
+        nonStylusActive += 1
+        // MotionEvent.TOOL_TYPE_PALM == 5 (API 33+)
+        val majorDp = ev.getTouchMajor(i) / density
+        val minorDp = ev.getTouchMinor(i) / density
+        if (tool == 5 || majorDp >= 25f || minorDp >= 20f) {
+          palmDetected = true
+        }
+      }
+    }
+
+    if (nonStylusActive >= 3) {
+      palmDetected = true
+    }
+
+    if (sawStylus) {
+      lastStylusTimeMs = now
+    }
+    if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+      stylusCurrentlyDown = false
+      hardwarePalmActive = false
+    } else {
+      stylusCurrentlyDown = anyStylusDown
+      hardwarePalmActive = palmDetected
+    }
+    if (palmDetected) {
+      lastPalmTimeMs = now
+    }
+  }
+
+  override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+    inspectMotionEvent(ev)
+    return super.dispatchTouchEvent(ev)
+  }
+
+  override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+    inspectMotionEvent(ev)
+    return super.dispatchGenericMotionEvent(ev)
+  }
+
   private inner class PuggyAndroidBridge {
     @JavascriptInterface
     fun setSystemBarStyle(bgHex: String, isLight: Boolean) {
@@ -30,6 +113,23 @@ class MainActivity : TauriActivity() {
         controller.isAppearanceLightStatusBars = isLight
         controller.isAppearanceLightNavigationBars = isLight
       }
+    }
+
+    @JavascriptInterface
+    fun getStylusElapsedMs(): Long {
+      val prev = lastStylusTimeMs
+      if (prev <= 0L) return 999_999L
+      return (SystemClock.uptimeMillis() - prev).coerceAtLeast(0L)
+    }
+
+    @JavascriptInterface
+    fun isStylusDown(): Boolean = stylusCurrentlyDown
+
+    @JavascriptInterface
+    fun isPalmActive(): Boolean {
+      if (hardwarePalmActive) return true
+      val lastPalm = lastPalmTimeMs
+      return lastPalm > 0L && (SystemClock.uptimeMillis() - lastPalm) < 350L
     }
   }
 

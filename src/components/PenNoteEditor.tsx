@@ -154,6 +154,23 @@ function getBrushColorCss(colorId: SketchColorId): string {
   return found ? `var(${found.cssVar}, ${found.fallback})` : "#1c1b1a";
 }
 
+interface AndroidPalmBridge {
+  getStylusElapsedMs?: () => number;
+  isStylusDown?: () => boolean;
+  isPalmActive?: () => boolean;
+}
+
+function getAndroidPalmBridge(): AndroidPalmBridge | null {
+  if (typeof window === "undefined") return null;
+  return (window as unknown as { PuggyAndroid?: AndroidPalmBridge }).PuggyAndroid ?? null;
+}
+
+const TOUCH_SCROLL_DEADZONE_PX = 14;
+const PINCH_PAN_DEADZONE_PX = 10;
+const PINCH_SCALE_DEADZONE_RATIO = 0.05;
+const STYLUS_PROTECT_MS = 1000;
+const GESTURE_ROLLBACK_MS = 450;
+
 export function PenNoteEditor({
   note,
   folders,
@@ -262,7 +279,11 @@ export function PenNoteEditor({
   const undoStackRef = useRef<SketchPage[][]>([]);
   const redoStackRef = useRef<SketchPage[][]>([]);
 
-  const activeStrokeRef = useRef<{ pageIndex: number; stroke: SketchStroke } | null>(null);
+  const activeStrokeRef = useRef<{
+    pageIndex: number;
+    stroke: SketchStroke;
+    startedByTouch?: boolean;
+  } | null>(null);
   const lassoPolygonRef = useRef<{ pageIndex: number; points: Array<[number, number]> } | null>(null);
   const selectionRef = useRef<LassoSelection | null>(null);
   const selectionDragRef = useRef<{
@@ -287,17 +308,47 @@ export function PenNoteEditor({
     moved: boolean;
   } | null>(null);
 
-  const pinchRef = useRef<{
-    active: boolean;
+  const activeStylusIdsRef = useRef<Set<number>>(new Set());
+  const activeTouchMapRef = useRef<
+    Map<
+      number,
+      {
+        id: number;
+        startX: number;
+        startY: number;
+        x: number;
+        y: number;
+        downAt: number;
+        palm: boolean;
+      }
+    >
+  >(new Map());
+  const touchGestureRef = useRef<{
+    mode: "scroll" | "pinch";
+    committed: boolean;
+    startZoom: number;
+    startPanX: number;
+    startScrollY: number;
+    startMidX: number;
+    startMidY: number;
+    startDist: number;
+    lastX: number;
+    lastY: number;
     lastMidX: number;
     lastMidY: number;
     lastDist: number;
-  }>({ active: false, lastMidX: 0, lastMidY: 0, lastDist: 0 });
+    startedAt: number;
+  } | null>(null);
+  const gestureRollbackRef = useRef<{
+    zoom: number;
+    panX: number;
+    scrollY: number;
+    startedAt: number;
+  } | null>(null);
 
   const touchStrokeStartedAtRef = useRef<number>(0);
   const lastPenSeenAtRef = useRef<number>(0);
   const manualTouchUnlockRef = useRef<boolean>(false);
-  const blockedTouchCountRef = useRef<number>(0);
   const rafDrawRef = useRef<number>(0);
   const scrollHideTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -931,103 +982,23 @@ export function PenNoteEditor({
     };
   }, [redrawCommittedLayer, redrawLiveLayer]);
 
-  // 2-Finger Pinch-to-Zoom & 2-Finger Smooth Pan
+  // Stop Android WebView / browser scrolling on touch while letting PointerEvents drive gestures cleanly
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
 
-    const getTouchMetrics = (touches: TouchList) => {
-      const a = touches[0];
-      const b = touches[1];
-      const midX = (a.clientX + b.clientX) / 2;
-      const midY = (a.clientY + b.clientY) / 2;
-      const dist = Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
-      return { midX, midY, dist };
-    };
-
-    const onTouchStart = (e: TouchEvent) => {
+    const preventTouchDefault = (e: TouchEvent) => {
       e.preventDefault();
-      if (e.touches.length >= 2) {
-        const m = getTouchMetrics(e.touches);
-        pinchRef.current = {
-          active: true,
-          lastMidX: m.midX,
-          lastMidY: m.midY,
-          lastDist: m.dist,
-        };
-        if (
-          activeStrokeRef.current &&
-          performance.now() - touchStrokeStartedAtRef.current < 240
-        ) {
-          activeStrokeRef.current = null;
-          activePointerIdRef.current = null;
-          redrawLiveLayer();
-        }
-      }
     };
 
-    const onTouchMove = (e: TouchEvent) => {
-      e.preventDefault();
-      if (e.touches.length >= 2) {
-        const m = getTouchMetrics(e.touches);
-        if (!pinchRef.current.active) {
-          pinchRef.current = {
-            active: true,
-            lastMidX: m.midX,
-            lastMidY: m.midY,
-            lastDist: m.dist,
-          };
-          return;
-        }
-        const rect = stage.getBoundingClientRect();
-        const oldZoom = zoomRef.current;
-        const ratio =
-          pinchRef.current.lastDist > 24 && m.dist > 24
-            ? m.dist / pinchRef.current.lastDist
-            : 1;
-        const nextZoom = Math.max(1, Math.min(3, oldZoom * ratio));
-        const dxMid = m.midX - pinchRef.current.lastMidX;
-        const dyMid = m.midY - pinchRef.current.lastMidY;
-
-        const oldMetrics = getScaleAndPan(oldZoom);
-        const anchorStageX = pinchRef.current.lastMidX - rect.left;
-        const anchorStageY = pinchRef.current.lastMidY - rect.top;
-        const docX = (anchorStageX - oldMetrics.panX) / oldMetrics.effectiveScale;
-        const docY = (anchorStageY + oldMetrics.scrollY) / oldMetrics.effectiveScale;
-
-        const nextFitScale = Math.max(0.24, (stageSizeRef.current.w - 24) / baseWidth);
-        const nextScale = nextFitScale * nextZoom;
-        const nextPanX = m.midX - rect.left - docX * nextScale + dxMid * 0.2;
-        const nextScrollY = docY * nextScale - (m.midY - rect.top) - dyMid * 0.2;
-
-        pinchRef.current = {
-          active: true,
-          lastMidX: m.midX,
-          lastMidY: m.midY,
-          lastDist: m.dist,
-        };
-        applyViewportTransform(nextZoom, nextPanX, nextScrollY);
-      }
-    };
-
-    const onTouchEnd = (e: TouchEvent) => {
-      if (e.touches.length < 2) {
-        pinchRef.current.active = false;
-      }
-    };
-
-    stage.addEventListener("touchstart", onTouchStart, { passive: false });
-    stage.addEventListener("touchmove", onTouchMove, { passive: false });
-    stage.addEventListener("touchend", onTouchEnd, { passive: true });
-    stage.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    stage.addEventListener("touchstart", preventTouchDefault, { passive: false });
+    stage.addEventListener("touchmove", preventTouchDefault, { passive: false });
 
     return () => {
-      stage.removeEventListener("touchstart", onTouchStart);
-      stage.removeEventListener("touchmove", onTouchMove);
-      stage.removeEventListener("touchend", onTouchEnd);
-      stage.removeEventListener("touchcancel", onTouchEnd);
+      stage.removeEventListener("touchstart", preventTouchDefault);
+      stage.removeEventListener("touchmove", preventTouchDefault);
     };
-  }, [applyViewportTransform, baseWidth, getScaleAndPan, redrawLiveLayer]);
+  }, []);
 
   useEffect(() => {
     if (!openPopover && !noteMenuOpen) return;
@@ -1484,12 +1455,77 @@ export function PenNoteEditor({
     }
   };
 
+  const isPalmContact = (e: PointerEvent | React.PointerEvent): boolean => {
+    const bridge = getAndroidPalmBridge();
+    if (bridge?.isPalmActive?.()) return true;
+    return (
+      (typeof e.width === "number" && e.width > 24) ||
+      (typeof e.height === "number" && e.height > 24)
+    );
+  };
+
+  const isStylusProtecting = (now: number): boolean => {
+    if (activeStylusIdsRef.current.size > 0) return true;
+    if (now - lastPenSeenAtRef.current < STYLUS_PROTECT_MS) return true;
+    const bridge = getAndroidPalmBridge();
+    if (bridge?.isStylusDown?.()) return true;
+    if (typeof bridge?.getStylusElapsedMs === "function") {
+      return bridge.getStylusElapsedMs() < STYLUS_PROTECT_MS;
+    }
+    return false;
+  };
+
+  const rollbackRecentGestureIfNeeded = (now: number) => {
+    const rb = gestureRollbackRef.current;
+    if (rb && now - rb.startedAt < GESTURE_ROLLBACK_MS) {
+      gestureRollbackRef.current = null;
+      applyViewportTransform(rb.zoom, rb.panX, rb.scrollY);
+    } else {
+      gestureRollbackRef.current = null;
+    }
+  };
+
+  const markActiveTouchesAsPalm = (now: number) => {
+    for (const entry of activeTouchMapRef.current.values()) {
+      entry.palm = true;
+    }
+    touchGestureRef.current = null;
+    if (activeStrokeRef.current?.startedByTouch) {
+      activeStrokeRef.current = null;
+      activePointerIdRef.current = null;
+      redrawLiveLayer();
+    }
+    rollbackRecentGestureIfNeeded(now);
+  };
+
+  const notifyStylusActivity = (now: number, pointerId: number, isDown: boolean) => {
+    lastPenSeenAtRef.current = now;
+    if (isDown) {
+      activeStylusIdsRef.current.add(pointerId);
+    } else {
+      activeStylusIdsRef.current.delete(pointerId);
+    }
+    if (!penOnly && !manualTouchUnlockRef.current) {
+      setPenOnly(true);
+    }
+    touchGestureRef.current = null;
+    handPanPointerRef.current = null;
+    for (const entry of activeTouchMapRef.current.values()) {
+      entry.palm = true;
+    }
+    if (activeStrokeRef.current?.startedByTouch) {
+      activeStrokeRef.current = null;
+      activePointerIdRef.current = null;
+      redrawLiveLayer();
+    }
+    rollbackRecentGestureIfNeeded(now);
+  };
+
   const handlePointerEnterOrHover = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (e.pointerType === "pen") {
-      lastPenSeenAtRef.current = performance.now();
-      if (!penOnly && !manualTouchUnlockRef.current) {
-        setPenOnly(true);
-      }
+    const isStylus =
+      e.pointerType === "pen" || (e.pointerType as string) === "eraser";
+    if (isStylus) {
+      notifyStylusActivity(performance.now(), e.pointerId, e.buttons !== 0);
     }
   };
 
@@ -1497,19 +1533,17 @@ export function PenNoteEditor({
     if (openPopover) setOpenPopover(null);
     if (noteMenuOpen) setNoteMenuOpen(false);
 
+    const now = performance.now();
     const isPen = e.pointerType === "pen";
     const isHardwareEraser =
       (e.pointerType as string) === "eraser" || (isPen && (e.buttons & 32) !== 0);
 
-    if (isPen) {
-      lastPenSeenAtRef.current = performance.now();
-      if (!penOnly && !manualTouchUnlockRef.current) {
-        setPenOnly(true);
-      }
+    if (isPen || isHardwareEraser) {
+      notifyStylusActivity(now, e.pointerId, true);
     }
 
-    // Hand tool pan for touch/mouse (stylus continues drawing!)
-    if (tool === "hand" && !isPen && !isHardwareEraser) {
+    // Mouse Hand tool pan (stylus still writes cleanly!)
+    if (tool === "hand" && e.pointerType === "mouse") {
       e.preventDefault();
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -1527,31 +1561,103 @@ export function PenNoteEditor({
       return;
     }
 
-    // Multi-layered palm rejection
+    // Samsung Notes-grade silent palm rejection + pointer-driven touch gestures
     if (e.pointerType === "touch") {
-      if (pinchRef.current.active) return;
+      const palm = isPalmContact(e) || isStylusProtecting(now);
+      activeTouchMapRef.current.set(e.pointerId, {
+        id: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        x: e.clientX,
+        y: e.clientY,
+        downAt: now,
+        palm,
+      });
 
-      const palmBlob =
-        (typeof e.width === "number" && e.width > 30) ||
-        (typeof e.height === "number" && e.height > 30);
-      const recentPenProximity = performance.now() - lastPenSeenAtRef.current < 1400;
-
-      if (penOnly || palmBlob || recentPenProximity) {
-        if (penOnly && !palmBlob) {
-          blockedTouchCountRef.current += 1;
-          if (blockedTouchCountRef.current >= 2) {
-            blockedTouchCountRef.current = 0;
-            showToast(
-              "Palm lock is on. Use 2 fingers to zoom/pan, or tap the palm button to draw with touch.",
-              2600
-            );
-          }
-        }
+      if (palm || activeTouchMapRef.current.size >= 3) {
+        markActiveTouchesAsPalm(now);
         return;
       }
-      touchStrokeStartedAtRef.current = performance.now();
-    } else {
-      blockedTouchCountRef.current = 0;
+
+      const contacts = Array.from(activeTouchMapRef.current.values());
+      if (contacts.some((c) => c.palm)) {
+        markActiveTouchesAsPalm(now);
+        return;
+      }
+
+      if (contacts.length === 2) {
+        const [a, b] = contacts;
+        if (Math.abs(a.downAt - b.downAt) > 500) {
+          markActiveTouchesAsPalm(now);
+          return;
+        }
+        // Cancel an accidental brief 1-finger touch stroke if 2nd finger lands fast
+        if (
+          activeStrokeRef.current?.startedByTouch &&
+          now - touchStrokeStartedAtRef.current < 240
+        ) {
+          activeStrokeRef.current = null;
+          activePointerIdRef.current = null;
+          redrawLiveLayer();
+        }
+        const midX = (a.x + b.x) / 2;
+        const midY = (a.y + b.y) / 2;
+        const dist = Math.hypot(b.x - a.x, b.y - a.y);
+        if (!gestureRollbackRef.current) {
+          gestureRollbackRef.current = {
+            zoom: zoomRef.current,
+            panX: panXRef.current,
+            scrollY: scrollYRef.current,
+            startedAt: now,
+          };
+        }
+        touchGestureRef.current = {
+          mode: "pinch",
+          committed: false,
+          startZoom: zoomRef.current,
+          startPanX: panXRef.current,
+          startScrollY: scrollYRef.current,
+          startMidX: midX,
+          startMidY: midY,
+          startDist: Math.max(1, dist),
+          lastX: midX,
+          lastY: midY,
+          lastMidX: midX,
+          lastMidY: midY,
+          lastDist: Math.max(1, dist),
+          startedAt: now,
+        };
+        return;
+      }
+
+      if (penOnly || tool === "hand") {
+        // 1 clean non-palm fingertip scrolls/pans smoothly after 14px deadzone
+        gestureRollbackRef.current = {
+          zoom: zoomRef.current,
+          panX: panXRef.current,
+          scrollY: scrollYRef.current,
+          startedAt: now,
+        };
+        touchGestureRef.current = {
+          mode: "scroll",
+          committed: false,
+          startZoom: zoomRef.current,
+          startPanX: panXRef.current,
+          startScrollY: scrollYRef.current,
+          startMidX: e.clientX,
+          startMidY: e.clientY,
+          startDist: 1,
+          lastX: e.clientX,
+          lastY: e.clientY,
+          lastMidX: e.clientX,
+          lastMidY: e.clientY,
+          lastDist: 1,
+          startedAt: now,
+        };
+        return;
+      }
+
+      touchStrokeStartedAtRef.current = now;
     }
 
     if (e.button !== 0 && !isHardwareEraser && !isPen) return;
@@ -1659,7 +1765,11 @@ export function PenNoteEditor({
         : {}),
     };
 
-    activeStrokeRef.current = { pageIndex: hit.pageIndex, stroke };
+    activeStrokeRef.current = {
+      pageIndex: hit.pageIndex,
+      stroke,
+      startedByTouch: e.pointerType === "touch",
+    };
     if (activeTool === "pen" || activeTool === "hl") {
       scheduleShapeHoldCheck(hit.x, hit.y);
     }
@@ -1667,8 +1777,9 @@ export function PenNoteEditor({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (e.pointerType === "pen") {
-      lastPenSeenAtRef.current = performance.now();
+    const now = performance.now();
+    if (e.pointerType === "pen" || (e.pointerType as string) === "eraser") {
+      notifyStylusActivity(now, e.pointerId, e.buttons !== 0);
     }
 
     if (handPanPointerRef.current && handPanPointerRef.current.pointerId === e.pointerId) {
@@ -1695,8 +1806,110 @@ export function PenNoteEditor({
       return;
     }
 
+    if (e.pointerType === "touch") {
+      const entry = activeTouchMapRef.current.get(e.pointerId);
+      if (entry) {
+        entry.x = e.clientX;
+        entry.y = e.clientY;
+        if (isPalmContact(e)) entry.palm = true;
+      }
+
+      if (isStylusProtecting(now) || activeTouchMapRef.current.size >= 3) {
+        markActiveTouchesAsPalm(now);
+        return;
+      }
+      for (const c of activeTouchMapRef.current.values()) {
+        if (c.palm) {
+          markActiveTouchesAsPalm(now);
+          return;
+        }
+      }
+
+      const gesture = touchGestureRef.current;
+      if (gesture) {
+        e.preventDefault();
+        if (gesture.mode === "pinch" && activeTouchMapRef.current.size === 2) {
+          const [a, b] = Array.from(activeTouchMapRef.current.values());
+          const midX = (a.x + b.x) / 2;
+          const midY = (a.y + b.y) / 2;
+          const dist = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+          if (!gesture.committed) {
+            const movedMid = Math.hypot(
+              midX - gesture.startMidX,
+              midY - gesture.startMidY
+            );
+            const scaleDelta = Math.abs(dist - gesture.startDist) / gesture.startDist;
+            if (
+              movedMid < PINCH_PAN_DEADZONE_PX &&
+              scaleDelta < PINCH_SCALE_DEADZONE_RATIO
+            ) {
+              return;
+            }
+            gesture.committed = true;
+            gesture.lastMidX = midX;
+            gesture.lastMidY = midY;
+            gesture.lastDist = dist;
+            return;
+          }
+
+          const stage = stageRef.current;
+          if (!stage) return;
+          const rect = stage.getBoundingClientRect();
+          const oldZoom = zoomRef.current;
+          const ratio =
+            gesture.lastDist > 24 && dist > 24 ? dist / gesture.lastDist : 1;
+          const nextZoom = Math.max(1, Math.min(3, oldZoom * ratio));
+          const dxMid = midX - gesture.lastMidX;
+          const dyMid = midY - gesture.lastMidY;
+
+          const oldMetrics = getScaleAndPan(oldZoom);
+          const anchorStageX = gesture.lastMidX - rect.left;
+          const anchorStageY = gesture.lastMidY - rect.top;
+          const docX = (anchorStageX - oldMetrics.panX) / oldMetrics.effectiveScale;
+          const docY = (anchorStageY + oldMetrics.scrollY) / oldMetrics.effectiveScale;
+
+          const nextFitScale = Math.max(0.24, (stageSizeRef.current.w - 24) / baseWidth);
+          const nextScale = nextFitScale * nextZoom;
+          const nextPanX = midX - rect.left - docX * nextScale + dxMid * 0.2;
+          const nextScrollY = docY * nextScale - (midY - rect.top) - dyMid * 0.2;
+
+          gesture.lastMidX = midX;
+          gesture.lastMidY = midY;
+          gesture.lastDist = dist;
+          applyViewportTransform(nextZoom, nextPanX, nextScrollY);
+          return;
+        }
+
+        if (gesture.mode === "scroll" && activeTouchMapRef.current.size === 1) {
+          if (!gesture.committed) {
+            if (
+              Math.hypot(e.clientX - gesture.startMidX, e.clientY - gesture.startMidY) <
+              TOUCH_SCROLL_DEADZONE_PX
+            ) {
+              return;
+            }
+            gesture.committed = true;
+            gesture.lastX = e.clientX;
+            gesture.lastY = e.clientY;
+            return;
+          }
+          const dx = e.clientX - gesture.lastX;
+          const dy = e.clientY - gesture.lastY;
+          gesture.lastX = e.clientX;
+          gesture.lastY = e.clientY;
+          if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5) {
+            applyViewportTransform(
+              zoomRef.current,
+              panXRef.current + dx,
+              scrollYRef.current - dy
+            );
+          }
+          return;
+        }
+      }
+    }
+
     if (activePointerIdRef.current !== e.pointerId) return;
-    if (e.pointerType === "touch" && pinchRef.current.active) return;
 
     const selDrag = selectionDragRef.current;
     if (selDrag && selectionRef.current) {
@@ -1807,6 +2020,45 @@ export function PenNoteEditor({
   };
 
   const finishPointerStroke = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === "pen" || (e.pointerType as string) === "eraser") {
+      activeStylusIdsRef.current.delete(e.pointerId);
+      lastPenSeenAtRef.current = performance.now();
+    }
+
+    if (e.pointerType === "touch") {
+      const removed = activeTouchMapRef.current.get(e.pointerId);
+      activeTouchMapRef.current.delete(e.pointerId);
+      const gesture = touchGestureRef.current;
+      if (gesture && !gesture.committed && removed && !removed.palm && tool === "hand" && audioMemosRef.current.length > 0) {
+        const hit = clientToPagePoint(e.clientX, e.clientY);
+        if (hit) {
+          const page = pagesRef.current[hit.pageIndex];
+          const tapped = page?.strokes.find(
+            (st) =>
+              st.aid &&
+              typeof st.at === "number" &&
+              hitTestStroke(hit.x, hit.y, st, 18)
+          );
+          if (tapped && tapped.aid && typeof tapped.at === "number") {
+            setVoiceBarVisible(true);
+            setActiveAudioId(tapped.aid);
+            setSeekRequest({
+              memoId: tapped.aid,
+              ms: tapped.at,
+              seq: Date.now(),
+            });
+            showToast("Jumped to voice memo timestamp", 1600);
+          }
+        }
+      }
+      if (activeTouchMapRef.current.size < 2 && gesture?.mode === "pinch") {
+        touchGestureRef.current = null;
+      }
+      if (activeTouchMapRef.current.size === 0) {
+        touchGestureRef.current = null;
+      }
+    }
+
     if (shapeHoldTimerRef.current !== null) {
       window.clearTimeout(shapeHoldTimerRef.current);
       shapeHoldTimerRef.current = null;
@@ -1975,7 +2227,7 @@ export function PenNoteEditor({
     >
       {/* Compact Pen Note Header */}
       <header
-        className="flex min-h-[52px] shrink-0 items-center gap-1.5 border-b px-2 py-1 sm:gap-2 sm:px-4"
+        className="relative z-40 flex min-h-[52px] shrink-0 items-center gap-1.5 border-b px-2 py-1 sm:gap-2 sm:px-4"
         style={{
           borderColor: "var(--border-subtle)",
           backgroundColor: "var(--bg-chrome)",
@@ -2088,7 +2340,7 @@ export function PenNoteEditor({
               <div
                 role="menu"
                 aria-label="Pen note options"
-                className="surface-pop theme-surface smooth-scroll-pane fixed inset-x-3 bottom-3 z-50 max-h-[78dvh] overflow-y-auto rounded-xl border p-2 sm:absolute sm:inset-auto sm:right-0 sm:top-[calc(100%+6px)] sm:z-40 sm:w-[256px] sm:p-1.5"
+                className="surface-pop theme-surface smooth-scroll-pane fixed inset-x-3 bottom-3 z-50 max-h-[78dvh] overflow-y-auto rounded-xl border p-2 sm:absolute sm:inset-auto sm:right-0 sm:top-[calc(100%+6px)] sm:z-50 sm:w-[256px] sm:p-1.5"
                 style={{
                   borderColor: "var(--border-subtle)",
                   backgroundColor: "var(--bg-elevated)",
@@ -2307,7 +2559,7 @@ export function PenNoteEditor({
       <div
         role="toolbar"
         aria-label="Pen tools"
-        className="no-scrollbar flex h-12 shrink-0 flex-nowrap items-center gap-1 overflow-x-auto border-b px-2 sm:px-3"
+        className="no-scrollbar relative z-30 flex h-12 shrink-0 flex-nowrap items-center gap-1 overflow-x-auto border-b px-2 sm:px-3"
         style={{
           backgroundColor: "var(--bg-chrome)",
           borderColor: "var(--border-subtle)",
@@ -2552,7 +2804,9 @@ export function PenNoteEditor({
             setPenOnly(next);
             manualTouchUnlockRef.current = !next;
             showToast(
-              next ? "Palm lock ON: Stylus writes, 2 fingers zoom & pan" : "Touch + Pen enabled"
+              next
+                ? "Palm lock ON: Stylus writes, 1 finger scrolls, 2 fingers zoom"
+                : "Touch + Pen enabled"
             );
           }}
           aria-label={penOnly ? "Palm lock active" : "Touch drawing enabled"}
