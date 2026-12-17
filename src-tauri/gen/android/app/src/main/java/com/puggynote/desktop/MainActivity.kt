@@ -2,6 +2,7 @@ package com.puggynote.desktop
 
 import android.annotation.SuppressLint
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -131,6 +132,10 @@ class MainActivity : TauriActivity() {
       val lastPalm = lastPalmTimeMs
       return lastPalm > 0L && (SystemClock.uptimeMillis() - lastPalm) < 350L
     }
+
+    @JavascriptInterface
+    fun isInMultiWindow(): Boolean =
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInMultiWindowMode
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -177,10 +182,29 @@ class MainActivity : TauriActivity() {
     )
   }
 
+  override fun onPause() {
+    super.onPause()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInMultiWindowMode) {
+      activeWebView?.let { wv ->
+        wv.onResume()
+        wv.resumeTimers()
+      }
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    activeWebView?.let { wv ->
+      wv.onResume()
+      wv.resumeTimers()
+    }
+  }
+
   @SuppressLint("JavascriptInterface")
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     activeWebView = webView
+    webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
     webView.addJavascriptInterface(PuggyAndroidBridge(), "PuggyAndroid")
   }
 }

@@ -1,0 +1,451 @@
+"use client";
+
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import type { NoteItem } from "@/types/notes";
+import {
+  SKETCH_COLORS,
+  extractPenNoteSvgPreview,
+  isPenNoteContent,
+} from "@/lib/sketch";
+import {
+  CloseGlyph,
+  FloatWindowGlyph,
+  LockGlyph,
+  UploadGlyph,
+} from "@/components/icons/UiGlyphs";
+
+interface FloatingReferenceWindowProps {
+  open: boolean;
+  allNotes: NoteItem[];
+  currentNoteId: string;
+  onClose: () => void;
+}
+
+const OPACITY_STEPS = [1, 0.85, 0.65] as const;
+
+export function FloatingReferenceWindow({
+  open,
+  allNotes,
+  currentNoteId,
+  onClose,
+}: FloatingReferenceWindowProps) {
+  const candidates = useMemo(
+    () =>
+      allNotes.filter(
+        (n) =>
+          n.id !== currentNoteId &&
+          !n.deletedAt &&
+          !n.isLocked &&
+          n.inheritedLockFolderId === null
+      ),
+    [allNotes, currentNoteId]
+  );
+
+  const [selectedNoteId, setSelectedNoteId] = useState<string>(() => candidates[0]?.id ?? "");
+  const [localMedia, setLocalMedia] = useState<{
+    name: string;
+    url: string;
+    isPdf: boolean;
+  } | null>(null);
+  const [collapsed, setCollapsed] = useState(false);
+  const [opacityIdx, setOpacityIdx] = useState(0);
+  const [bounds, setBounds] = useState(() => {
+    const w = typeof window !== "undefined" ? Math.min(360, Math.round(window.innerWidth * 0.44)) : 340;
+    const h = 280;
+    const x =
+      typeof window !== "undefined"
+        ? Math.max(12, window.innerWidth - w - 16)
+        : 24;
+    return { x, y: 112, w: Math.max(250, w), h };
+  });
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dragRef = useRef<{
+    mode: "move" | "resize";
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    origW: number;
+    origH: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const clampBounds = () => {
+      if (typeof window === "undefined") return;
+      const winW = window.innerWidth;
+      const winH = window.innerHeight;
+      setBounds((prev) => {
+        const w = Math.max(240, Math.min(prev.w, winW - 16));
+        const h = Math.max(180, Math.min(prev.h, winH - 72));
+        const x = Math.max(8, Math.min(winW - w - 8, prev.x));
+        const y = Math.max(56, Math.min(winH - h - 8, prev.y));
+        if (x === prev.x && y === prev.y && w === prev.w && h === prev.h) {
+          return prev;
+        }
+        return { x, y, w, h };
+      });
+    };
+    window.addEventListener("resize", clampBounds);
+    return () => window.removeEventListener("resize", clampBounds);
+  }, []);
+
+  if (!open) return null;
+
+  const activeNote =
+    candidates.find((n) => n.id === selectedNoteId) ?? candidates[0] ?? null;
+  const penPreview =
+    !localMedia && activeNote && isPenNoteContent(activeNote.content)
+      ? extractPenNoteSvgPreview(activeNote.content, 80)
+      : null;
+  const textPreview =
+    !localMedia && activeNote && !penPreview
+      ? activeNote.content
+          .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+          .replace(/File:\[[^\]]*\]\([^)]*\)/g, "")
+          .replace(/\{color:[a-z]+\}([\s\S]*?)\{\/color\}/gi, "$1")
+          .replace(/\[\[([^\]]+)\]\]/g, "$1")
+          .slice(0, 3200)
+          .trim()
+      : "";
+
+  const headerTitle = localMedia
+    ? localMedia.name
+    : activeNote?.title || "Reference";
+
+  const opacity = OPACITY_STEPS[opacityIdx] ?? 1;
+
+  const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (target.closest("button, select, input")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture error
+    }
+    dragRef.current = {
+      mode: "move",
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: bounds.x,
+      origY: bounds.y,
+      origW: bounds.w,
+      origH: bounds.h,
+    };
+  };
+
+  const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture error
+    }
+    dragRef.current = {
+      mode: "resize",
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: bounds.x,
+      origY: bounds.y,
+      origW: bounds.w,
+      origH: bounds.h,
+    };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    const winW = typeof window !== "undefined" ? window.innerWidth : 1024;
+    const winH = typeof window !== "undefined" ? window.innerHeight : 768;
+
+    if (d.mode === "move") {
+      const boxW = collapsed ? 180 : d.origW;
+      const boxH = collapsed ? 44 : d.origH;
+      const nextX = Math.max(8, Math.min(winW - boxW - 8, d.origX + dx));
+      const nextY = Math.max(56, Math.min(winH - boxH - 8, d.origY + dy));
+      setBounds((prev) => ({ ...prev, x: nextX, y: nextY }));
+    } else {
+      const maxW = Math.min(Math.round(winW * 0.85), 620);
+      const maxH = Math.min(Math.round(winH * 0.72), 560);
+      const nextW = Math.max(240, Math.min(maxW, d.origW + dx));
+      const nextH = Math.max(180, Math.min(maxH, d.origH + dy));
+      setBounds((prev) => ({ ...prev, w: nextW, h: nextH }));
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragRef.current && dragRef.current.pointerId === e.pointerId) {
+      dragRef.current = null;
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore release error
+      }
+    }
+  };
+
+  if (collapsed) {
+    return (
+      <div
+        role="region"
+        aria-label="Collapsed reference window"
+        onPointerDown={handleHeaderPointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onTouchStart={(e) => e.stopPropagation()}
+        className="fixed z-40 flex h-11 cursor-grab items-center gap-2 rounded-full border px-3 shadow-xl select-none active:cursor-grabbing"
+        style={{
+          left: `${bounds.x}px`,
+          top: `${bounds.y}px`,
+          maxWidth: "220px",
+          touchAction: "none",
+          backgroundColor: "var(--bg-elevated)",
+          borderColor: "var(--accent)",
+          color: "var(--text-primary)",
+          opacity,
+        }}
+      >
+        <FloatWindowGlyph size={14} className="shrink-0 text-[var(--accent)]" />
+        <button
+          type="button"
+          onClick={() => setCollapsed(false)}
+          className="min-w-0 flex-1 truncate text-left text-xs font-semibold"
+          title="Expand floating reference"
+        >
+          {headerTitle}
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close floating reference"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full hover:bg-[var(--surface-hover)]"
+        >
+          <CloseGlyph size={12} />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <section
+      role="region"
+      aria-label="Floating Reference Window"
+      onPointerDown={(e) => e.stopPropagation()}
+      onTouchStart={(e) => e.stopPropagation()}
+      className="surface-pop fixed z-40 flex flex-col overflow-hidden rounded-2xl border shadow-2xl"
+      style={{
+        left: `${bounds.x}px`,
+        top: `${bounds.y}px`,
+        width: `${bounds.w}px`,
+        height: `${bounds.h}px`,
+        backgroundColor: "var(--bg-elevated)",
+        borderColor: "var(--border-subtle)",
+        color: "var(--text-primary)",
+        opacity,
+      }}
+    >
+      {/* Draggable header bar */}
+      <div
+        onPointerDown={handleHeaderPointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        className="flex min-h-[44px] shrink-0 cursor-grab items-center gap-1.5 border-b px-2.5 py-1 select-none active:cursor-grabbing"
+        style={{
+          touchAction: "none",
+          backgroundColor: "var(--bg-chrome)",
+          borderColor: "var(--border-subtle)",
+        }}
+      >
+        <FloatWindowGlyph size={14} className="shrink-0 text-[var(--accent)]" />
+
+        <select
+          aria-label="Reference note selector"
+          value={localMedia ? "__file__" : activeNote?.id ?? ""}
+          onChange={(e) => {
+            const val = e.target.value;
+            if (val === "__file__") return;
+            if (localMedia) {
+              URL.revokeObjectURL(localMedia.url);
+              setLocalMedia(null);
+            }
+            setSelectedNoteId(val);
+          }}
+          className="h-8 min-w-0 flex-1 rounded-md border px-1.5 text-xs font-medium outline-none"
+          style={{
+            backgroundColor: "var(--bg-canvas)",
+            borderColor: "var(--border-subtle)",
+            color: "var(--text-primary)",
+          }}
+        >
+          {localMedia && <option value="__file__">File: {localMedia.name}</option>}
+          {candidates.length === 0 ? (
+            <option value="">No unlocked notes</option>
+          ) : (
+            candidates.map((n) => (
+              <option key={n.id} value={n.id}>
+                {n.title}
+              </option>
+            ))
+          )}
+        </select>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*,application/pdf,.pdf"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (!f) return;
+            if (localMedia) URL.revokeObjectURL(localMedia.url);
+            const url = URL.createObjectURL(f);
+            setLocalMedia({
+              name: f.name,
+              url,
+              isPdf: f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf"),
+            });
+          }}
+        />
+
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          aria-label="Open reference image or PDF"
+          title="Open image or PDF"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border hover:bg-[var(--surface-hover)]"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <UploadGlyph size={13} />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setOpacityIdx((prev) => (prev + 1) % OPACITY_STEPS.length)}
+          aria-label="Cycle window opacity"
+          title="Window opacity"
+          className="flex h-8 shrink-0 items-center justify-center rounded-md border px-1.5 text-[10.5px] font-semibold tabular-nums hover:bg-[var(--surface-hover)]"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          {Math.round(opacity * 100)}%
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setCollapsed(true)}
+          aria-label="Minimize reference window"
+          title="Minimize to pill"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border text-xs font-bold hover:bg-[var(--surface-hover)]"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          _
+        </button>
+
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close floating reference"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]"
+        >
+          <CloseGlyph size={14} />
+        </button>
+      </div>
+
+      {/* Scrollable content preview */}
+      <div className="min-h-0 flex-1 overflow-y-auto p-3 text-xs leading-relaxed">
+        {localMedia ? (
+          localMedia.isPdf ? (
+            <iframe
+              src={localMedia.url}
+              title={localMedia.name}
+              className="h-full w-full rounded-md border-0 bg-white"
+            />
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={localMedia.url}
+              alt={localMedia.name}
+              className="h-auto w-full rounded-md object-contain"
+            />
+          )
+        ) : !activeNote ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2 text-center" style={{ color: "var(--text-secondary)" }}>
+            <LockGlyph size={18} className="text-[var(--accent)]" />
+            <p>Select a note or upload a formula image/PDF to pin it here while writing.</p>
+          </div>
+        ) : penPreview ? (
+          <div
+            className="relative w-full overflow-hidden rounded-lg border"
+            style={{
+              borderColor: "var(--border-subtle)",
+              backgroundColor: penPreview.pdfBgAttId ? "#ffffff" : "var(--bg-canvas)",
+            }}
+          >
+            {penPreview.pdfBgAttId && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={`/api/attachments/${penPreview.pdfBgAttId}`}
+                alt=""
+                className="w-full object-contain"
+              />
+            )}
+            <svg
+              viewBox={`0 0 ${penPreview.width} ${penPreview.height}`}
+              className="h-auto w-full"
+            >
+              {penPreview.paths.map((p, idx) => {
+                const cm = SKETCH_COLORS.find((c) => c.id === p.color) ?? SKETCH_COLORS[0];
+                return (
+                  <path
+                    key={idx}
+                    d={p.d}
+                    fill="none"
+                    stroke={`var(${cm.cssVar}, ${cm.fallback})`}
+                    strokeWidth={Math.max(3, p.width)}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    opacity={p.isHighlighter ? 0.35 : 0.95}
+                  />
+                );
+              })}
+            </svg>
+          </div>
+        ) : (
+          <div className="whitespace-pre-wrap break-words text-[12.5px] leading-relaxed">
+            {textPreview || "Empty note."}
+          </div>
+        )}
+      </div>
+
+      {/* Bottom-right resize handle */}
+      <div
+        role="separator"
+        aria-label="Resize reference window"
+        onPointerDown={handleResizePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        className="absolute right-0 bottom-0 h-6 w-6 cursor-nwse-resize select-none"
+        style={{ touchAction: "none" }}
+      >
+        <svg viewBox="0 0 16 16" className="h-full w-full opacity-55" aria-hidden="true">
+          <path d="M5 13L13 5M9 13L13 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      </div>
+    </section>
+  );
+}

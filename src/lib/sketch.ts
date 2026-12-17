@@ -870,6 +870,70 @@ export function renderStrokeToCanvas(
   ctx.restore();
 }
 
+/**
+ * Draws only newly added points [fromIndex..end] for opaque pen strokes
+ * in O(1) time during active stylus movement without clearing the live layer.
+ */
+export function renderStrokeSegment(
+  ctx: CanvasRenderingContext2D,
+  stroke: SketchStroke,
+  fromIndex: number,
+  resolvedColor: string
+): void {
+  const pts = stroke.p;
+  if (pts.length === 0 || stroke.t === "hl") return;
+  const start = Math.max(1, fromIndex);
+  if (start >= pts.length) return;
+
+  ctx.save();
+  ctx.strokeStyle = resolvedColor;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  const brush = stroke.b ?? "ballpoint";
+
+  for (let i = start; i < pts.length; i += 1) {
+    const prev = pts[i - 1];
+    const cur = pts[i];
+    const pressure = cur[2] > 0 ? cur[2] : 0.5;
+    let p0x = prev[0];
+    let p0y = prev[1];
+    if (i >= 2) {
+      const pp = pts[i - 2];
+      p0x = (pp[0] + prev[0]) / 2;
+      p0y = (pp[1] + prev[1]) / 2;
+    }
+    const midX = (prev[0] + cur[0]) / 2;
+    const midY = (prev[1] + cur[1]) / 2;
+
+    if (brush === "pencil") {
+      const w = Math.max(0.8, stroke.s * (0.55 + pressure * 0.65));
+      ctx.globalAlpha = Math.min(0.92, 0.36 + pressure * 0.48);
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(p0x, p0y);
+      ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
+      ctx.stroke();
+    } else if (brush === "fountain") {
+      const angle = Math.atan2(cur[1] - prev[1], cur[0] - prev[0]);
+      const nibFactor = 0.45 + 0.55 * Math.abs(Math.sin(angle - Math.PI / 4));
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = Math.max(0.85, stroke.s * (0.45 + pressure * 1.15) * nibFactor);
+      ctx.beginPath();
+      ctx.moveTo(p0x, p0y);
+      ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
+      ctx.stroke();
+    } else {
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = Math.max(0.9, stroke.s * (0.55 + pressure * 0.85));
+      ctx.beginPath();
+      ctx.moveTo(p0x, p0y);
+      ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 export interface StrokeBounds {
   minX: number;
   minY: number;

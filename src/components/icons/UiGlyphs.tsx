@@ -985,3 +985,13 @@ export function WifiSyncGlyph({ size = 15, className = "" }: GlyphProps) {
     </svg>
   );
 }
+
+export function FloatWindowGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <rect x="2.2" y="3.2" width="13.6" height="11.6" rx="2" stroke="currentColor" strokeWidth="1.35" />
+      <rect x="7.8" y="7.5" width="6.2" height="5.2" rx="1" fill="var(--bg-canvas)" stroke="currentColor" strokeWidth="1.35" />
+      <path d="M4.6 6.2H8.4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    </svg>
+  );
+}

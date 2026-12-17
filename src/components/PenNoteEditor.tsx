@@ -22,6 +22,7 @@ import {
   getSelectionBounds,
   hitTestStroke,
   parsePenNoteContent,
+  renderStrokeSegment,
   renderStrokeToCanvas,
   scaleStroke,
   serializePenNoteContent,
@@ -43,11 +44,13 @@ import { spawnClickRipple } from "@/lib/motion";
 import { PenOcrModal } from "@/components/PenOcrModal";
 import { PenPageDrawer } from "@/components/PenPageDrawer";
 import { PenVoiceBar } from "@/components/PenVoiceBar";
+import { FloatingReferenceWindow } from "@/components/FloatingReferenceWindow";
 import {
   ArrowLeftGlyph,
   CloseGlyph,
   CopyGlyph,
   EraserGlyph,
+  FloatWindowGlyph,
   FolderMoveGlyph,
   FountainPenGlyph,
   HandPanGlyph,
@@ -90,6 +93,7 @@ interface LassoSelection {
 
 interface PenNoteEditorProps {
   note: NoteItem;
+  allNotes?: NoteItem[];
   folders: FolderItem[];
   onNoteLockAction: (
     note: NoteItem,
@@ -173,6 +177,7 @@ const GESTURE_ROLLBACK_MS = 450;
 
 export function PenNoteEditor({
   note,
+  allNotes = [],
   folders,
   onNoteLockAction,
   onBack,
@@ -221,11 +226,12 @@ export function PenNoteEditor({
 
   const [zoom, setZoom] = useState<number>(1);
   const [scrollY, setScrollY] = useState<number>(0);
+  const [isTransformActive, setIsTransformActive] = useState<boolean>(false);
+  const [floatingRefOpen, setFloatingRefOpen] = useState<boolean>(false);
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({
     w: 760,
     h: 520,
   });
-  const [isScrollingActive, setIsScrollingActive] = useState<boolean>(false);
 
   const [openPopover, setOpenPopover] = useState<OpenPopover>(null);
   const [popoverCoords, setPopoverCoords] = useState<{ top: number; left: number }>({
@@ -263,6 +269,9 @@ export function PenNoteEditor({
   const stageRef = useRef<HTMLDivElement>(null);
   const baseCanvasRef = useRef<HTMLCanvasElement>(null);
   const liveCanvasRef = useRef<HTMLCanvasElement>(null);
+  const scrollThumbRef = useRef<HTMLDivElement>(null);
+  const baseCtxRef = useRef<CanvasRenderingContext2D | null>(null);
+  const liveCtxRef = useRef<CanvasRenderingContext2D | null>(null);
   const penBtnRef = useRef<HTMLButtonElement>(null);
   const hlBtnRef = useRef<HTMLButtonElement>(null);
   const canvasMoreBtnRef = useRef<HTMLButtonElement>(null);
@@ -352,6 +361,23 @@ export function PenNoteEditor({
   const manualTouchUnlockRef = useRef<boolean>(false);
   const rafDrawRef = useRef<number>(0);
   const scrollHideTimerRef = useRef<number | null>(null);
+  const viewportSyncTimerRef = useRef<number | null>(null);
+  const viewportRafRef = useRef<number>(0);
+  const pendingViewportRef = useRef<{
+    zoom: number;
+    panX: number;
+    scrollY: number;
+  } | null>(null);
+  const inertiaRafRef = useRef<number>(0);
+  const touchVelocityRef = useRef<{
+    vx: number;
+    vy: number;
+    lastT: number;
+  }>({ vx: 0, vy: 0, lastT: 0 });
+  const userPannedRef = useRef<boolean>(false);
+  const pendingResizeRef = useRef<boolean>(false);
+  const liveDrawnCountRef = useRef<number>(0);
+  const liveStrokeObjRef = useRef<SketchStroke | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const shapeHoldTimerRef = useRef<number | null>(null);
@@ -386,6 +412,34 @@ export function PenNoteEditor({
 
   const pdfImageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const pdfImageLoadingRef = useRef<Set<string>>(new Set());
+  const pageVersionsRef = useRef<Map<string, number>>(new Map());
+  const pageBitmapCacheRef = useRef<
+    Map<
+      string,
+      {
+        canvas: HTMLCanvasElement;
+        version: number;
+        themeKey: string;
+        rasterScale: number;
+        rasterDpr: number;
+        lastUsed: number;
+      }
+    >
+  >(new Map());
+
+  const themeTokensRef = useRef<{
+    themeKey: string;
+    borderCol: string;
+    accentCol: string;
+    paperCol: string;
+    mutedCol: string;
+  }>({
+    themeKey: "default",
+    borderCol: "rgba(128,128,128,0.28)",
+    accentCol: "#9b3347",
+    paperCol: "#18181b",
+    mutedCol: "rgba(128,128,128,0.65)",
+  });
 
   const paletteCacheRef = useRef<Record<SketchColorId, string>>({
     ink: "#1c1b1a",
@@ -458,6 +512,17 @@ export function PenNoteEditor({
     [baseWidth]
   );
 
+  const invalidatePageCache = useCallback((pageId?: string) => {
+    if (!pageId) {
+      pageBitmapCacheRef.current.clear();
+      pageVersionsRef.current.clear();
+      return;
+    }
+    const nextVer = (pageVersionsRef.current.get(pageId) ?? 0) + 1;
+    pageVersionsRef.current.set(pageId, nextVer);
+    pageBitmapCacheRef.current.delete(pageId);
+  }, []);
+
   const getScaleAndPan = useCallback(
     (
       nextZoom = zoomRef.current,
@@ -472,12 +537,20 @@ export function PenNoteEditor({
       const pagePixelW = baseWidth * effectiveScale;
       const { layouts, totalHeight } = computePageLayouts(customPages);
 
+      const centerPanX = Math.round((cssW - pagePixelW) / 2);
+      const sideMargin = Math.round(cssW * 0.32);
       let clampedPanX: number;
-      if (pagePixelW <= cssW - 12) {
-        clampedPanX = Math.round((cssW - pagePixelW) / 2);
+      if (!userPannedRef.current && nextZoom <= 1.005) {
+        clampedPanX = centerPanX;
       } else {
-        const minPanX = cssW - pagePixelW - 12;
-        const maxPanX = 12;
+        const minPanX =
+          pagePixelW <= cssW - 12
+            ? centerPanX - sideMargin
+            : Math.min(centerPanX, cssW - pagePixelW - sideMargin);
+        const maxPanX =
+          pagePixelW <= cssW - 12
+            ? centerPanX + sideMargin
+            : Math.max(centerPanX, sideMargin);
         clampedPanX = Math.max(minPanX, Math.min(maxPanX, nextPanX));
       }
 
@@ -490,6 +563,7 @@ export function PenNoteEditor({
       return {
         cssW,
         cssH,
+        centerPanX,
         effectiveScale,
         panX: clampedPanX,
         scrollY: clampedScrollY,
@@ -513,9 +587,134 @@ export function PenNoteEditor({
       amber: styles.getPropertyValue("--ink-amber").trim() || "#b26a1b",
       plum: styles.getPropertyValue("--ink-plum").trim() || "#6e4d94",
     };
+    const nextThemeKey =
+      document.documentElement.getAttribute("data-theme") || "default";
+    themeTokensRef.current = {
+      themeKey: nextThemeKey,
+      borderCol:
+        styles.getPropertyValue("--border-subtle").trim() ||
+        "rgba(128,128,128,0.28)",
+      accentCol: styles.getPropertyValue("--accent").trim() || "#9b3347",
+      paperCol: styles.getPropertyValue("--bg-canvas").trim() || "#18181b",
+      mutedCol:
+        styles.getPropertyValue("--text-muted").trim() ||
+        "rgba(128,128,128,0.65)",
+    };
   }, []);
 
   const redrawCommittedRef = useRef<() => void>(() => {});
+
+  const getOrRenderPageBitmap = useCallback(
+    (
+      page: SketchPage,
+      pageWidth: number,
+      pageHeight: number,
+      effectiveScale: number,
+      dpr: number
+    ): HTMLCanvasElement | null => {
+      const tokens = themeTokensRef.current;
+      const version = pageVersionsRef.current.get(page.id) ?? 0;
+      const rasterDpr = Math.min(dpr, 2);
+      const snappedScale = Math.min(
+        2.5,
+        Math.max(0.5, Math.ceil(effectiveScale * 4) / 4)
+      );
+      const targetPixelW = Math.min(
+        2400,
+        Math.max(1, Math.round(pageWidth * snappedScale * rasterDpr))
+      );
+      const targetPixelH = Math.min(
+        3400,
+        Math.max(1, Math.round(pageHeight * snappedScale * rasterDpr))
+      );
+      const actualScale = targetPixelW / Math.max(1, pageWidth * rasterDpr);
+
+      const existing = pageBitmapCacheRef.current.get(page.id);
+      if (
+        existing &&
+        existing.version === version &&
+        existing.themeKey === tokens.themeKey &&
+        existing.rasterDpr === rasterDpr &&
+        existing.rasterScale >= effectiveScale * 0.88 &&
+        existing.rasterScale <= effectiveScale * 1.65
+      ) {
+        existing.lastUsed = performance.now();
+        return existing.canvas;
+      }
+
+      const offscreen = existing?.canvas ?? document.createElement("canvas");
+      if (offscreen.width !== targetPixelW || offscreen.height !== targetPixelH) {
+        offscreen.width = targetPixelW;
+        offscreen.height = targetPixelH;
+      }
+      const octx = offscreen.getContext("2d");
+      if (!octx) return null;
+
+      octx.setTransform(actualScale * rasterDpr, 0, 0, actualScale * rasterDpr, 0, 0);
+      octx.clearRect(0, 0, pageWidth, pageHeight);
+
+      octx.fillStyle = page.pdfBg?.attId ? "#ffffff" : tokens.paperCol;
+      octx.fillRect(0, 0, pageWidth, pageHeight);
+
+      if (page.pdfBg?.attId) {
+        const attId = page.pdfBg.attId;
+        const cached = pdfImageCacheRef.current.get(attId);
+        if (cached && cached.complete && cached.naturalWidth > 0) {
+          octx.drawImage(cached, 0, 0, pageWidth, pageHeight);
+        } else if (!pdfImageLoadingRef.current.has(attId)) {
+          pdfImageLoadingRef.current.add(attId);
+          const img = new Image();
+          img.onload = () => {
+            pdfImageCacheRef.current.set(attId, img);
+            pdfImageLoadingRef.current.delete(attId);
+            invalidatePageCache(page.id);
+            redrawCommittedRef.current();
+          };
+          img.onerror = () => {
+            pdfImageLoadingRef.current.delete(attId);
+          };
+          img.src = `/api/attachments/${attId}`;
+        }
+      } else {
+        drawPaperTemplate(
+          octx,
+          pageWidth,
+          pageHeight,
+          page.bg ?? paperBgRef.current,
+          tokens.borderCol,
+          tokens.accentCol
+        );
+      }
+
+      const palette = paletteCacheRef.current;
+      for (const stroke of page.strokes) {
+        renderStrokeToCanvas(octx, stroke, palette[stroke.c]);
+      }
+
+      const cache = pageBitmapCacheRef.current;
+      cache.set(page.id, {
+        canvas: offscreen,
+        version,
+        themeKey: tokens.themeKey,
+        rasterScale: actualScale,
+        rasterDpr,
+        lastUsed: performance.now(),
+      });
+      if (cache.size > 10) {
+        let oldestKey: string | null = null;
+        let oldestTime = Infinity;
+        for (const [k, entry] of cache.entries()) {
+          if (entry.lastUsed < oldestTime) {
+            oldestTime = entry.lastUsed;
+            oldestKey = k;
+          }
+        }
+        if (oldestKey) cache.delete(oldestKey);
+      }
+      return offscreen;
+    },
+    [invalidatePageCache]
+  );
 
   const redrawCommittedLayer = useCallback(() => {
     const canvas = baseCanvasRef.current;
@@ -527,43 +726,35 @@ export function PenNoteEditor({
     const cssH = Math.max(200, stage.clientHeight);
     stageSizeRef.current = { w: cssW, h: cssH };
 
-    if (
-      canvas.width !== Math.round(cssW * dpr) ||
-      canvas.height !== Math.round(cssH * dpr)
-    ) {
-      canvas.width = Math.round(cssW * dpr);
-      canvas.height = Math.round(cssH * dpr);
+    const targetW = Math.round(cssW * dpr);
+    const targetH = Math.round(cssH * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+      baseCtxRef.current = null;
     }
     const liveCanvas = liveCanvasRef.current;
-    if (
-      liveCanvas &&
-      (liveCanvas.width !== canvas.width || liveCanvas.height !== canvas.height)
-    ) {
-      liveCanvas.width = canvas.width;
-      liveCanvas.height = canvas.height;
+    if (liveCanvas && (liveCanvas.width !== targetW || liveCanvas.height !== targetH)) {
+      liveCanvas.width = targetW;
+      liveCanvas.height = targetH;
+      liveCtxRef.current = null;
     }
 
-    const ctx = canvas.getContext("2d");
+    if (!baseCtxRef.current) {
+      baseCtxRef.current = canvas.getContext("2d");
+    }
+    const ctx = baseCtxRef.current;
     if (!ctx) return;
 
     const { effectiveScale, panX, scrollY: sy, layouts } = getScaleAndPan();
     panXRef.current = panX;
     scrollYRef.current = sy;
 
-    const styles = getComputedStyle(stage);
-    const borderCol =
-      styles.getPropertyValue("--border-subtle").trim() || "rgba(128,128,128,0.28)";
-    const accentCol =
-      styles.getPropertyValue("--accent").trim() || "#9b3347";
-    const paperCol =
-      styles.getPropertyValue("--bg-canvas").trim() || "#18181b";
-    const mutedCol =
-      styles.getPropertyValue("--text-muted").trim() || "rgba(128,128,128,0.65)";
+    const { borderCol, accentCol, paperCol, mutedCol } = themeTokensRef.current;
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssW, cssH);
 
-    refreshPalette();
     ctx.save();
     ctx.translate(panX, -sy);
     ctx.scale(effectiveScale, effectiveScale);
@@ -572,6 +763,7 @@ export function PenNoteEditor({
     const viewBottomLogical = (sy + cssH) / effectiveScale + 80;
 
     const playback = playbackStateRef.current;
+    const palette = paletteCacheRef.current;
 
     for (const layout of layouts) {
       const page = pagesRef.current[layout.index];
@@ -586,202 +778,360 @@ export function PenNoteEditor({
       ctx.save();
       ctx.translate(0, layout.top);
 
-      // Page surface
-      ctx.fillStyle = page.pdfBg?.attId ? "#ffffff" : paperCol;
-      ctx.fillRect(0, 0, layout.width, layout.height);
-
-      // PDF Slide background if present
-      if (page.pdfBg?.attId) {
-        const attId = page.pdfBg.attId;
-        const cached = pdfImageCacheRef.current.get(attId);
-        if (cached && cached.complete && cached.naturalWidth > 0) {
-          ctx.drawImage(cached, 0, 0, layout.width, layout.height);
-        } else if (!pdfImageLoadingRef.current.has(attId)) {
-          pdfImageLoadingRef.current.add(attId);
-          const img = new Image();
-          img.onload = () => {
-            pdfImageCacheRef.current.set(attId, img);
-            pdfImageLoadingRef.current.delete(attId);
-            redrawCommittedRef.current();
-          };
-          img.onerror = () => {
-            pdfImageLoadingRef.current.delete(attId);
-          };
-          img.src = `/api/attachments/${attId}`;
-        }
-      } else {
-        drawPaperTemplate(
-          ctx,
+      let drawnFromCache = false;
+      if (!playback.playing) {
+        const bitmap = getOrRenderPageBitmap(
+          page,
           layout.width,
           layout.height,
-          page.bg ?? paperBgRef.current,
-          borderCol,
-          accentCol
+          effectiveScale,
+          dpr
         );
+        if (bitmap) {
+          ctx.drawImage(bitmap, 0, 0, layout.width, layout.height);
+          drawnFromCache = true;
+        }
       }
 
-      // Page frame & indicator
+      if (!drawnFromCache) {
+        ctx.fillStyle = page.pdfBg?.attId ? "#ffffff" : paperCol;
+        ctx.fillRect(0, 0, layout.width, layout.height);
+
+        if (page.pdfBg?.attId) {
+          const attId = page.pdfBg.attId;
+          const cached = pdfImageCacheRef.current.get(attId);
+          if (cached && cached.complete && cached.naturalWidth > 0) {
+            ctx.drawImage(cached, 0, 0, layout.width, layout.height);
+          } else if (!pdfImageLoadingRef.current.has(attId)) {
+            pdfImageLoadingRef.current.add(attId);
+            const img = new Image();
+            img.onload = () => {
+              pdfImageCacheRef.current.set(attId, img);
+              pdfImageLoadingRef.current.delete(attId);
+              invalidatePageCache(page.id);
+              redrawCommittedRef.current();
+            };
+            img.onerror = () => {
+              pdfImageLoadingRef.current.delete(attId);
+            };
+            img.src = `/api/attachments/${attId}`;
+          }
+        } else {
+          drawPaperTemplate(
+            ctx,
+            layout.width,
+            layout.height,
+            page.bg ?? paperBgRef.current,
+            borderCol,
+            accentCol
+          );
+        }
+
+        for (const stroke of page.strokes) {
+          let minY = Infinity;
+          let maxY = -Infinity;
+          for (const pt of stroke.p) {
+            if (pt[1] < minY) minY = pt[1];
+            if (pt[1] > maxY) maxY = pt[1];
+          }
+          const strokeBottomDoc = layout.top + maxY;
+          const strokeTopDoc = layout.top + minY;
+          if (strokeBottomDoc < viewTopLogical || strokeTopDoc > viewBottomLogical) {
+            continue;
+          }
+          let opacityScale = 1;
+          if (
+            playback.playing &&
+            playback.memoId &&
+            stroke.aid === playback.memoId &&
+            typeof stroke.at === "number" &&
+            stroke.at > playback.currentMs
+          ) {
+            opacityScale = 0.22;
+          }
+          renderStrokeToCanvas(ctx, stroke, palette[stroke.c], {
+            opacityScale,
+          });
+        }
+      }
+
+      // Page frame & indicator drawn cleanly over cached page bitmap
       ctx.strokeStyle =
         layout.index === activePageIndexRef.current ? accentCol : borderCol;
-      ctx.lineWidth = layout.index === activePageIndexRef.current ? 1.8 / effectiveScale : 1.1 / effectiveScale;
+      ctx.lineWidth =
+        layout.index === activePageIndexRef.current
+          ? 1.8 / effectiveScale
+          : 1.1 / effectiveScale;
       ctx.strokeRect(0, 0, layout.width, layout.height);
 
       if (layouts.length > 1) {
         ctx.fillStyle = mutedCol;
         ctx.font = "600 18px sans-serif";
-        ctx.fillText(`Page ${layout.index + 1} / ${layouts.length}`, 20, layout.height - 16);
-      }
-
-      // Committed strokes
-      for (const stroke of page.strokes) {
-        let minY = Infinity;
-        let maxY = -Infinity;
-        for (const pt of stroke.p) {
-          if (pt[1] < minY) minY = pt[1];
-          if (pt[1] > maxY) maxY = pt[1];
-        }
-        const strokeBottomDoc = layout.top + maxY;
-        const strokeTopDoc = layout.top + minY;
-        if (strokeBottomDoc < viewTopLogical || strokeTopDoc > viewBottomLogical) {
-          continue;
-        }
-        let opacityScale = 1;
-        if (
-          playback.playing &&
-          playback.memoId &&
-          stroke.aid === playback.memoId &&
-          typeof stroke.at === "number" &&
-          stroke.at > playback.currentMs
-        ) {
-          opacityScale = 0.22;
-        }
-        renderStrokeToCanvas(ctx, stroke, paletteCacheRef.current[stroke.c], {
-          opacityScale,
-        });
+        ctx.fillText(
+          `Page ${layout.index + 1} / ${layouts.length}`,
+          20,
+          layout.height - 16
+        );
       }
 
       ctx.restore();
     }
 
     ctx.restore();
-  }, [getScaleAndPan, refreshPalette]);
+  }, [getOrRenderPageBitmap, getScaleAndPan, invalidatePageCache]);
 
   useEffect(() => {
     redrawCommittedRef.current = redrawCommittedLayer;
   }, [redrawCommittedLayer]);
 
-  const redrawLiveLayer = useCallback(() => {
-    const live = liveCanvasRef.current;
-    const stage = stageRef.current;
-    if (!live || !stage) return;
+  const redrawLiveLayer = useCallback(
+    (incrementalOnly = false) => {
+      const live = liveCanvasRef.current;
+      const stage = stageRef.current;
+      if (!live || !stage) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-    const cssW = Math.max(240, stage.clientWidth);
-    const cssH = Math.max(200, stage.clientHeight);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      const cssW = Math.max(240, stage.clientWidth);
+      const cssH = Math.max(200, stage.clientHeight);
 
-    const ctx = live.getContext("2d");
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, cssW, cssH);
-
-    const { effectiveScale, panX, scrollY: sy, layouts } = getScaleAndPan();
-    const styles = getComputedStyle(stage);
-    const accentCol = styles.getPropertyValue("--accent").trim() || "#9b3347";
-
-    ctx.save();
-    ctx.translate(panX, -sy);
-    ctx.scale(effectiveScale, effectiveScale);
-
-    const active = activeStrokeRef.current;
-    if (active) {
-      const layout = layouts[active.pageIndex];
-      if (layout) {
-        ctx.save();
-        ctx.translate(0, layout.top);
-        renderStrokeToCanvas(
-          ctx,
-          active.stroke,
-          paletteCacheRef.current[active.stroke.c]
-        );
-        ctx.restore();
+      if (!liveCtxRef.current) {
+        liveCtxRef.current =
+          live.getContext("2d", { desynchronized: true }) ?? live.getContext("2d");
       }
-    }
+      const ctx = liveCtxRef.current;
+      if (!ctx) return;
 
-    const lasso = lassoPolygonRef.current;
-    if (lasso && lasso.points.length > 1) {
-      const layout = layouts[lasso.pageIndex];
-      if (layout) {
-        ctx.save();
-        ctx.translate(0, layout.top);
-        ctx.strokeStyle = accentCol;
-        ctx.lineWidth = Math.max(1.5, 2 / effectiveScale);
-        ctx.setLineDash([8 / effectiveScale, 6 / effectiveScale]);
-        ctx.beginPath();
-        ctx.moveTo(lasso.points[0][0], lasso.points[0][1]);
-        for (let i = 1; i < lasso.points.length; i += 1) {
-          ctx.lineTo(lasso.points[i][0], lasso.points[i][1]);
+      const { effectiveScale, panX, scrollY: sy, layouts } = getScaleAndPan();
+      const { accentCol } = themeTokensRef.current;
+      const active = activeStrokeRef.current;
+      const lasso = lassoPolygonRef.current;
+      const sel = selectionRef.current;
+
+      if (
+        incrementalOnly &&
+        active &&
+        active.stroke === liveStrokeObjRef.current &&
+        active.stroke.t !== "hl" &&
+        !lasso &&
+        (!sel || sel.indices.length === 0)
+      ) {
+        const layout = layouts[active.pageIndex];
+        if (layout && active.stroke.p.length > liveDrawnCountRef.current) {
+          const fromIdx = Math.max(0, liveDrawnCountRef.current - 1);
+          ctx.save();
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.translate(panX, -sy);
+          ctx.scale(effectiveScale, effectiveScale);
+          ctx.translate(0, layout.top);
+          renderStrokeSegment(
+            ctx,
+            active.stroke,
+            fromIdx,
+            paletteCacheRef.current[active.stroke.c]
+          );
+          ctx.restore();
+          liveDrawnCountRef.current = active.stroke.p.length;
+          return;
         }
-        ctx.closePath();
-        ctx.stroke();
-        ctx.restore();
       }
-    }
 
-    const sel = selectionRef.current;
-    if (sel && sel.indices.length > 0) {
-      const layout = layouts[sel.pageIndex];
-      const page = pagesRef.current[sel.pageIndex];
-      const bounds = page ? getSelectionBounds(page.strokes, sel.indices) : null;
-      if (layout && bounds) {
-        ctx.save();
-        ctx.translate(0, layout.top);
-        const pad = 10;
-        const bx = bounds.minX - pad;
-        const by = bounds.minY - pad;
-        const bw = bounds.maxX - bounds.minX + pad * 2;
-        const bh = bounds.maxY - bounds.minY + pad * 2;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cssW, cssH);
 
-        ctx.strokeStyle = accentCol;
-        ctx.lineWidth = 2 / effectiveScale;
-        ctx.setLineDash([6 / effectiveScale, 5 / effectiveScale]);
-        ctx.strokeRect(bx, by, bw, bh);
+      ctx.save();
+      ctx.translate(panX, -sy);
+      ctx.scale(effectiveScale, effectiveScale);
 
-        // Resize handle bottom-right
-        ctx.setLineDash([]);
-        const handleR = 9 / effectiveScale;
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(bx + bw - handleR, by + bh - handleR, handleR * 2, handleR * 2);
-        ctx.strokeRect(bx + bw - handleR, by + bh - handleR, handleR * 2, handleR * 2);
-        ctx.restore();
+      if (active) {
+        const layout = layouts[active.pageIndex];
+        if (layout) {
+          ctx.save();
+          ctx.translate(0, layout.top);
+          renderStrokeToCanvas(
+            ctx,
+            active.stroke,
+            paletteCacheRef.current[active.stroke.c]
+          );
+          ctx.restore();
+          liveStrokeObjRef.current = active.stroke;
+          liveDrawnCountRef.current = active.stroke.p.length;
+        }
+      } else {
+        liveStrokeObjRef.current = null;
+        liveDrawnCountRef.current = 0;
       }
+
+      if (lasso && lasso.points.length > 1) {
+        const layout = layouts[lasso.pageIndex];
+        if (layout) {
+          ctx.save();
+          ctx.translate(0, layout.top);
+          ctx.strokeStyle = accentCol;
+          ctx.lineWidth = Math.max(1.5, 2 / effectiveScale);
+          ctx.setLineDash([8 / effectiveScale, 6 / effectiveScale]);
+          ctx.beginPath();
+          ctx.moveTo(lasso.points[0][0], lasso.points[0][1]);
+          for (let i = 1; i < lasso.points.length; i += 1) {
+            ctx.lineTo(lasso.points[i][0], lasso.points[i][1]);
+          }
+          ctx.closePath();
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      if (sel && sel.indices.length > 0) {
+        const layout = layouts[sel.pageIndex];
+        const page = pagesRef.current[sel.pageIndex];
+        const bounds = page ? getSelectionBounds(page.strokes, sel.indices) : null;
+        if (layout && bounds) {
+          ctx.save();
+          ctx.translate(0, layout.top);
+          const pad = 10;
+          const bx = bounds.minX - pad;
+          const by = bounds.minY - pad;
+          const bw = bounds.maxX - bounds.minX + pad * 2;
+          const bh = bounds.maxY - bounds.minY + pad * 2;
+
+          ctx.strokeStyle = accentCol;
+          ctx.lineWidth = 2 / effectiveScale;
+          ctx.setLineDash([6 / effectiveScale, 5 / effectiveScale]);
+          ctx.strokeRect(bx, by, bw, bh);
+
+          // Resize handle bottom-right
+          ctx.setLineDash([]);
+          const handleR = 9 / effectiveScale;
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(
+            bx + bw - handleR,
+            by + bh - handleR,
+            handleR * 2,
+            handleR * 2
+          );
+          ctx.strokeRect(
+            bx + bw - handleR,
+            by + bh - handleR,
+            handleR * 2,
+            handleR * 2
+          );
+          ctx.restore();
+        }
+      }
+
+      ctx.restore();
+    },
+    [getScaleAndPan]
+  );
+
+  const cancelInertia = useCallback(() => {
+    if (inertiaRafRef.current !== 0) {
+      cancelAnimationFrame(inertiaRafRef.current);
+      inertiaRafRef.current = 0;
     }
+  }, []);
 
-    ctx.restore();
-  }, [getScaleAndPan]);
+  const syncViewportStateSoon = useCallback(() => {
+    if (viewportSyncTimerRef.current !== null) {
+      window.clearTimeout(viewportSyncTimerRef.current);
+    }
+    viewportSyncTimerRef.current = window.setTimeout(() => {
+      viewportSyncTimerRef.current = null;
+      setZoom(zoomRef.current);
+      setScrollY(scrollYRef.current);
+      setIsTransformActive(zoomRef.current > 1.03 || userPannedRef.current);
+    }, 110);
+  }, []);
 
-  const applyViewportTransform = useCallback(
+  const commitViewportNow = useCallback(
     (nextZoom: number, nextPanX: number, nextScrollY: number) => {
       const clampedZoom = Math.max(1, Math.min(3, nextZoom));
       zoomRef.current = clampedZoom;
-      setZoom(clampedZoom);
 
       const resolved = getScaleAndPan(clampedZoom, nextPanX, nextScrollY);
       panXRef.current = resolved.panX;
       scrollYRef.current = resolved.scrollY;
-      setScrollY(resolved.scrollY);
-      setIsScrollingActive(true);
+
+      const thumb = scrollThumbRef.current;
+      if (thumb) {
+        if (resolved.maxScrollY > 2) {
+          const totalScaledH = resolved.totalHeight * resolved.effectiveScale;
+          const frac = Math.min(1, resolved.cssH / Math.max(1, totalScaledH));
+          const thumbH = Math.max(32, Math.round(resolved.cssH * frac));
+          const thumbTop =
+            Math.round(
+              (resolved.scrollY / resolved.maxScrollY) *
+                Math.max(0, resolved.cssH - thumbH - 8)
+            ) + 4;
+          thumb.style.display = "block";
+          thumb.style.height = `${thumbH}px`;
+          thumb.style.transform = `translate3d(0, ${thumbTop}px, 0)`;
+          thumb.style.opacity = "0.75";
+        } else {
+          thumb.style.display = "none";
+        }
+      }
+
       if (scrollHideTimerRef.current !== null) {
         window.clearTimeout(scrollHideTimerRef.current);
       }
       scrollHideTimerRef.current = window.setTimeout(() => {
-        setIsScrollingActive(false);
+        if (scrollThumbRef.current) {
+          scrollThumbRef.current.style.opacity = "0.25";
+        }
         scrollHideTimerRef.current = null;
       }, 1100);
+
       redrawCommittedLayer();
-      redrawLiveLayer();
+      redrawLiveLayer(false);
+      syncViewportStateSoon();
     },
-    [getScaleAndPan, redrawCommittedLayer, redrawLiveLayer]
+    [getScaleAndPan, redrawCommittedLayer, redrawLiveLayer, syncViewportStateSoon]
   );
+
+  const applyViewportTransform = useCallback(
+    (
+      nextZoom: number,
+      nextPanX: number,
+      nextScrollY: number,
+      immediate = false
+    ) => {
+      if (immediate) {
+        if (viewportRafRef.current !== 0) {
+          cancelAnimationFrame(viewportRafRef.current);
+          viewportRafRef.current = 0;
+        }
+        pendingViewportRef.current = null;
+        commitViewportNow(nextZoom, nextPanX, nextScrollY);
+        return;
+      }
+      pendingViewportRef.current = {
+        zoom: nextZoom,
+        panX: nextPanX,
+        scrollY: nextScrollY,
+      };
+      if (viewportRafRef.current === 0) {
+        viewportRafRef.current = requestAnimationFrame(() => {
+          viewportRafRef.current = 0;
+          const pending = pendingViewportRef.current;
+          pendingViewportRef.current = null;
+          if (pending) {
+            commitViewportNow(pending.zoom, pending.panX, pending.scrollY);
+          }
+        });
+      }
+    },
+    [commitViewportNow]
+  );
+
+  const resetViewportView = useCallback(() => {
+    cancelInertia();
+    userPannedRef.current = false;
+    zoomRef.current = 1;
+    const { centerPanX, scrollY: sy } = getScaleAndPan(1, 0, scrollYRef.current);
+    commitViewportNow(1, centerPanX, sy);
+    setZoom(1);
+    setIsTransformActive(false);
+  }, [cancelInertia, commitViewportNow, getScaleAndPan]);
 
   const flushSave = useCallback(
     async (overrideTitle?: string, overrideContent?: string) => {
@@ -903,8 +1253,12 @@ export function PenNoteEditor({
     redoStackRef.current = [];
     setUndoCount(0);
     setRedoCount(0);
+    cancelInertia();
+    invalidatePageCache();
+    userPannedRef.current = false;
     zoomRef.current = 1;
     setZoom(1);
+    setIsTransformActive(false);
     panXRef.current = 0;
     scrollYRef.current = 0;
     setScrollY(0);
@@ -914,18 +1268,39 @@ export function PenNoteEditor({
     lastSavedRef.current = { title: note.title, content: note.content };
     setSaveState("saved");
     setSaveError(null);
-    redrawCommittedLayer();
-    redrawLiveLayer();
-  }, [note.content, note.id, note.title, redrawCommittedLayer, redrawLiveLayer]);
+    refreshPalette();
+    commitViewportNow(1, 0, 0);
+  }, [
+    cancelInertia,
+    commitViewportNow,
+    invalidatePageCache,
+    note.content,
+    note.id,
+    note.title,
+    refreshPalette,
+  ]);
 
   useEffect(() => {
     return () => {
+      if (inertiaRafRef.current !== 0) {
+        cancelAnimationFrame(inertiaRafRef.current);
+        inertiaRafRef.current = 0;
+      }
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
       }
       if (scrollHideTimerRef.current !== null) {
         window.clearTimeout(scrollHideTimerRef.current);
+      }
+      if (viewportSyncTimerRef.current !== null) {
+        window.clearTimeout(viewportSyncTimerRef.current);
+      }
+      if (viewportRafRef.current !== 0) {
+        cancelAnimationFrame(viewportRafRef.current);
+      }
+      if (rafDrawRef.current !== 0) {
+        cancelAnimationFrame(rafDrawRef.current);
       }
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
@@ -953,12 +1328,17 @@ export function PenNoteEditor({
     if (!stage) return;
 
     const measureAndDraw = () => {
+      if (activeStrokeRef.current || activePointerIdRef.current !== null) {
+        pendingResizeRef.current = true;
+        return;
+      }
+      pendingResizeRef.current = false;
       const w = Math.max(240, stage.clientWidth);
       const h = Math.max(200, stage.clientHeight);
       stageSizeRef.current = { w, h };
       setStageSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
-      redrawCommittedLayer();
-      redrawLiveLayer();
+      refreshPalette();
+      commitViewportNow(zoomRef.current, panXRef.current, scrollYRef.current);
     };
 
     measureAndDraw();
@@ -970,7 +1350,10 @@ export function PenNoteEditor({
     }
 
     const mo = new MutationObserver(() => {
+      refreshPalette();
+      invalidatePageCache();
       redrawCommittedLayer();
+      redrawLiveLayer(false);
     });
     mo.observe(document.documentElement, {
       attributes: true,
@@ -981,7 +1364,13 @@ export function PenNoteEditor({
       ro?.disconnect();
       mo.disconnect();
     };
-  }, [redrawCommittedLayer, redrawLiveLayer]);
+  }, [
+    commitViewportNow,
+    invalidatePageCache,
+    redrawCommittedLayer,
+    redrawLiveLayer,
+    refreshPalette,
+  ]);
 
   // Stop Android WebView / browser scrolling strictly on the canvas (never on floating UI buttons inside stageRef)
   useEffect(() => {
@@ -1094,6 +1483,7 @@ export function PenNoteEditor({
       erasedDirtyRef.current = true;
     }
     page.strokes = page.strokes.filter((_, idx) => idx !== hitIdx);
+    invalidatePageCache(page.id);
     redrawCommittedLayer();
   };
 
@@ -1109,6 +1499,7 @@ export function PenNoteEditor({
     setSelection(null);
     setUndoCount(undoStackRef.current.length);
     setRedoCount(redoStackRef.current.length);
+    invalidatePageCache();
     redrawCommittedLayer();
     redrawLiveLayer();
     commitDocument();
@@ -1122,6 +1513,7 @@ export function PenNoteEditor({
     setSelection(null);
     setUndoCount(undoStackRef.current.length);
     setRedoCount(redoStackRef.current.length);
+    invalidatePageCache();
     redrawCommittedLayer();
     redrawLiveLayer();
     commitDocument();
@@ -1134,6 +1526,7 @@ export function PenNoteEditor({
     if (!page || page.strokes.length === 0) return;
     pushUndoSnapshot();
     page.strokes = [];
+    invalidatePageCache(page.id);
     setSelection(null);
     redrawCommittedLayer();
     redrawLiveLayer();
@@ -1147,6 +1540,7 @@ export function PenNoteEditor({
     if (!page || page.h >= SKETCH_MAX_HEIGHT) return;
     pushUndoSnapshot();
     page.h = Math.min(SKETCH_MAX_HEIGHT, page.h + PEN_NOTE_STEP_HEIGHT);
+    invalidatePageCache(page.id);
     redrawCommittedLayer();
     redrawLiveLayer();
     commitDocument();
@@ -1157,7 +1551,10 @@ export function PenNoteEditor({
     paperBgRef.current = nextBg;
     setPaperBg(nextBg);
     const activePage = pagesRef.current[activePageIndexRef.current];
-    if (activePage) activePage.bg = nextBg;
+    if (activePage) {
+      activePage.bg = nextBg;
+      invalidatePageCache(activePage.id);
+    }
     redrawCommittedLayer();
     commitDocument({ bg: nextBg });
     setOpenPopover(null);
@@ -1196,13 +1593,15 @@ export function PenNoteEditor({
     const { layouts } = computePageLayouts(pagesRef.current);
     const target = layouts[pageIndex];
     if (!target) return;
+    cancelInertia();
     activePageIndexRef.current = pageIndex;
     setActivePageIndex(pageIndex);
     const { effectiveScale } = getScaleAndPan();
     applyViewportTransform(
       zoomRef.current,
       panXRef.current,
-      Math.max(0, Math.round(target.top * effectiveScale - 12))
+      Math.max(0, Math.round(target.top * effectiveScale - 12)),
+      true
     );
   };
 
@@ -1214,7 +1613,7 @@ export function PenNoteEditor({
     activePageIndexRef.current = nextIdx;
     setActivePageIndex(nextIdx);
     commitDocument();
-    redrawCommittedLayer();
+    commitViewportNow(zoomRef.current, panXRef.current, scrollYRef.current);
     window.setTimeout(() => scrollToPage(nextIdx), 30);
     setPageDrawerOpen(false);
     showToast(`Added Page ${nextIdx + 1}`);
@@ -1232,20 +1631,21 @@ export function PenNoteEditor({
     activePageIndexRef.current = index + 1;
     setActivePageIndex(index + 1);
     commitDocument();
-    redrawCommittedLayer();
+    commitViewportNow(zoomRef.current, panXRef.current, scrollYRef.current);
   };
 
   const handleDeletePage = (index: number) => {
     if (pagesRef.current.length <= 1) return;
     pushUndoSnapshot();
+    const removed = pagesRef.current[index];
+    if (removed) pageBitmapCacheRef.current.delete(removed.id);
     pagesRef.current = pagesRef.current.filter((_, i) => i !== index);
     const nextIdx = Math.min(index, pagesRef.current.length - 1);
     activePageIndexRef.current = nextIdx;
     setActivePageIndex(nextIdx);
     setSelection(null);
     commitDocument();
-    redrawCommittedLayer();
-    redrawLiveLayer();
+    commitViewportNow(zoomRef.current, panXRef.current, scrollYRef.current);
   };
 
   const handleMovePage = (index: number, dir: -1 | 1) => {
@@ -1260,7 +1660,7 @@ export function PenNoteEditor({
     setActivePageIndex(targetIdx);
     setSelection(null);
     commitDocument();
-    redrawCommittedLayer();
+    commitViewportNow(zoomRef.current, panXRef.current, scrollYRef.current);
   };
 
   const handleImportPdfFile = async (file: File) => {
@@ -1357,6 +1757,7 @@ export function PenNoteEditor({
       }
     });
     page.strokes = nextStrokes;
+    invalidatePageCache(page.id);
     const nextSel =
       nextIndices.length > 0 ? { pageIndex: sel.pageIndex, indices: nextIndices } : null;
     setSelection(nextSel);
@@ -1379,6 +1780,7 @@ export function PenNoteEditor({
       addedIndices.push(page.strokes.length);
       page.strokes.push(translateStroke(orig, 26, 26));
     }
+    invalidatePageCache(page.id);
     const nextSel = { pageIndex: sel.pageIndex, indices: addedIndices };
     setSelection(nextSel);
     selectionRef.current = nextSel;
@@ -1484,7 +1886,8 @@ export function PenNoteEditor({
     const rb = gestureRollbackRef.current;
     if (rb && now - rb.startedAt < GESTURE_ROLLBACK_MS) {
       gestureRollbackRef.current = null;
-      applyViewportTransform(rb.zoom, rb.panX, rb.scrollY);
+      cancelInertia();
+      applyViewportTransform(rb.zoom, rb.panX, rb.scrollY, true);
     } else {
       gestureRollbackRef.current = null;
     }
@@ -1494,6 +1897,7 @@ export function PenNoteEditor({
     for (const entry of activeTouchMapRef.current.values()) {
       entry.palm = true;
     }
+    cancelInertia();
     touchGestureRef.current = null;
     if (activeStrokeRef.current?.startedByTouch) {
       activeStrokeRef.current = null;
@@ -1507,6 +1911,7 @@ export function PenNoteEditor({
     lastPenSeenAtRef.current = now;
     if (isDown) {
       activeStylusIdsRef.current.add(pointerId);
+      cancelInertia();
     } else {
       activeStylusIdsRef.current.delete(pointerId);
     }
@@ -1549,6 +1954,7 @@ export function PenNoteEditor({
 
     // Mouse Hand tool pan (stylus still writes cleanly!)
     if (tool === "hand" && e.pointerType === "mouse") {
+      cancelInertia();
       e.preventDefault();
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -1729,6 +2135,8 @@ export function PenNoteEditor({
         }
 
         // 1 clean non-palm fingertip scrolls/pans smoothly after 14px deadzone
+        cancelInertia();
+        touchVelocityRef.current = { vx: 0, vy: 0, lastT: 0 };
         gestureRollbackRef.current = {
           zoom: zoomRef.current,
           panX: panXRef.current,
@@ -1894,6 +2302,7 @@ export function PenNoteEditor({
         handPanPointerRef.current.moved = true;
       }
       if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5) {
+        if (Math.abs(dx) >= 1) userPannedRef.current = true;
         applyViewportTransform(
           zoomRef.current,
           panXRef.current + dx,
@@ -1939,6 +2348,7 @@ export function PenNoteEditor({
           if (orig) page.strokes[strokeIdx] = scaleStroke(orig, ob.minX, ob.minY, factor, factor);
         });
       }
+      invalidatePageCache(page.id);
       redrawCommittedLayer();
       redrawLiveLayer();
       return;
@@ -2014,6 +2424,7 @@ export function PenNoteEditor({
           gesture.lastMidX = midX;
           gesture.lastMidY = midY;
           gesture.lastDist = dist;
+          userPannedRef.current = true;
           applyViewportTransform(nextZoom, nextPanX, nextScrollY);
           return;
         }
@@ -2029,13 +2440,23 @@ export function PenNoteEditor({
             gesture.committed = true;
             gesture.lastX = e.clientX;
             gesture.lastY = e.clientY;
+            touchVelocityRef.current = { vx: 0, vy: 0, lastT: now };
             return;
           }
           const dx = e.clientX - gesture.lastX;
           const dy = e.clientY - gesture.lastY;
           gesture.lastX = e.clientX;
           gesture.lastY = e.clientY;
+          const dt = Math.max(4, now - (touchVelocityRef.current.lastT || now - 16));
+          const instVx = dx / dt;
+          const instVy = -dy / dt;
+          touchVelocityRef.current = {
+            vx: touchVelocityRef.current.vx * 0.4 + instVx * 0.6,
+            vy: touchVelocityRef.current.vy * 0.4 + instVy * 0.6,
+            lastT: now,
+          };
           if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5) {
+            if (Math.abs(dx) >= 1) userPannedRef.current = true;
             applyViewportTransform(
               zoomRef.current,
               panXRef.current + dx,
@@ -2081,6 +2502,7 @@ export function PenNoteEditor({
           if (orig) page.strokes[strokeIdx] = scaleStroke(orig, ob.minX, ob.minY, factor, factor);
         });
       }
+      invalidatePageCache(page.id);
       redrawCommittedLayer();
       redrawLiveLayer();
       return;
@@ -2152,56 +2574,16 @@ export function PenNoteEditor({
     if (rafDrawRef.current === 0) {
       rafDrawRef.current = requestAnimationFrame(() => {
         rafDrawRef.current = 0;
-        redrawLiveLayer();
+        redrawLiveLayer(true);
       });
     }
   };
 
   const finishPointerStroke = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const now = performance.now();
     if (e.pointerType === "pen" || (e.pointerType as string) === "eraser") {
       activeStylusIdsRef.current.delete(e.pointerId);
-      lastPenSeenAtRef.current = performance.now();
-    }
-
-    if (
-      activePointerIdRef.current === e.pointerId &&
-      selectionDragRef.current &&
-      selectionRef.current
-    ) {
-      e.preventDefault();
-      const selDrag = selectionDragRef.current;
-      const pt = clientToPagePoint(e.clientX, e.clientY, selDrag.pageIndex);
-      if (!pt) return;
-      const page = pagesRef.current[selDrag.pageIndex];
-      if (!page) return;
-      if (!selDrag.moved && Math.hypot(pt.x - selDrag.startX, pt.y - selDrag.startY) > 2) {
-        pushUndoSnapshot();
-        selDrag.moved = true;
-      }
-      if (!selDrag.moved) return;
-
-      if (selDrag.mode === "move") {
-        const dx = pt.x - selDrag.startX;
-        const dy = pt.y - selDrag.startY;
-        selectionRef.current.indices.forEach((strokeIdx, arrIdx) => {
-          const orig = selDrag.origStrokes[arrIdx];
-          if (orig) page.strokes[strokeIdx] = translateStroke(orig, dx, dy);
-        });
-      } else {
-        const ob = selDrag.origBounds;
-        const origW = Math.max(24, ob.maxX - ob.minX);
-        const origH = Math.max(24, ob.maxY - ob.minY);
-        const curW = Math.max(24, pt.x - ob.minX);
-        const curH = Math.max(24, pt.y - ob.minY);
-        const factor = Math.max(0.35, Math.min(3.5, Math.max(curW / origW, curH / origH)));
-        selectionRef.current.indices.forEach((strokeIdx, arrIdx) => {
-          const orig = selDrag.origStrokes[arrIdx];
-          if (orig) page.strokes[strokeIdx] = scaleStroke(orig, ob.minX, ob.minY, factor, factor);
-        });
-      }
-      redrawCommittedLayer();
-      redrawLiveLayer();
-      return;
+      lastPenSeenAtRef.current = now;
     }
 
     if (e.pointerType === "touch") {
@@ -2234,7 +2616,44 @@ export function PenNoteEditor({
         touchGestureRef.current = null;
       }
       if (activeTouchMapRef.current.size === 0) {
+        const shouldFling =
+          gesture?.mode === "scroll" &&
+          gesture.committed &&
+          !removed?.palm &&
+          !isStylusProtecting(now) &&
+          now - touchVelocityRef.current.lastT < 90;
         touchGestureRef.current = null;
+
+        if (shouldFling) {
+          let vx = Math.max(-3.2, Math.min(3.2, touchVelocityRef.current.vx));
+          let vy = Math.max(-4.5, Math.min(4.5, touchVelocityRef.current.vy));
+          if (Math.hypot(vx, vy) > 0.12) {
+            cancelInertia();
+            let prevTs = performance.now();
+            const stepFling = (ts: number) => {
+              const dt = Math.min(32, Math.max(4, ts - prevTs));
+              prevTs = ts;
+              const prevPanX = panXRef.current;
+              const prevScrollY = scrollYRef.current;
+              commitViewportNow(
+                zoomRef.current,
+                prevPanX + vx * dt,
+                prevScrollY + vy * dt
+              );
+              const hitXEdge = Math.abs(panXRef.current - prevPanX) < 0.1;
+              const hitYEdge = Math.abs(scrollYRef.current - prevScrollY) < 0.1;
+              const decay = Math.pow(0.92, dt / 16.67);
+              vx = hitXEdge ? 0 : vx * decay;
+              vy = hitYEdge ? 0 : vy * decay;
+              if (Math.hypot(vx, vy) > 0.03) {
+                inertiaRafRef.current = requestAnimationFrame(stepFling);
+              } else {
+                inertiaRafRef.current = 0;
+              }
+            };
+            inertiaRafRef.current = requestAnimationFrame(stepFling);
+          }
+        }
       }
     }
 
@@ -2336,13 +2755,23 @@ export function PenNoteEditor({
       if (targetPage) {
         pushUndoSnapshot();
         targetPage.strokes = [...targetPage.strokes, finished.stroke];
+        invalidatePageCache(targetPage.id);
         redrawCommittedLayer();
         commitDocument();
       }
     }
+    if (pendingResizeRef.current && stageRef.current) {
+      pendingResizeRef.current = false;
+      const w = Math.max(240, stageRef.current.clientWidth);
+      const h = Math.max(200, stageRef.current.clientHeight);
+      stageSizeRef.current = { w, h };
+      setStageSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      commitViewportNow(zoomRef.current, panXRef.current, scrollYRef.current);
+    }
   };
 
   const handleStageWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    cancelInertia();
     const stage = stageRef.current;
     if (e.ctrlKey && stage) {
       e.preventDefault();
@@ -2357,9 +2786,11 @@ export function PenNoteEditor({
       const docY = (ay + oldM.scrollY) / oldM.effectiveScale;
       const nextFit = Math.max(0.24, (stageSizeRef.current.w - 24) / baseWidth);
       const nextScale = nextFit * nextZoom;
+      userPannedRef.current = true;
       applyViewportTransform(nextZoom, ax - docX * nextScale, docY * nextScale - ay);
       return;
     }
+    if (Math.abs(e.deltaX) >= 1) userPannedRef.current = true;
     applyViewportTransform(
       zoomRef.current,
       panXRef.current - e.deltaX,
@@ -2377,18 +2808,9 @@ export function PenNoteEditor({
   };
 
   const isLockedNote = Boolean(note.isLocked);
-  const renderFitScale = Math.max(0.24, (stageSize.w - 24) / baseWidth);
-  const effectiveScale = renderFitScale * zoom;
+  const effectiveScale = Math.max(0.24, (stageSize.w - 24) / baseWidth) * zoom;
   const { layouts, totalHeight } = computePageLayouts(pagesState);
   const maxScrollY = Math.max(0, Math.round(totalHeight * effectiveScale - stageSize.h));
-  const totalCanvasViewH = totalHeight * effectiveScale;
-  const thumbFraction =
-    totalCanvasViewH > 0 ? Math.min(1, stageSize.h / totalCanvasViewH) : 1;
-  const thumbHeightPx = Math.max(32, Math.round(stageSize.h * thumbFraction));
-  const thumbTopPx =
-    maxScrollY > 0
-      ? Math.round((scrollY / maxScrollY) * Math.max(0, stageSize.h - thumbHeightPx - 8)) + 4
-      : 4;
   const activeLayout = layouts[activePageIndex];
   const nearBottom =
     activeLayout &&
@@ -2467,6 +2889,29 @@ export function PenNoteEditor({
                 ? "Save failed"
                 : "Saved"}
         </span>
+
+        <button
+          type="button"
+          aria-pressed={floatingRefOpen}
+          aria-label="Toggle floating reference window"
+          title="Float Reference Note / Image / PDF"
+          onClick={(e) => {
+            spawnClickRipple(e);
+            setOpenPopover(null);
+            setNoteMenuOpen(false);
+            setFloatingRefOpen((prev) => !prev);
+          }}
+          className="ui-press ui-ripple-host flex h-11 w-11 shrink-0 items-center justify-center rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+          style={{
+            borderColor: floatingRefOpen ? "var(--accent)" : "var(--border-subtle)",
+            backgroundColor: floatingRefOpen ? "var(--surface-selected)" : undefined,
+          }}
+        >
+          <FloatWindowGlyph
+            size={16}
+            className={floatingRefOpen ? "text-[var(--accent)]" : "text-[var(--text-primary)]"}
+          />
+        </button>
 
         <button
           type="button"
@@ -3357,29 +3802,27 @@ export function PenNoteEditor({
           }}
         />
 
-        {/* Scroll position bar */}
-        {maxScrollY > 0 && (
-          <div
-            aria-hidden="true"
-            className={`pointer-events-none absolute right-1.5 z-20 w-1.5 rounded-full transition-opacity duration-200 ${
-              isScrollingActive ? "opacity-75" : "opacity-25"
-            }`}
-            style={{
-              top: `${thumbTopPx}px`,
-              height: `${thumbHeightPx}px`,
-              backgroundColor: "var(--accent)",
-            }}
-          />
-        )}
+        {/* Direct-DOM Scroll position thumb (zero React re-renders during scroll) */}
+        <div
+          ref={scrollThumbRef}
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 right-1.5 z-20 w-1.5 rounded-full transition-opacity duration-200"
+          style={{
+            display: "none",
+            height: "48px",
+            opacity: 0.25,
+            backgroundColor: "var(--accent)",
+          }}
+        />
 
-        {/* Zoom Reset Pill */}
-        {zoom > 1.03 && (
+        {/* Zoom / Pan Reset Pill */}
+        {isTransformActive && (
           <button
             type="button"
             onPointerDown={(e) => e.stopPropagation()}
             onTouchStart={(e) => e.stopPropagation()}
-            onClick={() => applyViewportTransform(1, 0, scrollYRef.current)}
-            className="ui-press absolute right-3 bottom-3 z-30 flex min-h-[38px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold shadow-md"
+            onClick={resetViewportView}
+            className="ui-press absolute right-3 bottom-3 z-30 flex min-h-[40px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold shadow-md"
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--accent)",
@@ -3551,6 +3994,14 @@ export function PenNoteEditor({
               }
             : null
         }
+      />
+
+      {/* Floating Reference Overlay (note / image / PDF) */}
+      <FloatingReferenceWindow
+        open={floatingRefOpen}
+        allNotes={allNotes}
+        currentNoteId={note.id}
+        onClose={() => setFloatingRefOpen(false)}
       />
     </div>
   );

@@ -80,6 +80,7 @@ import {
   CloseGlyph,
   CommandGlyph,
   CopyGlyph,
+  FileDocGlyph,
   FolderMoveGlyph,
   GridViewGlyph,
   ListViewGlyph,
@@ -182,6 +183,7 @@ export function NotesWorkspace() {
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
+  const [openTabIds, setOpenTabIds] = useState<string[]>([]);
   const [selectedItems, setSelectedItems] = useState<SelectionEntry[]>([]);
   const [anchorKey, setAnchorKey] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -442,11 +444,60 @@ export function NotesWorkspace() {
     ? folderMap.get(currentFolder.parentId) ?? null
     : null;
 
+  const openNoteInTab = useCallback((noteId: string) => {
+    setActiveNoteId(noteId);
+    setOpenTabIds((prev) => {
+      if (prev.includes(noteId)) return prev;
+      return [...prev, noteId].slice(-6);
+    });
+  }, []);
+
+  const closeNoteTab = useCallback(
+    (noteId: string) => {
+      const idx = openTabIds.indexOf(noteId);
+      const remaining = openTabIds.filter((id) => id !== noteId);
+      setOpenTabIds(remaining);
+      if (activeNoteId === noteId) {
+        const fallback =
+          remaining.length > 0
+            ? remaining[Math.min(Math.max(0, idx - 1), remaining.length - 1)]
+            : null;
+        setActiveNoteId(fallback);
+      }
+    },
+    [activeNoteId, openTabIds]
+  );
+
   const activeNote = useMemo(
     () => (activeNoteId ? notes.find((n) => n.id === activeNoteId) ?? null : null),
     [activeNoteId, notes]
   );
   const activeIsPenNote = Boolean(activeNote && isPenNoteContent(activeNote.content));
+
+  const openTabNotes = useMemo(() => {
+    const noteMap = new Map(notes.map((n) => [n.id, n]));
+    const visible: NoteItem[] = [];
+    const seen = new Set<string>();
+    const isTabUnlocked = (n: NoteItem) =>
+      !(
+        (n.isLocked && !unlockedNoteIds.has(n.id)) ||
+        (n.inheritedLockFolderId !== null &&
+          !unlockedFolderIds.has(n.inheritedLockFolderId))
+      );
+
+    for (const id of openTabIds) {
+      if (seen.has(id)) continue;
+      const found = noteMap.get(id);
+      if (found && !found.deletedAt && isTabUnlocked(found)) {
+        seen.add(id);
+        visible.push(found);
+      }
+    }
+    if (activeNote && !seen.has(activeNote.id) && isTabUnlocked(activeNote)) {
+      visible.push(activeNote);
+    }
+    return visible.slice(-6);
+  }, [activeNote, notes, openTabIds, unlockedFolderIds, unlockedNoteIds]);
 
   const breadcrumbs = useMemo(() => {
     const trail: FolderItem[] = [];
@@ -814,7 +865,7 @@ export function NotesWorkspace() {
         if (viewMode === "trash") {
           setViewMode("browse");
         }
-        setActiveNoteId(payload.id);
+        openNoteInTab(payload.id);
         announce("Created new note");
       } catch (err) {
         setActionError(
@@ -822,7 +873,7 @@ export function NotesWorkspace() {
         );
       }
     },
-    [announce, refreshWorkspaceSilent, viewMode]
+    [announce, openNoteInTab, refreshWorkspaceSilent, viewMode]
   );
 
   const handleCreatePenNote = useCallback(
@@ -1098,6 +1149,7 @@ export function NotesWorkspace() {
       if (activeNoteId === note.id) {
         setActiveNoteId(null);
       }
+      setOpenTabIds((prev) => prev.filter((id) => id !== note.id));
       setSelectedItems([]);
       setAnchorKey(null);
       await refreshWorkspaceSilent();
@@ -1125,13 +1177,24 @@ export function NotesWorkspace() {
         return;
       }
       applyWorkspace(payload as WorkspaceData);
+      if (body.action === "trash") {
+        const trashedNoteIds = new Set(
+          body.items.filter((it) => it.type === "note").map((it) => it.id)
+        );
+        if (trashedNoteIds.size > 0) {
+          setOpenTabIds((prev) => prev.filter((id) => !trashedNoteIds.has(id)));
+          if (activeNoteId && trashedNoteIds.has(activeNoteId)) {
+            setActiveNoteId(null);
+          }
+        }
+      }
       if (body.action === "trash" || body.action === "move") {
         setSelectedItems([]);
         setAnchorKey(null);
       }
       announce(`Updated ${body.items.length} items`);
     },
-    [announce, applyWorkspace]
+    [activeNoteId, announce, applyWorkspace]
   );
 
   const handleRestoreItems = useCallback(
@@ -1446,18 +1509,18 @@ export function NotesWorkspace() {
                 entityType: "note",
                 entityId: note.id,
                 entityName: note.title,
-                onVerified: () => setActiveNoteId(note.id),
+                onVerified: () => openNoteInTab(note.id),
               });
               return;
             }
-            setActiveNoteId(note.id);
+            openNoteInTab(note.id);
           },
         });
         return;
       }
-      setActiveNoteId(note.id);
+      openNoteInTab(note.id);
     },
-    [getLockGateForNote, unlockedFolderIds, unlockedNoteIds]
+    [getLockGateForNote, openNoteInTab, unlockedFolderIds, unlockedNoteIds]
   );
 
   const attemptOpenNoteById = useCallback(
@@ -1484,6 +1547,12 @@ export function NotesWorkspace() {
         if (activeNote && isNoteEffectivelyLocked(activeNote, nextFolders, unlockedNoteIds)) {
           setActiveNoteId(null);
         }
+        setOpenTabIds((prev) =>
+          prev.filter((id) => {
+            const n = notes.find((item) => item.id === id);
+            return n ? !isNoteEffectivelyLocked(n, nextFolders, unlockedNoteIds) : false;
+          })
+        );
         announce(`Locked folder ${folder.name}`);
         return;
       }
@@ -1501,6 +1570,7 @@ export function NotesWorkspace() {
       currentFolder,
       isFolderEffectivelyLocked,
       isNoteEffectivelyLocked,
+      notes,
       unlockedFolderIds,
       unlockedNoteIds,
     ]
@@ -1518,6 +1588,7 @@ export function NotesWorkspace() {
         if (activeNoteId === note.id) {
           setActiveNoteId(null);
         }
+        setOpenTabIds((prev) => prev.filter((id) => id !== note.id));
         announce(`Locked note ${note.title}`);
         return;
       }
@@ -1592,6 +1663,12 @@ export function NotesWorkspace() {
           if (activeNote && activeNote.folderId === dialog.entityId) {
             setActiveNoteId(null);
           }
+          setOpenTabIds((prev) =>
+            prev.filter((id) => {
+              const n = notes.find((item) => item.id === id);
+              return n ? n.folderId !== dialog.entityId : false;
+            })
+          );
         } else {
           setUnlockedNoteIds((prev) => {
             const next = new Set(prev);
@@ -1601,6 +1678,7 @@ export function NotesWorkspace() {
           if (activeNoteId === dialog.entityId) {
             setActiveNoteId(null);
           }
+          setOpenTabIds((prev) => prev.filter((id) => id !== dialog.entityId));
         }
         announce(`Protected ${dialog.entityName} with passcode`);
       } else if (dialog.mode === "change") {
@@ -1622,7 +1700,7 @@ export function NotesWorkspace() {
         announce(`Removed passcode from ${dialog.entityName}`);
       }
     },
-    [activeNote, activeNoteId, announce, currentFolderId, refreshWorkspaceSilent]
+    [activeNote, activeNoteId, announce, currentFolderId, notes, refreshWorkspaceSilent]
   );
 
   const handleLockAll = useCallback(() => {
@@ -1631,6 +1709,12 @@ export function NotesWorkspace() {
     if (activeNote && (activeNote.isLocked || activeNote.inheritedLockFolderId !== null)) {
       setActiveNoteId(null);
     }
+    setOpenTabIds((prev) =>
+      prev.filter((id) => {
+        const n = notes.find((item) => item.id === id);
+        return Boolean(n && !n.isLocked && n.inheritedLockFolderId === null);
+      })
+    );
     if (
       currentFolder &&
       (currentFolder.isLocked || currentFolder.inheritedLockFolderId !== null)
@@ -1638,7 +1722,7 @@ export function NotesWorkspace() {
       setCurrentFolderId(null);
     }
     announce("Locked all protected items");
-  }, [activeNote, announce, currentFolder]);
+  }, [activeNote, announce, currentFolder, notes]);
 
   const handleCreateLinkedNote = useCallback(
     async (title: string) => {
@@ -1658,10 +1742,10 @@ export function NotesWorkspace() {
       }
       const created = payload as NoteItem;
       await refreshWorkspaceSilent();
-      setActiveNoteId(created.id);
+      openNoteInTab(created.id);
       announce(`Created linked note ${created.title}`);
     },
-    [activeNote?.folderId, announce, currentFolderId, refreshWorkspaceSilent, viewMode]
+    [activeNote?.folderId, announce, currentFolderId, openNoteInTab, refreshWorkspaceSilent, viewMode]
   );
 
   // Global keyboard shortcuts for desktop file manager navigation
@@ -3291,32 +3375,122 @@ export function NotesWorkspace() {
           } focus:outline-none`}
         >
           {activeNote ? (
-            <Suspense
-              fallback={
+            <>
+              {openTabNotes.length > 0 && (
                 <div
-                  aria-busy="true"
-                  aria-label="Loading note editor"
-                  className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 px-4 py-6 sm:px-8"
+                  role="tablist"
+                  aria-label="Open notes"
+                  className="no-scrollbar flex h-11 shrink-0 items-center gap-1.5 overflow-x-auto border-b px-2 sm:px-3"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-sidebar)",
+                  }}
                 >
-                  <div
-                    className="h-9 w-56 animate-pulse rounded"
-                    style={{ backgroundColor: "var(--bg-chrome)" }}
-                  />
-                  <div
-                    className="h-[460px] w-full animate-pulse rounded-md border"
-                    style={{
-                      backgroundColor: "var(--bg-canvas)",
-                      borderColor: "var(--border-subtle)",
+                  {openTabNotes.map((tabNote) => {
+                    const isSelected = tabNote.id === activeNote.id;
+                    const isPen = isPenNoteContent(tabNote.content);
+                    return (
+                      <div
+                        key={tabNote.id}
+                        className="flex h-9 max-w-[176px] shrink-0 items-center gap-1 rounded-md border pl-2.5 pr-1 text-[12px] font-medium transition-colors"
+                        style={{
+                          borderColor: isSelected ? "var(--accent)" : "var(--border-subtle)",
+                          backgroundColor: isSelected ? "var(--bg-canvas)" : "var(--bg-chrome)",
+                          color: isSelected ? "var(--text-primary)" : "var(--text-secondary)",
+                        }}
+                      >
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={isSelected}
+                          onClick={(e) => {
+                            spawnClickRipple(e);
+                            attemptOpenNote(tabNote);
+                          }}
+                          className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left"
+                          title={tabNote.title || "Untitled Note"}
+                        >
+                          {isPen ? (
+                            <StylusPenGlyph
+                              size={13}
+                              className={
+                                isSelected ? "shrink-0 text-[var(--accent)]" : "shrink-0 opacity-75"
+                              }
+                            />
+                          ) : (
+                            <FileDocGlyph
+                              size={13}
+                              className={
+                                isSelected ? "shrink-0 text-[var(--accent)]" : "shrink-0 opacity-75"
+                              }
+                            />
+                          )}
+                          <span className="truncate">{tabNote.title || "Untitled Note"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Close ${tabNote.title || "Untitled Note"} tab`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            closeNoteTab(tabNote.id);
+                          }}
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                        >
+                          <CloseGlyph size={11} />
+                        </button>
+                      </div>
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    aria-label={activeIsPenNote ? "New pen note in tab" : "New note in tab"}
+                    title={activeIsPenNote ? "New pen note tab" : "New text note tab"}
+                    onClick={(e) => {
+                      spawnClickRipple(e);
+                      if (activeIsPenNote) {
+                        void handleCreatePenNote(activeNote.folderId);
+                      } else {
+                        void handleCreateNote(activeNote.folderId);
+                      }
                     }}
-                  />
+                    className="ui-press flex h-9 w-9 shrink-0 items-center justify-center rounded-md border text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      backgroundColor: "var(--bg-chrome)",
+                    }}
+                  >
+                    <PlusGlyph size={13} />
+                  </button>
                 </div>
-              }
-            >
-              {activeIsPenNote ? (
-                <LazyPenNoteEditor
-                  key={activeNote.id}
-                  note={activeNote}
-                  folders={folders}
+              )}
+              <Suspense
+                fallback={
+                  <div
+                    aria-busy="true"
+                    aria-label="Loading note editor"
+                    className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 px-4 py-6 sm:px-8"
+                  >
+                    <div
+                      className="h-9 w-56 animate-pulse rounded"
+                      style={{ backgroundColor: "var(--bg-chrome)" }}
+                    />
+                    <div
+                      className="h-[460px] w-full animate-pulse rounded-md border"
+                      style={{
+                        backgroundColor: "var(--bg-canvas)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    />
+                  </div>
+                }
+              >
+                {activeIsPenNote ? (
+                  <LazyPenNoteEditor
+                    key={activeNote.id}
+                    note={activeNote}
+                    allNotes={notes}
+                    folders={folders}
                   onNoteLockAction={handleNoteLockAction}
                   onBack={() => {
                     setActiveNoteId(null);
@@ -3407,7 +3581,8 @@ export function NotesWorkspace() {
                   }
                 />
               )}
-            </Suspense>
+              </Suspense>
+            </>
           ) : viewMode === "calendar" ? (
             <div className="flex-1 px-3.5 py-4 sm:px-7 sm:py-6">
               <Suspense
