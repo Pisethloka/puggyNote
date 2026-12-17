@@ -8,6 +8,7 @@ import {
   hitTestStroke,
   parseSketchPayload,
   renderStrokeToCanvas,
+  resolveSketchColor,
   serializeSketchPayload,
   type SketchColorId,
   type SketchPaperBg,
@@ -168,7 +169,7 @@ export function SketchCanvas({
       refreshPalette();
       drawBackground(ctx, cssW, cssH, nextBg);
       for (const stroke of strokesRef.current) {
-        renderStrokeToCanvas(ctx, stroke, paletteCacheRef.current[stroke.c]);
+        renderStrokeToCanvas(ctx, stroke, resolveSketchColor(stroke.c, paletteCacheRef.current));
       }
     },
     [drawBackground, height, paperBg, refreshPalette]
@@ -185,7 +186,7 @@ export function SketchCanvas({
     ctx.clearRect(0, 0, stage.clientWidth, height);
     const active = activeStrokeRef.current;
     if (active) {
-      renderStrokeToCanvas(ctx, active, paletteCacheRef.current[active.c]);
+      renderStrokeToCanvas(ctx, active, resolveSketchColor(active.c, paletteCacheRef.current));
     }
   }, [height]);
 

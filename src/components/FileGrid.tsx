@@ -12,6 +12,7 @@ import type { DragPayload } from "@/components/Sidebar";
 import {
   SKETCH_COLORS,
   extractPenNoteSvgPreview,
+  isHexColor,
   isPenNoteContent,
 } from "@/lib/sketch";
 import { FolderIcon } from "@/components/icons/FolderIcon";
@@ -1125,12 +1126,15 @@ function FileGridInner({
                                 const colorMeta =
                                   SKETCH_COLORS.find((c) => c.id === p.color) ??
                                   SKETCH_COLORS[0];
+                                const strokeVal = isHexColor(p.color)
+                                  ? p.color
+                                  : `var(${colorMeta.cssVar})`;
                                 return (
                                   <path
                                     key={idx}
                                     d={p.d}
                                     fill="none"
-                                    stroke={`var(${colorMeta.cssVar})`}
+                                    stroke={strokeVal}
                                     strokeWidth={Math.max(5, p.width * 1.4)}
                                     strokeLinecap="round"
                                     strokeLinejoin="round"

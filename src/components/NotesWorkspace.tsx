@@ -468,6 +468,8 @@ export function NotesWorkspace() {
 
   const openNoteInTab = useCallback((noteId: string) => {
     setActiveNoteId(noteId);
+    setSidebarCollapsed(true);
+    setMobileMenuOpen(false);
     setOpenTabIds((prev) => {
       if (prev.includes(noteId)) return prev;
       return [...prev, noteId].slice(-6);
@@ -485,6 +487,9 @@ export function NotesWorkspace() {
             ? remaining[Math.min(Math.max(0, idx - 1), remaining.length - 1)]
             : null;
         setActiveNoteId(fallback);
+        if (fallback === null) {
+          setSidebarCollapsed(false);
+        }
       }
     },
     [activeNoteId, openTabIds]
@@ -3521,6 +3526,7 @@ export function NotesWorkspace() {
                   onNoteLockAction={handleNoteLockAction}
                   onBack={() => {
                     setActiveNoteId(null);
+                    setSidebarCollapsed(false);
                     setSelectedItems([]);
                     setAnchorKey(null);
                   }}
@@ -3573,6 +3579,7 @@ export function NotesWorkspace() {
                   onNoteLockAction={handleNoteLockAction}
                   onBack={() => {
                     setActiveNoteId(null);
+                    setSidebarCollapsed(false);
                     setSelectedItems([]);
                     setAnchorKey(null);
                   }}

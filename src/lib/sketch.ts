@@ -6,9 +6,11 @@ export type SketchColorId =
   | "amber"
   | "plum";
 
+export type SketchColorValue = SketchColorId | `#${string}`;
 export type SketchTool = "pen" | "hl" | "eraser" | "lasso" | "hand";
-export type SketchBrush = "ballpoint" | "fountain" | "pencil" | "hl";
-export type PenBrushStyle = "ballpoint" | "fountain" | "pencil";
+export type SketchBrush = "ballpoint" | "fountain" | "pencil" | "brush" | "hl";
+export type PenBrushStyle = "ballpoint" | "fountain" | "pencil" | "brush";
+export type SketchLineStyle = "solid" | "dashed" | "dotted";
 export type SketchPaperBg = "plain" | "ruled" | "grid" | "cornell" | "music";
 
 export interface SketchStroke {
@@ -16,7 +18,9 @@ export interface SketchStroke {
   t: "pen" | "hl";
   /** Optional brush engine for pen strokes (defaults to 'ballpoint' when omitted) */
   b?: PenBrushStyle;
-  c: SketchColorId;
+  /** Optional line dash pattern: 'd' = dashed, 't' = dotted (omitted = solid) */
+  ls?: "d" | "t";
+  c: SketchColorValue;
   /** base stroke width in logical px */
   s: number;
   /** points: [x, y, pressure] */
@@ -25,6 +29,18 @@ export interface SketchStroke {
   at?: number;
   /** Attachment ID of linked voice recording */
   aid?: string;
+}
+
+export interface SketchImageItem {
+  id: string;
+  attId: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Rotation in degrees (0 | 90 | 180 | 270) */
+  r?: number;
+  name?: string;
 }
 
 export interface SketchPdfBgRef {
@@ -39,6 +55,7 @@ export interface SketchPage {
   h: number;
   bg?: SketchPaperBg;
   pdfBg?: SketchPdfBgRef;
+  images?: SketchImageItem[];
   strokes: SketchStroke[];
 }
 
@@ -52,7 +69,7 @@ export interface SketchAudioMemo {
 
 export interface SketchFavoriteSlot {
   brush: SketchBrush;
-  color: SketchColorId;
+  color: SketchColorValue;
   size: number;
 }
 
@@ -121,6 +138,34 @@ export const PEN_NOTE_MIN_HEIGHT = 800;
 export const PEN_NOTE_STEP_HEIGHT = 600;
 
 const PEN_NOTE_FENCE_RE = /^\s*```pen-note\s*\r?\n([\s\S]*?)\r?\n```\s*$/i;
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+
+export function isHexColor(val: string): val is `#${string}` {
+  return HEX_COLOR_RE.test(val);
+}
+
+export function sanitizeSketchColor(
+  raw: unknown,
+  fallback: SketchColorValue = "ink"
+): SketchColorValue {
+  if (typeof raw !== "string") return fallback;
+  const trimmed = raw.trim();
+  if (VALID_COLORS.has(trimmed as SketchColorId)) {
+    return trimmed as SketchColorId;
+  }
+  if (isHexColor(trimmed)) {
+    return trimmed.toLowerCase() as `#${string}`;
+  }
+  return fallback;
+}
+
+export function resolveSketchColor(
+  color: SketchColorValue,
+  palette: Record<SketchColorId, string>
+): string {
+  if (isHexColor(color)) return color;
+  return palette[color] ?? palette.ink;
+}
 
 const VALID_COLORS = new Set<SketchColorId>(SKETCH_COLORS.map((c) => c.id));
 const VALID_PAPER_BGS = new Set<SketchPaperBg>([
@@ -134,11 +179,13 @@ const VALID_PEN_BRUSHES = new Set<PenBrushStyle>([
   "ballpoint",
   "fountain",
   "pencil",
+  "brush",
 ]);
 const VALID_ALL_BRUSHES = new Set<SketchBrush>([
   "ballpoint",
   "fountain",
   "pencil",
+  "brush",
   "hl",
 ]);
 
@@ -177,14 +224,14 @@ function sanitizeStroke(st: unknown): SketchStroke | null {
     raw.b !== "ballpoint"
       ? (raw.b as PenBrushStyle)
       : undefined;
-  const c: SketchColorId = VALID_COLORS.has(raw.c as SketchColorId)
-    ? (raw.c as SketchColorId)
-    : "ink";
+  const c = sanitizeSketchColor(raw.c, "ink");
   const s = Number.isFinite(Number(raw.s))
-    ? Math.min(32, Math.max(1, round1(Number(raw.s))))
+    ? Math.min(40, Math.max(1, round1(Number(raw.s))))
     : t === "hl"
       ? 14
       : 2.5;
+  const ls: "d" | "t" | undefined =
+    t === "pen" && (raw.ls === "d" || raw.ls === "t") ? raw.ls : undefined;
   const points: Array<[number, number, number]> = [];
   for (const pt of raw.p) {
     if (!Array.isArray(pt) || pt.length < 2) continue;
@@ -202,6 +249,7 @@ function sanitizeStroke(st: unknown): SketchStroke | null {
 
   const out: SketchStroke = { t, c, s, p: points };
   if (b) out.b = b;
+  if (ls) out.ls = ls;
   if (typeof raw.at === "number" && Number.isFinite(raw.at) && raw.at >= 0) {
     out.at = Math.round(raw.at);
   }
@@ -209,6 +257,43 @@ function sanitizeStroke(st: unknown): SketchStroke | null {
     out.aid = raw.aid.trim().slice(0, 128);
   }
   return out;
+}
+
+function sanitizeImageItem(raw: unknown): SketchImageItem | null {
+  if (!raw || typeof raw !== "object") return null;
+  const item = raw as Partial<SketchImageItem>;
+  if (typeof item.attId !== "string" || !item.attId.trim()) return null;
+  const id =
+    typeof item.id === "string" && item.id.trim()
+      ? item.id.trim().slice(0, 80)
+      : `img-${item.attId.trim().slice(0, 16)}`;
+  const x = Number.isFinite(Number(item.x)) ? round1(Number(item.x)) : 40;
+  const y = Number.isFinite(Number(item.y)) ? round1(Number(item.y)) : 40;
+  const w = Number.isFinite(Number(item.w))
+    ? Math.min(2200, Math.max(48, round1(Number(item.w))))
+    : 280;
+  const h = Number.isFinite(Number(item.h))
+    ? Math.min(4800, Math.max(48, round1(Number(item.h))))
+    : 200;
+  const rawRot = Number(item.r);
+  const r =
+    Number.isFinite(rawRot) && (rawRot === 90 || rawRot === 180 || rawRot === 270)
+      ? rawRot
+      : undefined;
+  const name =
+    typeof item.name === "string" && item.name.trim()
+      ? item.name.trim().slice(0, 120)
+      : undefined;
+  return {
+    id,
+    attId: item.attId.trim(),
+    x,
+    y,
+    w,
+    h,
+    ...(r ? { r } : {}),
+    ...(name ? { name } : {}),
+  };
 }
 
 function makePageId(index: number): string {
@@ -323,11 +408,9 @@ function sanitizeFavorites(raw: unknown): SketchFavoriteSlot[] {
     const brush = VALID_ALL_BRUSHES.has(candidate.brush as SketchBrush)
       ? (candidate.brush as SketchBrush)
       : def.brush;
-    const color = VALID_COLORS.has(candidate.color as SketchColorId)
-      ? (candidate.color as SketchColorId)
-      : def.color;
+    const color = sanitizeSketchColor(candidate.color, def.color);
     const size = Number.isFinite(Number(candidate.size))
-      ? Math.min(32, Math.max(1, round1(Number(candidate.size))))
+      ? Math.min(40, Math.max(1, round1(Number(candidate.size))))
       : def.size;
     slots.push({ brush, color, size });
   }
@@ -407,6 +490,11 @@ export function parsePenNoteContent(content: string): PenNoteDocument {
               : {}),
           };
         }
+        const images = Array.isArray(rawPage.images)
+          ? rawPage.images
+              .map((im) => sanitizeImageItem(im))
+              .filter((im): im is SketchImageItem => im !== null)
+          : [];
         pages.push({
           id:
             typeof rawPage.id === "string" && rawPage.id.trim()
@@ -416,6 +504,7 @@ export function parsePenNoteContent(content: string): PenNoteDocument {
           h: pageH,
           bg: pageBg,
           ...(pdfBg ? { pdfBg } : {}),
+          ...(images.length > 0 ? { images } : {}),
           strokes,
         });
       });
@@ -485,12 +574,18 @@ export function serializePenNoteContent(doc: PenNoteDocument): string {
     const strokes = pg.strokes
       .map((st) => sanitizeStroke(st))
       .filter((st): st is SketchStroke => st !== null);
+    const images = Array.isArray(pg.images)
+      ? pg.images
+          .map((im) => sanitizeImageItem(im))
+          .filter((im): im is SketchImageItem => im !== null)
+      : [];
     const out: SketchPage = {
       id: pg.id?.trim() || `p${idx + 1}`,
       w: cleanW,
       h: cleanH,
       bg: cleanBg,
       ...(pg.pdfBg?.attId ? { pdfBg: pg.pdfBg } : {}),
+      ...(images.length > 0 ? { images } : {}),
       strokes,
     };
     return out;
@@ -545,7 +640,7 @@ export function extractPenNoteSvgPreview(
   audioCount: number;
   paths: Array<{
     d: string;
-    color: SketchColorId;
+    color: SketchColorValue;
     width: number;
     isHighlighter: boolean;
   }>;
@@ -559,7 +654,7 @@ export function extractPenNoteSvgPreview(
   const strokes = firstPage?.strokes ?? [];
   const paths: Array<{
     d: string;
-    color: SketchColorId;
+    color: SketchColorValue;
     width: number;
     isHighlighter: boolean;
   }> = [];
@@ -778,6 +873,38 @@ export function renderStrokeToCanvas(
   }
 
   const brush = stroke.b ?? "ballpoint";
+  if (stroke.ls === "d") {
+    ctx.setLineDash([Math.max(6, stroke.s * 3.2), Math.max(5, stroke.s * 2.2)]);
+  } else if (stroke.ls === "t") {
+    ctx.setLineDash([Math.max(1, stroke.s * 0.25), Math.max(5, stroke.s * 2.1)]);
+  }
+
+  if (brush === "brush") {
+    let prevMidX = pts[0][0];
+    let prevMidY = pts[0][1];
+    for (let i = 1; i < pts.length; i += 1) {
+      const prev = pts[i - 1];
+      const cur = pts[i];
+      const midX = (prev[0] + cur[0]) / 2;
+      const midY = (prev[1] + cur[1]) / 2;
+      const pressure = cur[2] > 0 ? cur[2] : 0.5;
+      ctx.lineWidth = Math.max(1.2, stroke.s * (0.4 + pressure * 1.45));
+      ctx.beginPath();
+      ctx.moveTo(prevMidX, prevMidY);
+      ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
+      ctx.stroke();
+      prevMidX = midX;
+      prevMidY = midY;
+    }
+    const tail = pts[pts.length - 1];
+    ctx.lineWidth = Math.max(1.2, stroke.s * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(prevMidX, prevMidY);
+    ctx.lineTo(tail[0], tail[1]);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
 
   if (brush === "pencil") {
     let prevMidX = pts[0][0];
@@ -881,7 +1008,7 @@ export function renderStrokeSegment(
   resolvedColor: string
 ): void {
   const pts = stroke.p;
-  if (pts.length === 0 || stroke.t === "hl") return;
+  if (pts.length === 0 || stroke.t === "hl" || stroke.ls) return;
   const start = Math.max(1, fromIndex);
   if (start >= pts.length) return;
 
@@ -909,6 +1036,13 @@ export function renderStrokeSegment(
       const w = Math.max(0.8, stroke.s * (0.55 + pressure * 0.65));
       ctx.globalAlpha = Math.min(0.92, 0.36 + pressure * 0.48);
       ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(p0x, p0y);
+      ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
+      ctx.stroke();
+    } else if (brush === "brush") {
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = Math.max(1.2, stroke.s * (0.4 + pressure * 1.45));
       ctx.beginPath();
       ctx.moveTo(p0x, p0y);
       ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);

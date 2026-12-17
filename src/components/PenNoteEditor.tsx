@@ -21,9 +21,11 @@ import {
   drawPaperTemplate,
   getSelectionBounds,
   hitTestStroke,
+  isHexColor,
   parsePenNoteContent,
   renderStrokeSegment,
   renderStrokeToCanvas,
+  resolveSketchColor,
   scaleStroke,
   serializePenNoteContent,
   strokeIntersectsLasso,
@@ -32,7 +34,10 @@ import {
   type PenNoteDocument,
   type SketchAudioMemo,
   type SketchColorId,
+  type SketchColorValue,
   type SketchFavoriteSlot,
+  type SketchImageItem,
+  type SketchLineStyle,
   type SketchPage,
   type SketchPaperBg,
   type SketchStroke,
@@ -50,11 +55,13 @@ import {
   CloseGlyph,
   CopyGlyph,
   EraserGlyph,
+  EyeGlyph,
   FloatWindowGlyph,
   FolderMoveGlyph,
   FountainPenGlyph,
   HandPanGlyph,
   HighlightGlyph,
+  ImageGlyph,
   LassoGlyph,
   LockGlyph,
   MicGlyph,
@@ -127,15 +134,10 @@ interface PenNoteEditorProps {
 
 const PAGE_GAP = 10;
 const MAX_ZOOM = 4;
-const PEN_WIDTHS = [
-  { id: "fine", label: "Fine", size: 2 },
-  { id: "med", label: "Med", size: 3.5 },
-  { id: "bold", label: "Bold", size: 6 },
-];
-const HL_WIDTHS = [
-  { id: "thin", label: "Thin", size: 12 },
-  { id: "med", label: "Med", size: 18 },
-  { id: "wide", label: "Wide", size: 26 },
+
+const EXTRA_INK_HEXES: Array<{ label: string; hex: `#${string}` }> = [
+  { label: "Crimson", hex: "#e03e3e" },
+  { label: "Sky", hex: "#0ea5e9" },
 ];
 
 const EDITOR_THEMES: Array<{ id: ThemeId; label: string }> = [
@@ -149,6 +151,9 @@ function clonePages(pages: SketchPage[]): SketchPage[] {
   return pages.map((pg) => ({
     ...pg,
     ...(pg.pdfBg ? { pdfBg: { ...pg.pdfBg } } : {}),
+    ...(pg.images && pg.images.length > 0
+      ? { images: pg.images.map((im) => ({ ...im })) }
+      : {}),
     strokes: pg.strokes.map((st) => ({
       ...st,
       p: st.p.map(([x, y, pr]) => [x, y, pr]),
@@ -156,8 +161,9 @@ function clonePages(pages: SketchPage[]): SketchPage[] {
   }));
 }
 
-function getBrushColorCss(colorId: SketchColorId): string {
-  const found = SKETCH_COLORS.find((c) => c.id === colorId);
+function getBrushColorCss(colorVal: SketchColorValue): string {
+  if (isHexColor(colorVal)) return colorVal;
+  const found = SKETCH_COLORS.find((c) => c.id === colorVal);
   return found ? `var(${found.cssVar}, ${found.fallback})` : "#1c1b1a";
 }
 
@@ -207,10 +213,12 @@ export function PenNoteEditor({
   const [tool, setTool] = useState<PenToolMode>("pen");
   const [lastDrawTool, setLastDrawTool] = useState<"pen" | "hl" | "eraser" | "lasso">("pen");
   const [penBrush, setPenBrush] = useState<PenBrushStyle>("ballpoint");
-  const [color, setColor] = useState<SketchColorId>("ink");
+  const [lineStyle, setLineStyle] = useState<SketchLineStyle>("solid");
+  const [color, setColor] = useState<SketchColorValue>("ink");
   const [penSize, setPenSize] = useState<number>(3.5);
   const [hlSize, setHlSize] = useState<number>(18);
   const [shapeAssistEnabled, setShapeAssistEnabled] = useState<boolean>(true);
+  const [readOnlyMode, setReadOnlyMode] = useState<boolean>(false);
   const [paperBg, setPaperBg] = useState<SketchPaperBg>(initialDoc.bg);
 
   const [pagesState, setPagesState] = useState<SketchPage[]>(initialDoc.pages);
@@ -261,6 +269,11 @@ export function PenNoteEditor({
   } | null>(null);
 
   const [selection, setSelection] = useState<LassoSelection | null>(null);
+  const [selectedImage, setSelectedImage] = useState<{
+    pageIndex: number;
+    imageId: string;
+  } | null>(null);
+  const [isFileDragOver, setIsFileDragOver] = useState<boolean>(false);
   const [ocrModalOpen, setOcrModalOpen] = useState<boolean>(false);
   const [ocrLoading, setOcrLoading] = useState<boolean>(false);
   const [ocrProgress, setOcrProgress] = useState<number>(0);
@@ -282,6 +295,7 @@ export function PenNoteEditor({
   const canvasMoreBtnRef = useRef<HTMLButtonElement>(null);
   const noteMenuRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const imageFileInputRef = useRef<HTMLInputElement>(null);
 
   const baseWidth = initialDoc.w ?? PEN_NOTE_DEFAULT_WIDTH;
   const pagesRef = useRef<SketchPage[]>(clonePages(initialDoc.pages));
@@ -301,6 +315,17 @@ export function PenNoteEditor({
   } | null>(null);
   const lassoPolygonRef = useRef<{ pageIndex: number; points: Array<[number, number]> } | null>(null);
   const selectionRef = useRef<LassoSelection | null>(null);
+  const selectedImageRef = useRef<{ pageIndex: number; imageId: string } | null>(null);
+  const readOnlyModeRef = useRef<boolean>(false);
+  const imageDragRef = useRef<{
+    mode: "move" | "nw" | "ne" | "sw" | "se";
+    pageIndex: number;
+    imageId: string;
+    startX: number;
+    startY: number;
+    orig: SketchImageItem;
+    moved: boolean;
+  } | null>(null);
   const selectionDragRef = useRef<{
     mode: "move" | "resize";
     pageIndex: number;
@@ -481,6 +506,14 @@ export function PenNoteEditor({
   useEffect(() => {
     selectionRef.current = selection;
   }, [selection]);
+
+  useEffect(() => {
+    selectedImageRef.current = selectedImage;
+  }, [selectedImage]);
+
+  useEffect(() => {
+    readOnlyModeRef.current = readOnlyMode;
+  }, [readOnlyMode]);
 
   useEffect(() => {
     activePageIndexRef.current = activePageIndex;
@@ -686,9 +719,51 @@ export function PenNoteEditor({
         );
       }
 
+      const drawImageList = (targetCtx: CanvasRenderingContext2D, imgs?: SketchImageItem[]) => {
+        if (!imgs || imgs.length === 0) return;
+        for (const item of imgs) {
+          const cachedImg = pdfImageCacheRef.current.get(item.attId);
+          if (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
+            targetCtx.save();
+            const cx = item.x + item.w / 2;
+            const cy = item.y + item.h / 2;
+            if (item.r) {
+              targetCtx.translate(cx, cy);
+              targetCtx.rotate((item.r * Math.PI) / 180);
+              targetCtx.drawImage(cachedImg, -item.w / 2, -item.h / 2, item.w, item.h);
+            } else {
+              targetCtx.drawImage(cachedImg, item.x, item.y, item.w, item.h);
+            }
+            targetCtx.restore();
+          } else {
+            targetCtx.save();
+            targetCtx.strokeStyle = tokens.borderCol;
+            targetCtx.lineWidth = 1.2;
+            targetCtx.strokeRect(item.x, item.y, item.w, item.h);
+            targetCtx.restore();
+            if (!pdfImageLoadingRef.current.has(item.attId)) {
+              pdfImageLoadingRef.current.add(item.attId);
+              const img = new Image();
+              img.onload = () => {
+                pdfImageCacheRef.current.set(item.attId, img);
+                pdfImageLoadingRef.current.delete(item.attId);
+                invalidatePageCache(page.id);
+                redrawCommittedRef.current();
+              };
+              img.onerror = () => {
+                pdfImageLoadingRef.current.delete(item.attId);
+              };
+              img.src = `/api/attachments/${item.attId}`;
+            }
+          }
+        }
+      };
+
+      drawImageList(octx, page.images);
+
       const palette = paletteCacheRef.current;
       for (const stroke of page.strokes) {
-        renderStrokeToCanvas(octx, stroke, palette[stroke.c]);
+        renderStrokeToCanvas(octx, stroke, resolveSketchColor(stroke.c, palette));
       }
 
       const cache = pageBitmapCacheRef.current;
@@ -827,6 +902,23 @@ export function PenNoteEditor({
           );
         }
 
+        if (page.images && page.images.length > 0) {
+          for (const item of page.images) {
+            const cachedImg = pdfImageCacheRef.current.get(item.attId);
+            if (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
+              ctx.save();
+              if (item.r) {
+                ctx.translate(item.x + item.w / 2, item.y + item.h / 2);
+                ctx.rotate((item.r * Math.PI) / 180);
+                ctx.drawImage(cachedImg, -item.w / 2, -item.h / 2, item.w, item.h);
+              } else {
+                ctx.drawImage(cachedImg, item.x, item.y, item.w, item.h);
+              }
+              ctx.restore();
+            }
+          }
+        }
+
         for (const stroke of page.strokes) {
           let minY = Infinity;
           let maxY = -Infinity;
@@ -849,7 +941,7 @@ export function PenNoteEditor({
           ) {
             opacityScale = 0.22;
           }
-          renderStrokeToCanvas(ctx, stroke, palette[stroke.c], {
+          renderStrokeToCanvas(ctx, stroke, resolveSketchColor(stroke.c, palette), {
             opacityScale,
           });
         }
@@ -914,8 +1006,10 @@ export function PenNoteEditor({
         active &&
         active.stroke === liveStrokeObjRef.current &&
         active.stroke.t !== "hl" &&
+        !active.stroke.ls &&
         !lasso &&
-        (!sel || sel.indices.length === 0)
+        (!sel || sel.indices.length === 0) &&
+        !selectedImageRef.current
       ) {
         const layout = layouts[active.pageIndex];
         if (layout && active.stroke.p.length > liveDrawnCountRef.current) {
@@ -929,7 +1023,7 @@ export function PenNoteEditor({
             ctx,
             active.stroke,
             fromIdx,
-            paletteCacheRef.current[active.stroke.c]
+            resolveSketchColor(active.stroke.c, paletteCacheRef.current)
           );
           ctx.restore();
           liveDrawnCountRef.current = active.stroke.p.length;
@@ -952,7 +1046,7 @@ export function PenNoteEditor({
           renderStrokeToCanvas(
             ctx,
             active.stroke,
-            paletteCacheRef.current[active.stroke.c]
+            resolveSketchColor(active.stroke.c, paletteCacheRef.current)
           );
           ctx.restore();
           liveStrokeObjRef.current = active.stroke;
@@ -961,6 +1055,35 @@ export function PenNoteEditor({
       } else {
         liveStrokeObjRef.current = null;
         liveDrawnCountRef.current = 0;
+      }
+
+      const selImg = selectedImageRef.current;
+      if (selImg) {
+        const layout = layouts[selImg.pageIndex];
+        const page = pagesRef.current[selImg.pageIndex];
+        const item = page?.images?.find((im) => im.id === selImg.imageId);
+        if (layout && item) {
+          ctx.save();
+          ctx.translate(0, layout.top);
+          ctx.strokeStyle = accentCol;
+          ctx.lineWidth = 2.2 / effectiveScale;
+          ctx.setLineDash([7 / effectiveScale, 5 / effectiveScale]);
+          ctx.strokeRect(item.x, item.y, item.w, item.h);
+          ctx.setLineDash([]);
+          const hr = 9 / effectiveScale;
+          const corners: Array<[number, number]> = [
+            [item.x, item.y],
+            [item.x + item.w, item.y],
+            [item.x, item.y + item.h],
+            [item.x + item.w, item.y + item.h],
+          ];
+          for (const [cx, cy] of corners) {
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(cx - hr, cy - hr, hr * 2, hr * 2);
+            ctx.strokeRect(cx - hr, cy - hr, hr * 2, hr * 2);
+          }
+          ctx.restore();
+        }
       }
 
       if (lasso && lasso.points.length > 1) {
@@ -1249,6 +1372,8 @@ export function PenNoteEditor({
     ocrTextRef.current = nextOcr;
     setOcrText(nextOcr);
     setSelection(null);
+    setSelectedImage(null);
+    selectedImageRef.current = null;
     undoStackRef.current = [];
     redoStackRef.current = [];
     setUndoCount(0);
@@ -1510,6 +1635,8 @@ export function PenNoteEditor({
       setActivePageIndex(activePageIndexRef.current);
     }
     setSelection(null);
+    setSelectedImage(null);
+    selectedImageRef.current = null;
     setUndoCount(undoStackRef.current.length);
     setRedoCount(redoStackRef.current.length);
     invalidatePageCache();
@@ -1524,6 +1651,8 @@ export function PenNoteEditor({
     undoStackRef.current.push(clonePages(pagesRef.current));
     pagesRef.current = next;
     setSelection(null);
+    setSelectedImage(null);
+    selectedImageRef.current = null;
     setUndoCount(undoStackRef.current.length);
     setRedoCount(redoStackRef.current.length);
     invalidatePageCache();
@@ -1657,6 +1786,8 @@ export function PenNoteEditor({
     activePageIndexRef.current = nextIdx;
     setActivePageIndex(nextIdx);
     setSelection(null);
+    setSelectedImage(null);
+    selectedImageRef.current = null;
     commitDocument();
     commitViewportNow(zoomRef.current, panXRef.current, scrollYRef.current);
   };
@@ -1672,6 +1803,8 @@ export function PenNoteEditor({
     activePageIndexRef.current = targetIdx;
     setActivePageIndex(targetIdx);
     setSelection(null);
+    setSelectedImage(null);
+    selectedImageRef.current = null;
     commitDocument();
     commitViewportNow(zoomRef.current, panXRef.current, scrollYRef.current);
   };
@@ -1744,6 +1877,202 @@ export function PenNoteEditor({
       setPdfImporting(false);
       setPdfProgressLabel("");
     }
+  };
+
+  // Embedded canvas images (drop / paste / picker + 4-corner resize & move)
+  const insertImageFileToPage = useCallback(
+    async (file: File, dropClient?: { x: number; y: number }) => {
+      if (!onUploadAttachment) {
+        showToast("Image upload is not available here.");
+        return;
+      }
+      try {
+        const dims = await new Promise<{ width: number; height: number }>((resolve) => {
+          const objUrl = URL.createObjectURL(file);
+          const probe = new Image();
+          probe.onload = () => {
+            URL.revokeObjectURL(objUrl);
+            resolve({
+              width: Math.max(1, probe.naturalWidth || 400),
+              height: Math.max(1, probe.naturalHeight || 300),
+            });
+          };
+          probe.onerror = () => {
+            URL.revokeObjectURL(objUrl);
+            resolve({ width: 400, height: 300 });
+          };
+          probe.src = objUrl;
+        });
+
+        const att = await onUploadAttachment(note.id, file, {
+          width: dims.width,
+          height: dims.height,
+        });
+
+        let targetIdx = activePageIndexRef.current;
+        let centerPt: { x: number; y: number } | null = null;
+        if (dropClient) {
+          const pt = clientToPagePoint(dropClient.x, dropClient.y);
+          if (pt) {
+            targetIdx = pt.pageIndex;
+            centerPt = { x: pt.x, y: pt.y };
+          }
+        }
+        const targetPage = pagesRef.current[targetIdx] ?? pagesRef.current[0];
+        if (!targetPage) return;
+        const pageIndex = pagesRef.current.indexOf(targetPage);
+        const pageW = targetPage.w ?? baseWidth;
+        const pageH = targetPage.h;
+        const maxW = Math.round(pageW * 0.62);
+        const aspect = dims.height / Math.max(1, dims.width);
+        let drawW = Math.min(maxW, Math.max(180, dims.width));
+        let drawH = Math.round(drawW * aspect);
+        if (drawH > pageH * 0.72) {
+          drawH = Math.round(pageH * 0.72);
+          drawW = Math.max(80, Math.round(drawH / aspect));
+        }
+
+        let x = Math.round((pageW - drawW) / 2);
+        let y = 120;
+        if (centerPt) {
+          x = Math.round(centerPt.x - drawW / 2);
+          y = Math.round(centerPt.y - drawH / 2);
+        } else {
+          const { effectiveScale, scrollY: sy, layouts } = getScaleAndPan();
+          const layout = layouts[pageIndex];
+          if (layout) {
+            const viewCenterLogicalY = (sy + stageSizeRef.current.h * 0.42) / effectiveScale;
+            y = Math.round(viewCenterLogicalY - layout.top - drawH / 2);
+          }
+        }
+        x = Math.max(12, Math.min(pageW - drawW - 12, x));
+        y = Math.max(12, Math.min(pageH - drawH - 12, y));
+
+        const imgItem: SketchImageItem = {
+          id: `img-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          attId: att.id,
+          x,
+          y,
+          w: drawW,
+          h: drawH,
+          name: file.name,
+        };
+
+        pushUndoSnapshot();
+        targetPage.images = [...(targetPage.images ?? []), imgItem];
+        invalidatePageCache(targetPage.id);
+        setSelection(null);
+        selectionRef.current = null;
+        const nextSelImg = { pageIndex, imageId: imgItem.id };
+        selectedImageRef.current = nextSelImg;
+        setSelectedImage(nextSelImg);
+        redrawCommittedLayer();
+        redrawLiveLayer();
+        commitDocument();
+        showToast("Inserted image. Drag corners to resize.");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Could not insert image.");
+      }
+    },
+    [
+      baseWidth,
+      clientToPagePoint,
+      commitDocument,
+      getScaleAndPan,
+      invalidatePageCache,
+      note.id,
+      onUploadAttachment,
+      pushUndoSnapshot,
+      redrawCommittedLayer,
+      redrawLiveLayer,
+      showToast,
+    ]
+  );
+
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const activeEl = document.activeElement;
+      if (
+        activeEl &&
+        (activeEl.tagName === "INPUT" ||
+          activeEl.tagName === "TEXTAREA" ||
+          (activeEl as HTMLElement).isContentEditable)
+      ) {
+        return;
+      }
+      if (readOnlyModeRef.current) return;
+      const items = e.clipboardData?.items;
+      const files: File[] = [];
+      if (items) {
+        for (let i = 0; i < items.length; i += 1) {
+          const it = items[i];
+          if (it.kind === "file" && it.type.startsWith("image/")) {
+            const f = it.getAsFile();
+            if (f) files.push(f);
+          }
+        }
+      } else if (e.clipboardData?.files) {
+        for (let i = 0; i < e.clipboardData.files.length; i += 1) {
+          const f = e.clipboardData.files[i];
+          if (f.type.startsWith("image/")) files.push(f);
+        }
+      }
+      if (files.length === 0) return;
+      e.preventDefault();
+      for (const f of files) {
+        void insertImageFileToPage(f);
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [insertImageFileToPage]);
+
+  const mutateSelectedImage = (
+    fn: (item: SketchImageItem, pageWidth: number, pageHeight: number) => SketchImageItem | null
+  ) => {
+    const selImg = selectedImageRef.current;
+    if (!selImg) return;
+    const page = pagesRef.current[selImg.pageIndex];
+    if (!page || !page.images) return;
+    const idx = page.images.findIndex((im) => im.id === selImg.imageId);
+    if (idx === -1) return;
+    pushUndoSnapshot();
+    const res = fn(page.images[idx], page.w ?? baseWidth, page.h);
+    if (res) {
+      page.images = page.images.map((im, i) => (i === idx ? res : im));
+    } else {
+      page.images = page.images.filter((_, i) => i !== idx);
+      selectedImageRef.current = null;
+      setSelectedImage(null);
+    }
+    invalidatePageCache(page.id);
+    redrawCommittedLayer();
+    redrawLiveLayer();
+    commitDocument();
+  };
+
+  const handleDuplicateSelectedImage = () => {
+    const selImg = selectedImageRef.current;
+    if (!selImg) return;
+    const page = pagesRef.current[selImg.pageIndex];
+    const src = page?.images?.find((im) => im.id === selImg.imageId);
+    if (!page || !src) return;
+    pushUndoSnapshot();
+    const pageW = page.w ?? baseWidth;
+    const copy: SketchImageItem = {
+      ...src,
+      id: `img-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      x: Math.min(Math.max(0, pageW - src.w), src.x + 28),
+      y: Math.min(Math.max(0, page.h - src.h), src.y + 28),
+    };
+    page.images = [...(page.images ?? []), copy];
+    invalidatePageCache(page.id);
+    const next = { pageIndex: selImg.pageIndex, imageId: copy.id };
+    selectedImageRef.current = next;
+    setSelectedImage(next);
+    redrawCommittedLayer();
+    redrawLiveLayer();
+    commitDocument();
   };
 
   // Lasso selection actions
@@ -2095,7 +2424,55 @@ export function PenNoteEditor({
         return;
       }
 
-      if (penOnly || tool === "hand") {
+        const selImg = selectedImageRef.current;
+        if (!readOnlyMode && selImg) {
+          const hit = clientToPagePoint(e.clientX, e.clientY, selImg.pageIndex);
+          const page = hit ? pagesRef.current[selImg.pageIndex] : null;
+          const item = page?.images?.find((im) => im.id === selImg.imageId);
+          if (hit && page && item) {
+            const corners: Array<{ mode: "nw" | "ne" | "sw" | "se"; cx: number; cy: number }> = [
+              { mode: "nw", cx: item.x, cy: item.y },
+              { mode: "ne", cx: item.x + item.w, cy: item.y },
+              { mode: "sw", cx: item.x, cy: item.y + item.h },
+              { mode: "se", cx: item.x + item.w, cy: item.y + item.h },
+            ];
+            for (const c of corners) {
+              if (Math.hypot(hit.x - c.cx, hit.y - c.cy) <= 30) {
+                activePointerIdRef.current = e.pointerId;
+                imageDragRef.current = {
+                  mode: c.mode,
+                  pageIndex: selImg.pageIndex,
+                  imageId: item.id,
+                  startX: hit.x,
+                  startY: hit.y,
+                  orig: { ...item },
+                  moved: false,
+                };
+                return;
+              }
+            }
+            if (
+              hit.x >= item.x &&
+              hit.x <= item.x + item.w &&
+              hit.y >= item.y &&
+              hit.y <= item.y + item.h
+            ) {
+              activePointerIdRef.current = e.pointerId;
+              imageDragRef.current = {
+                mode: "move",
+                pageIndex: selImg.pageIndex,
+                imageId: item.id,
+                startX: hit.x,
+                startY: hit.y,
+                orig: { ...item },
+                moved: false,
+              };
+              return;
+            }
+          }
+        }
+
+      if (penOnly || tool === "hand" || readOnlyMode) {
         // Allow 1 clean finger to move or resize an active Lasso selection directly inside its box
         const sel = selectionRef.current;
         if (tool === "lasso" && sel && sel.indices.length > 0) {
@@ -2195,8 +2572,62 @@ export function PenNoteEditor({
     setActivePageIndex(hit.pageIndex);
     refreshPalette();
 
+    if (readOnlyMode) return;
+
     const activeTool = tool === "hand" ? lastDrawTool : tool;
     const p = extractPressure(e);
+
+    // Check active embedded image corner resize / move before drawing over it
+    const selImg = selectedImageRef.current;
+    if (selImg) {
+      const page = pagesRef.current[selImg.pageIndex];
+      const item =
+        selImg.pageIndex === hit.pageIndex
+          ? page?.images?.find((im) => im.id === selImg.imageId)
+          : undefined;
+      if (item) {
+        const corners: Array<{ mode: "nw" | "ne" | "sw" | "se"; cx: number; cy: number }> = [
+          { mode: "nw", cx: item.x, cy: item.y },
+          { mode: "ne", cx: item.x + item.w, cy: item.y },
+          { mode: "sw", cx: item.x, cy: item.y + item.h },
+          { mode: "se", cx: item.x + item.w, cy: item.y + item.h },
+        ];
+        for (const c of corners) {
+          if (Math.hypot(hit.x - c.cx, hit.y - c.cy) <= 28) {
+            imageDragRef.current = {
+              mode: c.mode,
+              pageIndex: selImg.pageIndex,
+              imageId: item.id,
+              startX: hit.x,
+              startY: hit.y,
+              orig: { ...item },
+              moved: false,
+            };
+            return;
+          }
+        }
+        if (
+          hit.x >= item.x &&
+          hit.x <= item.x + item.w &&
+          hit.y >= item.y &&
+          hit.y <= item.y + item.h
+        ) {
+          imageDragRef.current = {
+            mode: "move",
+            pageIndex: selImg.pageIndex,
+            imageId: item.id,
+            startX: hit.x,
+            startY: hit.y,
+            orig: { ...item },
+            moved: false,
+          };
+          return;
+        }
+      }
+      setSelectedImage(null);
+      selectedImageRef.current = null;
+      redrawLiveLayer();
+    }
 
     // Check existing Lasso Selection move / resize handle hit first
     const sel = selectionRef.current;
@@ -2272,6 +2703,9 @@ export function PenNoteEditor({
     const stroke: SketchStroke = {
       t: activeTool === "hl" ? "hl" : "pen",
       ...(activeTool === "pen" && penBrush !== "ballpoint" ? { b: penBrush } : {}),
+      ...(activeTool === "pen" && lineStyle !== "solid"
+        ? { ls: lineStyle === "dashed" ? "d" : "t" }
+        : {}),
       c: color,
       s: activeTool === "hl" ? hlSize : penSize * 1.15,
       p: [[hit.x, hit.y, p]],
@@ -2480,6 +2914,73 @@ export function PenNoteEditor({
 
     if (activePointerIdRef.current !== e.pointerId) return;
 
+    const imgDrag = imageDragRef.current;
+    if (imgDrag) {
+      e.preventDefault();
+      const pt = clientToPagePoint(e.clientX, e.clientY, imgDrag.pageIndex);
+      if (!pt) return;
+      const page = pagesRef.current[imgDrag.pageIndex];
+      if (!page || !page.images) return;
+      const dx = pt.x - imgDrag.startX;
+      const dy = pt.y - imgDrag.startY;
+      if (!imgDrag.moved && Math.hypot(dx, dy) > 2) {
+        pushUndoSnapshot();
+        imgDrag.moved = true;
+      }
+      if (!imgDrag.moved) return;
+
+      const pageW = page.w ?? baseWidth;
+      const pageH = page.h;
+      const o = imgDrag.orig;
+      const minSize = 64;
+      let nextItem: SketchImageItem;
+      if (imgDrag.mode === "move") {
+        nextItem = {
+          ...o,
+          x: Math.round(Math.max(0, Math.min(pageW - o.w, o.x + dx))),
+          y: Math.round(Math.max(0, Math.min(pageH - o.h, o.y + dy))),
+        };
+      } else {
+        const aspect = o.h / Math.max(1, o.w);
+        let nx = o.x;
+        let ny = o.y;
+        let nw = o.w;
+        if (imgDrag.mode === "se" || imgDrag.mode === "ne") {
+          nw = Math.max(minSize, Math.min(pageW - o.x, o.w + dx));
+        } else {
+          const right = o.x + o.w;
+          nw = Math.max(minSize, Math.min(right, o.w - dx));
+          nx = right - nw;
+        }
+        let nh = Math.round(nw * aspect);
+        if (imgDrag.mode === "ne" || imgDrag.mode === "nw") {
+          const bottom = o.y + o.h;
+          if (nh > bottom) {
+            nh = bottom;
+            nw = Math.max(minSize, Math.round(nh / aspect));
+            if (imgDrag.mode === "nw") nx = o.x + o.w - nw;
+          }
+          ny = bottom - nh;
+        } else if (o.y + nh > pageH) {
+          nh = pageH - o.y;
+          nw = Math.max(minSize, Math.round(nh / aspect));
+          if (imgDrag.mode === "sw") nx = o.x + o.w - nw;
+        }
+        nextItem = {
+          ...o,
+          x: Math.round(Math.max(0, nx)),
+          y: Math.round(Math.max(0, ny)),
+          w: Math.round(nw),
+          h: Math.round(nh),
+        };
+      }
+      page.images = page.images.map((im) => (im.id === imgDrag.imageId ? nextItem : im));
+      invalidatePageCache(page.id);
+      redrawCommittedLayer();
+      redrawLiveLayer();
+      return;
+    }
+
     const selDrag = selectionDragRef.current;
     if (selDrag && selectionRef.current) {
       e.preventDefault();
@@ -2600,25 +3101,42 @@ export function PenNoteEditor({
       const removed = activeTouchMapRef.current.get(e.pointerId);
       activeTouchMapRef.current.delete(e.pointerId);
       const gesture = touchGestureRef.current;
-      if (gesture && !gesture.committed && removed && !removed.palm && tool === "hand" && audioMemosRef.current.length > 0) {
+      if (gesture && !gesture.committed && removed && !removed.palm && tool === "hand") {
         const hit = clientToPagePoint(e.clientX, e.clientY);
         if (hit) {
           const page = pagesRef.current[hit.pageIndex];
-          const tapped = page?.strokes.find(
-            (st) =>
-              st.aid &&
-              typeof st.at === "number" &&
-              hitTestStroke(hit.x, hit.y, st, 18)
-          );
-          if (tapped && tapped.aid && typeof tapped.at === "number") {
-            setVoiceBarVisible(true);
-            setActiveAudioId(tapped.aid);
-            setSeekRequest({
-              memoId: tapped.aid,
-              ms: tapped.at,
-              seq: Date.now(),
-            });
-            showToast("Jumped to voice memo timestamp", 1600);
+          const tappedImg = !readOnlyMode && page?.images
+            ? [...page.images].reverse().find(
+                (im) =>
+                  hit.x >= im.x &&
+                  hit.x <= im.x + im.w &&
+                  hit.y >= im.y &&
+                  hit.y <= im.y + im.h
+              )
+            : undefined;
+          if (tappedImg) {
+            const nextSelImg = { pageIndex: hit.pageIndex, imageId: tappedImg.id };
+            selectedImageRef.current = nextSelImg;
+            setSelectedImage(nextSelImg);
+            redrawLiveLayer();
+            showToast("Image selected. Drag corners to resize.", 1600);
+          } else if (audioMemosRef.current.length > 0) {
+            const tapped = page?.strokes.find(
+              (st) =>
+                st.aid &&
+                typeof st.at === "number" &&
+                hitTestStroke(hit.x, hit.y, st, 18)
+            );
+            if (tapped && tapped.aid && typeof tapped.at === "number") {
+              setVoiceBarVisible(true);
+              setActiveAudioId(tapped.aid);
+              setSeekRequest({
+                memoId: tapped.aid,
+                ms: tapped.at,
+                seq: Date.now(),
+              });
+              showToast("Jumped to voice memo timestamp", 1600);
+            }
           }
         }
       }
@@ -2682,26 +3200,42 @@ export function PenNoteEditor({
       } catch {
         // Ignore
       }
-      // Tap a voice-linked stroke in Hand mode to jump audio playback!
-      if (!panInfo.moved && audioMemosRef.current.length > 0) {
+      if (!panInfo.moved) {
         const hit = clientToPagePoint(e.clientX, e.clientY);
         if (hit) {
           const page = pagesRef.current[hit.pageIndex];
-          const tapped = page?.strokes.find(
-            (st) =>
-              st.aid &&
-              typeof st.at === "number" &&
-              hitTestStroke(hit.x, hit.y, st, 18)
-          );
-          if (tapped && tapped.aid && typeof tapped.at === "number") {
-            setVoiceBarVisible(true);
-            setActiveAudioId(tapped.aid);
-            setSeekRequest({
-              memoId: tapped.aid,
-              ms: tapped.at,
-              seq: Date.now(),
-            });
-            showToast("Jumped to voice memo timestamp", 1600);
+          const tappedImg = !readOnlyMode && page?.images
+            ? [...page.images].reverse().find(
+                (im) =>
+                  hit.x >= im.x &&
+                  hit.x <= im.x + im.w &&
+                  hit.y >= im.y &&
+                  hit.y <= im.y + im.h
+              )
+            : undefined;
+          if (tappedImg) {
+            const nextSelImg = { pageIndex: hit.pageIndex, imageId: tappedImg.id };
+            selectedImageRef.current = nextSelImg;
+            setSelectedImage(nextSelImg);
+            redrawLiveLayer();
+            showToast("Image selected. Drag corners to resize.", 1600);
+          } else if (audioMemosRef.current.length > 0) {
+            const tapped = page?.strokes.find(
+              (st) =>
+                st.aid &&
+                typeof st.at === "number" &&
+                hitTestStroke(hit.x, hit.y, st, 18)
+            );
+            if (tapped && tapped.aid && typeof tapped.at === "number") {
+              setVoiceBarVisible(true);
+              setActiveAudioId(tapped.aid);
+              setSeekRequest({
+                memoId: tapped.aid,
+                ms: tapped.at,
+                seq: Date.now(),
+              });
+              showToast("Jumped to voice memo timestamp", 1600);
+            }
           }
         }
       }
@@ -2716,6 +3250,13 @@ export function PenNoteEditor({
       }
     } catch {
       // Ignore
+    }
+
+    if (imageDragRef.current) {
+      const dragged = imageDragRef.current;
+      imageDragRef.current = null;
+      if (dragged.moved) commitDocument();
+      return;
     }
 
     if (selectionDragRef.current) {
@@ -2911,6 +3452,40 @@ export function PenNoteEditor({
                   : "Saved"}
           </span>
         )}
+
+        <button
+          type="button"
+          aria-pressed={readOnlyMode}
+          aria-label={readOnlyMode ? "Exit reading mode" : "Reading mode"}
+          title={readOnlyMode ? "Exit Read Mode (tap to write again)" : "Read Mode (scroll safely without drawing)"}
+          onClick={(e) => {
+            spawnClickRipple(e);
+            setOpenPopover(null);
+            const next = !readOnlyMode;
+            setReadOnlyMode(next);
+            if (next) {
+              setSelectedImage(null);
+              selectedImageRef.current = null;
+              setSelection(null);
+              selectionRef.current = null;
+              redrawLiveLayer();
+            }
+            showToast(next ? "Read Mode ON: Swipe safely to read" : "Write Mode ON");
+          }}
+          className={`ui-press ui-ripple-host flex shrink-0 items-center justify-center gap-1 rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)] ${
+            compactFocusMode ? "h-10 w-10" : "h-11 w-11 md:w-auto md:px-2.5"
+          }`}
+          style={{
+            borderColor: readOnlyMode ? "var(--accent)" : "var(--border-subtle)",
+            backgroundColor: readOnlyMode ? "var(--surface-selected)" : undefined,
+          }}
+        >
+          <EyeGlyph
+            size={16}
+            className={readOnlyMode ? "text-[var(--accent)]" : "text-[var(--text-primary)]"}
+          />
+          {!compactFocusMode && <span className="hidden text-[12px] font-medium md:inline">Read</span>}
+        </button>
 
         <button
           type="button"
@@ -3400,13 +3975,27 @@ export function PenNoteEditor({
                   ? "F"
                   : slot.brush === "pencil"
                     ? "P"
-                    : slot.brush === "hl"
-                      ? "H"
-                      : idx + 1}
+                    : slot.brush === "brush"
+                      ? "B"
+                      : slot.brush === "hl"
+                        ? "H"
+                        : idx + 1}
               </span>
             </button>
           );
         })}
+
+        <input
+          ref={imageFileInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) void insertImageFileToPage(f);
+          }}
+        />
 
         <span
           aria-hidden="true"
@@ -3434,6 +4023,19 @@ export function PenNoteEditor({
           className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-30"
         >
           <RedoGlyph size={16} />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setOpenPopover(null);
+            imageFileInputRef.current?.click();
+          }}
+          aria-label="Insert image onto page"
+          title="Insert image (or drag & drop / paste)"
+          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+        >
+          <ImageGlyph size={15} />
         </button>
 
         <button
@@ -3582,7 +4184,7 @@ export function PenNoteEditor({
           ref={popoverRef}
           role="dialog"
           aria-label="Brush and Canvas Settings"
-          className="surface-pop fixed z-50 w-[274px] rounded-xl border p-3 shadow-2xl"
+          className="surface-pop fixed z-50 w-[294px] rounded-2xl border p-3 shadow-2xl"
           style={{
             top: `${popoverCoords.top}px`,
             left: `${popoverCoords.left}px`,
@@ -3593,45 +4195,242 @@ export function PenNoteEditor({
         >
           {(openPopover === "pen" || openPopover === "hl") && (
             <div className="space-y-3">
+              {/* Live Stroke Curve Preview */}
+              <div
+                className="flex h-10 items-center justify-center rounded-lg border px-3"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  backgroundColor: "var(--bg-canvas)",
+                }}
+              >
+                <svg viewBox="0 0 240 28" className="h-7 w-full" aria-hidden="true">
+                  <path
+                    d="M 10 18 Q 52 4 95 16 T 180 14 T 230 14"
+                    fill="none"
+                    stroke={getBrushColorCss(color)}
+                    strokeWidth={
+                      openPopover === "hl"
+                        ? Math.min(18, Math.max(6, hlSize * 0.7))
+                        : Math.min(16, Math.max(1.5, penSize * 1.15))
+                    }
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeDasharray={
+                      openPopover === "pen" && lineStyle === "dashed"
+                        ? "10 7"
+                        : openPopover === "pen" && lineStyle === "dotted"
+                          ? "2 7"
+                          : undefined
+                    }
+                    opacity={openPopover === "hl" ? 0.42 : 0.96}
+                  />
+                </svg>
+              </div>
+
               {openPopover === "pen" && (
                 <div>
                   <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
-                    Brush Engine
+                    Pen Tip
                   </p>
-                  <div className="grid grid-cols-3 gap-1">
+                  <div className="grid grid-cols-4 gap-1.5">
                     {(
                       [
-                        { id: "ballpoint", label: "Ballpoint", icon: <StylusPenGlyph size={13} /> },
-                        { id: "fountain", label: "Fountain", icon: <FountainPenGlyph size={13} /> },
-                        { id: "pencil", label: "Pencil", icon: <PencilSketchGlyph size={13} /> },
+                        { id: "fountain", label: "Fountain" },
+                        { id: "ballpoint", label: "Pen" },
+                        { id: "pencil", label: "Pencil" },
+                        { id: "brush", label: "Brush" },
                       ] as const
-                    ).map((b) => (
-                      <button
-                        key={b.id}
-                        type="button"
-                        onClick={() => setPenBrush(b.id)}
-                        className="flex min-h-[38px] items-center justify-center gap-1 rounded-md border text-[11px] font-medium"
-                        style={{
-                          borderColor:
-                            penBrush === b.id ? "var(--accent)" : "var(--border-subtle)",
-                          backgroundColor:
-                            penBrush === b.id ? "var(--surface-selected)" : "transparent",
-                          color: penBrush === b.id ? "var(--accent)" : "var(--text-primary)",
-                        }}
-                      >
-                        {b.icon}
-                        <span>{b.label}</span>
-                      </button>
-                    ))}
+                    ).map((b) => {
+                      const active = penBrush === b.id;
+                      const strokeTone = getBrushColorCss(color);
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          onClick={() => setPenBrush(b.id)}
+                          aria-pressed={active}
+                          className="flex min-h-[58px] flex-col items-center justify-end gap-1 rounded-lg border pt-1.5 pb-1 text-[10.5px] font-medium transition-colors"
+                          style={{
+                            borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                            backgroundColor: active ? "var(--surface-selected)" : "transparent",
+                            color: active ? "var(--accent)" : "var(--text-primary)",
+                          }}
+                        >
+                          <svg
+                            viewBox="0 0 28 32"
+                            className={`h-7 w-7 transition-transform ${active ? "-translate-y-0.5" : ""}`}
+                            aria-hidden="true"
+                          >
+                            {b.id === "fountain" && (
+                              <>
+                                <path d="M14 2 L19 14 L17 20 L11 20 L9 14 Z" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                                <rect x="10" y="20" width="8" height="10" rx="1.5" fill={strokeTone} opacity="0.85" />
+                                <line x1="14" y1="2" x2="14" y2="12" stroke="currentColor" strokeWidth="1.2" />
+                              </>
+                            )}
+                            {b.id === "ballpoint" && (
+                              <>
+                                <polygon points="14,2 18,12 10,12" fill={strokeTone} />
+                                <rect x="9.5" y="12" width="9" height="18" rx="2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                              </>
+                            )}
+                            {b.id === "pencil" && (
+                              <>
+                                <polygon points="14,2 17,9 11,9" fill={strokeTone} />
+                                <polygon points="11,9 17,9 18,14 10,14" fill="none" stroke="currentColor" strokeWidth="1.3" />
+                                <rect x="10" y="14" width="8" height="16" rx="1" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                              </>
+                            )}
+                            {b.id === "brush" && (
+                              <>
+                                <path d="M14 2 C17 7 18 11 16.5 14 L11.5 14 C10 11 11 7 14 2 Z" fill={strokeTone} />
+                                <rect x="10.5" y="14" width="7" height="16" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                              </>
+                            )}
+                          </svg>
+                          <span>{b.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
 
+              {/* Continuous Thickness Slider */}
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                    Size
+                  </span>
+                  <span
+                    className="rounded px-1.5 py-0.5 text-[11px] font-semibold tabular-nums"
+                    style={{ backgroundColor: "var(--bg-canvas)", color: "var(--accent)" }}
+                  >
+                    {openPopover === "hl" ? `${Math.round(hlSize)} px` : `${penSize} px`}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label="Decrease size"
+                    onClick={() => {
+                      if (openPopover === "hl") {
+                        setHlSize((s) => Math.max(8, s - 2));
+                      } else {
+                        setPenSize((s) => Math.max(1, Math.round((s - 0.5) * 10) / 10));
+                      }
+                    }}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border text-sm font-semibold hover:bg-[var(--surface-hover)]"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    -
+                  </button>
+                  <input
+                    type="range"
+                    aria-label="Stroke size slider"
+                    min={openPopover === "hl" ? 8 : 1}
+                    max={openPopover === "hl" ? 40 : 20}
+                    step={openPopover === "hl" ? 1 : 0.5}
+                    value={openPopover === "hl" ? hlSize : penSize}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (openPopover === "hl") setHlSize(val);
+                      else setPenSize(val);
+                    }}
+                    className="h-2 min-w-0 flex-1 accent-[var(--accent)]"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Increase size"
+                    onClick={() => {
+                      if (openPopover === "hl") {
+                        setHlSize((s) => Math.min(40, s + 2));
+                      } else {
+                        setPenSize((s) => Math.min(20, Math.round((s + 0.5) * 10) / 10));
+                      }
+                    }}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border text-sm font-semibold hover:bg-[var(--surface-hover)]"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              {openPopover === "pen" && (
+                <div>
+                  <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                    Line Pattern
+                  </p>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: "solid", label: "Solid", dash: undefined },
+                        { id: "dashed", label: "Dashed", dash: "7 5" },
+                        { id: "dotted", label: "Dotted", dash: "2 5" },
+                      ] as const
+                    ).map((pat) => {
+                      const active = lineStyle === pat.id;
+                      return (
+                        <button
+                          key={pat.id}
+                          type="button"
+                          aria-pressed={active}
+                          aria-label={`${pat.label} line`}
+                          onClick={() => setLineStyle(pat.id)}
+                          className="flex min-h-[34px] flex-col items-center justify-center gap-0.5 rounded-md border px-1.5 text-[10.5px] font-medium"
+                          style={{
+                            borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                            backgroundColor: active ? "var(--surface-selected)" : "transparent",
+                            color: active ? "var(--accent)" : "var(--text-primary)",
+                          }}
+                        >
+                          <svg viewBox="0 0 44 6" className="h-2 w-10" aria-hidden="true">
+                            <line
+                              x1="2"
+                              y1="3"
+                              x2="42"
+                              y2="3"
+                              stroke="currentColor"
+                              strokeWidth="2.4"
+                              strokeLinecap="round"
+                              strokeDasharray={pat.dash}
+                            />
+                          </svg>
+                          <span>{pat.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Straighten Lines Toggle */}
+              <div className="flex items-center justify-between pt-0.5">
+                <span className="text-[12px] font-medium">Straighten lines</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={shapeAssistEnabled}
+                  aria-label="Straighten lines"
+                  onClick={() => setShapeAssistEnabled((p) => !p)}
+                  className="min-h-[32px] rounded-md border px-2.5 text-[11px] font-semibold"
+                  style={{
+                    borderColor: shapeAssistEnabled ? "var(--accent)" : "var(--border-subtle)",
+                    backgroundColor: shapeAssistEnabled ? "var(--surface-selected)" : "transparent",
+                    color: shapeAssistEnabled ? "var(--accent)" : "var(--text-secondary)",
+                  }}
+                >
+                  {shapeAssistEnabled ? "On" : "Off"}
+                </button>
+              </div>
+
+              {/* Ink Color Swatches + Custom Color Picker */}
               <div>
                 <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
-                  Ink Color
+                  Color
                 </p>
-                <div className="grid grid-cols-6 gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {SKETCH_COLORS.map((c) => {
                     const selected = color === c.id;
                     return (
@@ -3640,49 +4439,64 @@ export function PenNoteEditor({
                         type="button"
                         aria-label={`Color ${c.label}`}
                         onClick={() => setColor(c.id)}
-                        className="flex h-9 w-9 items-center justify-center rounded-full border"
+                        className="flex h-8 w-8 items-center justify-center rounded-full border"
                         style={{
                           borderColor: selected ? "var(--accent)" : "var(--border-subtle)",
                           boxShadow: selected ? "0 0 0 2px var(--accent)" : undefined,
                         }}
                       >
                         <span
-                          className="h-6 w-6 rounded-full border border-black/15"
+                          className="h-5.5 w-5.5 rounded-full border border-black/15"
                           style={{ backgroundColor: `var(${c.cssVar}, ${c.fallback})` }}
                         />
                       </button>
                     );
                   })}
-                </div>
-              </div>
 
-              <div>
-                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
-                  Stroke Thickness
-                </p>
-                <div className="grid grid-cols-3 gap-1">
-                  {(openPopover === "hl" ? HL_WIDTHS : PEN_WIDTHS).map((w) => {
-                    const currentSize = openPopover === "hl" ? hlSize : penSize;
-                    const active = currentSize === w.size;
+                  {EXTRA_INK_HEXES.map((ex) => {
+                    const selected = color === ex.hex;
                     return (
                       <button
-                        key={w.id}
+                        key={ex.hex}
                         type="button"
-                        onClick={() => {
-                          if (openPopover === "hl") setHlSize(w.size);
-                          else setPenSize(w.size);
-                        }}
-                        className="min-h-[38px] rounded-md border text-[12px] font-medium"
+                        aria-label={`Color ${ex.label}`}
+                        onClick={() => setColor(ex.hex)}
+                        className="flex h-8 w-8 items-center justify-center rounded-full border"
                         style={{
-                          borderColor: active ? "var(--accent)" : "var(--border-subtle)",
-                          backgroundColor: active ? "var(--surface-selected)" : "transparent",
-                          color: active ? "var(--accent)" : "var(--text-primary)",
+                          borderColor: selected ? "var(--accent)" : "var(--border-subtle)",
+                          boxShadow: selected ? "0 0 0 2px var(--accent)" : undefined,
                         }}
                       >
-                        {w.label}
+                        <span
+                          className="h-5.5 w-5.5 rounded-full border border-black/15"
+                          style={{ backgroundColor: ex.hex }}
+                        />
                       </button>
                     );
                   })}
+
+                  <label
+                    className="relative flex h-8 w-8 cursor-pointer items-center justify-center overflow-hidden rounded-full border"
+                    title="Pick custom ink color"
+                    aria-label="Pick custom ink color"
+                    style={{
+                      borderColor: isHexColor(color) ? "var(--accent)" : "var(--border-subtle)",
+                      background:
+                        "conic-gradient(#ef4444, #f59e0b, #10b981, #3b82f6, #8b5cf6, #ef4444)",
+                    }}
+                  >
+                    <input
+                      type="color"
+                      aria-label="Custom color picker"
+                      value={
+                        isHexColor(color)
+                          ? color
+                          : SKETCH_COLORS.find((c) => c.id === color)?.fallback ?? "#1c1b1a"
+                      }
+                      onChange={(e) => setColor(e.target.value.toLowerCase() as `#${string}`)}
+                      className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                    />
+                  </label>
                 </div>
               </div>
 
@@ -3772,6 +4586,18 @@ export function PenNoteEditor({
               >
                 <button
                   type="button"
+                  onClick={() => {
+                    setOpenPopover(null);
+                    imageFileInputRef.current?.click();
+                  }}
+                  className="ui-press flex min-h-[40px] w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium hover:bg-[var(--surface-hover)]"
+                >
+                  <ImageGlyph size={14} className="shrink-0 text-[var(--accent)]" />
+                  <span>Insert Image onto Page</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => void runHandwritingOcr(false)}
                   className="ui-press flex min-h-[40px] w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium hover:bg-[var(--surface-hover)]"
                 >
@@ -3821,6 +4647,31 @@ export function PenNoteEditor({
       {/* Full-Viewport Multi-Page Palm-Rejected Pen Canvas */}
       <div
         ref={stageRef}
+        onDragOver={(e) => {
+          if (e.dataTransfer?.types?.includes("Files")) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+            if (!isFileDragOver) setIsFileDragOver(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setIsFileDragOver(false);
+          }
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsFileDragOver(false);
+          const files = Array.from(e.dataTransfer?.files ?? []);
+          const dropPt = { x: e.clientX, y: e.clientY };
+          for (const f of files) {
+            if (f.type.startsWith("image/")) {
+              void insertImageFileToPage(f, dropPt);
+            } else if (f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")) {
+              void handleImportPdfFile(f);
+            }
+          }
+        }}
         className="relative min-h-0 flex-1 overflow-hidden select-none"
         style={{
           touchAction: "none",
@@ -3881,6 +4732,106 @@ export function PenNoteEditor({
             <span>{Math.round(zoom * 100)}%</span>
             <span style={{ color: "var(--accent)" }}>Reset</span>
           </button>
+        )}
+
+        {/* Drop file indicator */}
+        {isFileDragOver && (
+          <div
+            className="pointer-events-none absolute inset-3 z-40 flex items-center justify-center rounded-2xl border-2 border-dashed text-sm font-semibold"
+            style={{
+              borderColor: "var(--accent)",
+              backgroundColor: "color-mix(in srgb, var(--bg-elevated) 82%, transparent)",
+              color: "var(--accent)",
+            }}
+          >
+            Drop image or PDF onto page
+          </div>
+        )}
+
+        {/* Embedded Image Adjustment Bar */}
+        {selectedImage && (
+          <div
+            role="region"
+            aria-label="Selected image actions"
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            className="surface-pop absolute bottom-3 left-1/2 z-30 flex max-w-[calc(100vw-24px)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-2xl border px-2.5 py-2 shadow-2xl"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--accent)",
+            }}
+          >
+            <button
+              type="button"
+              onClick={() =>
+                mutateSelectedImage((im, pw, ph) => {
+                  const cx = im.x + im.w / 2;
+                  const cy = im.y + im.h / 2;
+                  const nextW = im.h;
+                  const nextH = im.w;
+                  return {
+                    ...im,
+                    x: Math.round(Math.max(0, Math.min(pw - nextW, cx - nextW / 2))),
+                    y: Math.round(Math.max(0, Math.min(ph - nextH, cy - nextH / 2))),
+                    w: nextW,
+                    h: nextH,
+                    r: ((im.r ?? 0) + 90) % 360 || undefined,
+                  };
+                })
+              }
+              className="flex min-h-[38px] items-center gap-1 rounded-lg border px-2.5 text-xs font-medium"
+              style={{
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <span>Rotate 90 deg</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDuplicateSelectedImage}
+              aria-label="Duplicate selected image"
+              className="flex min-h-[38px] items-center gap-1 rounded-lg border px-2.5 text-xs font-medium"
+              style={{
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <CopyGlyph size={13} />
+              <span>Clone</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => mutateSelectedImage(() => null)}
+              aria-label="Delete selected image"
+              className="flex min-h-[38px] items-center gap-1 rounded-lg border px-2.5 text-xs font-medium"
+              style={{
+                borderColor: "var(--border-subtle)",
+                color: "var(--danger)",
+              }}
+            >
+              <TrashGlyph size={13} />
+              <span>Delete</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedImage(null);
+                selectedImageRef.current = null;
+                redrawLiveLayer();
+              }}
+              className="min-h-[38px] rounded-lg px-2.5 text-xs font-semibold"
+              style={{
+                backgroundColor: "var(--accent)",
+                color: "#ffffff",
+              }}
+            >
+              Done
+            </button>
+          </div>
         )}
 
         {/* Lasso Selection Floating Action Bar */}

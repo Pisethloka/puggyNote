@@ -5,6 +5,7 @@ import type { NoteItem } from "@/types/notes";
 import {
   SKETCH_COLORS,
   extractPenNoteSvgPreview,
+  isHexColor,
   isPenNoteContent,
 } from "@/lib/sketch";
 import {
@@ -620,12 +621,15 @@ export function FloatingReferenceWindow({
             >
               {penPreview.paths.map((p, idx) => {
                 const cm = SKETCH_COLORS.find((c) => c.id === p.color) ?? SKETCH_COLORS[0];
+                const strokeVal = isHexColor(p.color)
+                  ? p.color
+                  : `var(${cm.cssVar}, ${cm.fallback})`;
                 return (
                   <path
                     key={idx}
                     d={p.d}
                     fill="none"
-                    stroke={`var(${cm.cssVar}, ${cm.fallback})`}
+                    stroke={strokeVal}
                     strokeWidth={Math.max(3, p.width)}
                     strokeLinecap="round"
                     strokeLinejoin="round"
