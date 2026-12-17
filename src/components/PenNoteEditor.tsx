@@ -233,14 +233,34 @@ const PINCH_PAN_DEADZONE_PX = 10;
 const PINCH_SCALE_DEADZONE_RATIO = 0.05;
 const STYLUS_PROTECT_MS = 1000;
 const GESTURE_ROLLBACK_MS = 450;
-const DOUBLE_TAP_MAX_DELAY_MS = 340;
-const DOUBLE_TAP_MAX_DIST_PX = 28;
-const SINGLE_TAP_MAX_DURATION_MS = 220;
-const SINGLE_TAP_MAX_MOVE_PX = 10;
+const DOUBLE_TAP_MAX_DELAY_MS = 480;
+const DOUBLE_TAP_MAX_DIST_PX = 46;
+const SINGLE_TAP_MAX_DURATION_MS = 300;
+const SINGLE_TAP_MAX_MOVE_PX = 20;
 
 function getCanvasDpr(): number {
-  if (typeof window === "undefined") return 1;
-  return Math.min(window.devicePixelRatio || 1, 3);
+  if (typeof window === "undefined") return 2;
+  return Math.min(3, Math.max(2, window.devicePixelRatio || 2));
+}
+
+function drawCanvasImageItem(
+  targetCtx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  item: SketchImageItem
+): void {
+  targetCtx.save();
+  if (item.r) {
+    const deg = ((item.r % 360) + 360) % 360;
+    const swapAxes = deg === 90 || deg === 270;
+    const drawW = swapAxes ? item.h : item.w;
+    const drawH = swapAxes ? item.w : item.h;
+    targetCtx.translate(item.x + item.w / 2, item.y + item.h / 2);
+    targetCtx.rotate((deg * Math.PI) / 180);
+    targetCtx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+  } else {
+    targetCtx.drawImage(img, item.x, item.y, item.w, item.h);
+  }
+  targetCtx.restore();
 }
 
 export function PenNoteEditor({
@@ -791,7 +811,7 @@ export function PenNoteEditor({
     ): HTMLCanvasElement | null => {
       const tokens = themeTokensRef.current;
       const version = pageVersionsRef.current.get(page.id) ?? 0;
-      const rasterDpr = Math.min(dpr, 2.5);
+      const rasterDpr = Math.min(dpr, 3);
       const maxScaleW = 3072 / Math.max(1, pageWidth * rasterDpr);
       const maxScaleH = 4096 / Math.max(1, pageHeight * rasterDpr);
       const desiredScale = Math.max(1.25, effectiveScale);
@@ -876,17 +896,7 @@ export function PenNoteEditor({
         for (const item of imgs) {
           const cachedImg = pdfImageCacheRef.current.get(item.attId);
           if (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
-            targetCtx.save();
-            const cx = item.x + item.w / 2;
-            const cy = item.y + item.h / 2;
-            if (item.r) {
-              targetCtx.translate(cx, cy);
-              targetCtx.rotate((item.r * Math.PI) / 180);
-              targetCtx.drawImage(cachedImg, -item.w / 2, -item.h / 2, item.w, item.h);
-            } else {
-              targetCtx.drawImage(cachedImg, item.x, item.y, item.w, item.h);
-            }
-            targetCtx.restore();
+            drawCanvasImageItem(targetCtx, cachedImg, item);
           } else {
             targetCtx.save();
             targetCtx.strokeStyle = tokens.borderCol;
@@ -1079,15 +1089,7 @@ export function PenNoteEditor({
           for (const item of imgs) {
             const cachedImg = pdfImageCacheRef.current.get(item.attId);
             if (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
-              ctx.save();
-              if (item.r) {
-                ctx.translate(item.x + item.w / 2, item.y + item.h / 2);
-                ctx.rotate((item.r * Math.PI) / 180);
-                ctx.drawImage(cachedImg, -item.w / 2, -item.h / 2, item.w, item.h);
-              } else {
-                ctx.drawImage(cachedImg, item.x, item.y, item.w, item.h);
-              }
-              ctx.restore();
+              drawCanvasImageItem(ctx, cachedImg, item);
             } else {
               ctx.save();
               ctx.strokeStyle = borderCol;
@@ -1208,11 +1210,12 @@ export function PenNoteEditor({
       }
 
       if (!liveCtxRef.current) {
-        liveCtxRef.current =
-          live.getContext("2d", { desynchronized: true }) ?? live.getContext("2d");
+        liveCtxRef.current = live.getContext("2d");
       }
       const ctx = liveCtxRef.current;
       if (!ctx) return;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
 
       const { effectiveScale, panX, scrollY: sy, layouts } = getScaleAndPan();
       const { accentCol } = themeTokensRef.current;
@@ -1521,7 +1524,7 @@ export function PenNoteEditor({
     if (openPopover !== "pen" && openPopover !== "hl") return;
     const canvas = previewCanvasRef.current;
     if (!canvas) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = getCanvasDpr();
     const w = 240;
     const h = 44;
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
@@ -2869,9 +2872,13 @@ export function PenNoteEditor({
     }
 
     const now = performance.now();
-    const isPen = e.pointerType === "pen";
+    const bridgeStylusDown = Boolean(getAndroidPalmBridge()?.isStylusDown?.());
+    const isPen =
+      e.pointerType === "pen" || (e.pointerType === "touch" && bridgeStylusDown);
     const isHardwareEraser =
       (e.pointerType as string) === "eraser" || (isPen && (e.buttons & 32) !== 0);
+    const { effectiveScale: downScale } = getScaleAndPan();
+    const cornerHitRadius = Math.max(28, 30 / Math.max(0.45, downScale));
 
     if (isPen || isHardwareEraser) {
       notifyStylusActivity(now, e.pointerId, true);
@@ -2892,7 +2899,7 @@ export function PenNoteEditor({
             { mode: "se", cx: item.x + item.w, cy: item.y + item.h },
           ];
           for (const c of corners) {
-            if (Math.hypot(hitImg.x - c.cx, hitImg.y - c.cy) <= 28) {
+            if (Math.hypot(hitImg.x - c.cx, hitImg.y - c.cy) <= cornerHitRadius) {
               e.preventDefault();
               try {
                 e.currentTarget.setPointerCapture(e.pointerId);
@@ -3008,7 +3015,7 @@ export function PenNoteEditor({
       return;
     }
 
-    if (e.pointerType === "touch") {
+    if (e.pointerType === "touch" && !isPen) {
       const palm =
         isPalmContact(e) || (tool !== "hand" && isStylusProtecting(now));
       activeTouchMapRef.current.set(e.pointerId, {
@@ -3122,7 +3129,15 @@ export function PenNoteEditor({
               { mode: "se", cx: item.x + item.w, cy: item.y + item.h },
             ];
             for (const c of corners) {
-              if (Math.hypot(hit.x - c.cx, hit.y - c.cy) <= 30) {
+              if (Math.hypot(hit.x - c.cx, hit.y - c.cy) <= cornerHitRadius) {
+                e.preventDefault();
+                e.stopPropagation();
+                activeTouchMapRef.current.delete(e.pointerId);
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore
+                }
                 activePointerIdRef.current = e.pointerId;
                 imageDragRef.current = {
                   mode: c.mode,
@@ -3142,6 +3157,14 @@ export function PenNoteEditor({
               hit.y >= item.y &&
               hit.y <= item.y + item.h
             ) {
+              e.preventDefault();
+              e.stopPropagation();
+              activeTouchMapRef.current.delete(e.pointerId);
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Ignore
+              }
               activePointerIdRef.current = e.pointerId;
               imageDragRef.current = {
                 mode: "move",
@@ -3279,7 +3302,7 @@ export function PenNoteEditor({
           { mode: "se", cx: item.x + item.w, cy: item.y + item.h },
         ];
         for (const c of corners) {
-          if (Math.hypot(hit.x - c.cx, hit.y - c.cy) <= 28) {
+          if (Math.hypot(hit.x - c.cx, hit.y - c.cy) <= cornerHitRadius) {
             imageDragRef.current = {
               mode: c.mode,
               pageIndex: selImg.pageIndex,
@@ -3437,7 +3460,7 @@ export function PenNoteEditor({
         Math.hypot(
           e.clientX - handPanPointerRef.current.startX,
           e.clientY - handPanPointerRef.current.startY
-        ) > 6
+        ) > 14
       ) {
         handPanPointerRef.current.moved = true;
       }
@@ -3494,7 +3517,7 @@ export function PenNoteEditor({
       return;
     }
 
-    if (e.pointerType === "touch") {
+    if (e.pointerType === "touch" && activePointerIdRef.current !== e.pointerId) {
       const entry = activeTouchMapRef.current.get(e.pointerId);
       if (entry) {
         entry.x = e.clientX;
@@ -3840,12 +3863,19 @@ export function PenNoteEditor({
 
   const finishPointerStroke = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const now = performance.now();
-    if (e.pointerType === "pen" || (e.pointerType as string) === "eraser") {
+    const isCancelled = e.type === "pointercancel";
+    const isPenEnd =
+      e.pointerType === "pen" ||
+      (e.pointerType === "touch" && activeStylusIdsRef.current.has(e.pointerId));
+    if (isPenEnd || (e.pointerType as string) === "eraser") {
       activeStylusIdsRef.current.delete(e.pointerId);
       lastPenSeenAtRef.current = now;
     }
+    if (isCancelled) {
+      canvasTapRef.current = null;
+    }
 
-    if (e.pointerType === "touch") {
+    if (e.pointerType === "touch" && activePointerIdRef.current !== e.pointerId && !isPenEnd) {
       const removed = activeTouchMapRef.current.get(e.pointerId);
       activeTouchMapRef.current.delete(e.pointerId);
       const gesture = touchGestureRef.current;
@@ -3927,8 +3957,8 @@ export function PenNoteEditor({
           }
 
           if (
+            !isCancelled &&
             !handledMemo &&
-            !clearedAny &&
             toolRef.current === "hand" &&
             now - removed.downAt <= SINGLE_TAP_MAX_DURATION_MS &&
             Math.hypot(e.clientX - removed.startX, e.clientY - removed.startY) <=
@@ -3937,7 +3967,8 @@ export function PenNoteEditor({
             const prevTap = canvasTapRef.current;
             if (
               prevTap &&
-              now - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS &&
+              (now - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS ||
+                removed.downAt - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS) &&
               Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) <=
                 DOUBLE_TAP_MAX_DIST_PX
             ) {
@@ -4071,6 +4102,7 @@ export function PenNoteEditor({
             }
           }
           if (
+            !isCancelled &&
             !handledMemo &&
             toolRef.current === "hand" &&
             now - panInfo.downAt <= SINGLE_TAP_MAX_DURATION_MS
@@ -4078,7 +4110,8 @@ export function PenNoteEditor({
             const prevTap = canvasTapRef.current;
             if (
               prevTap &&
-              now - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS &&
+              (now - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS ||
+                panInfo.downAt - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS) &&
               Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) <=
                 DOUBLE_TAP_MAX_DIST_PX
             ) {
@@ -4168,8 +4201,9 @@ export function PenNoteEditor({
       const isWritingTool =
         finished.stroke.t === "pen" || finished.stroke.t === "hl";
       const isQuickTap =
+        !isCancelled &&
         isWritingTool &&
-        (e.pointerType === "pen" || e.pointerType === "mouse") &&
+        (isPenEnd || e.pointerType === "mouse" || !penOnly) &&
         !readOnlyModeRef.current &&
         now - finished.downAt <= SINGLE_TAP_MAX_DURATION_MS &&
         finished.maxClientMove <= SINGLE_TAP_MAX_MOVE_PX &&
@@ -4182,8 +4216,8 @@ export function PenNoteEditor({
         const prevTap = canvasTapRef.current;
         if (
           prevTap &&
-          (prevTap.pointerType === "pen" || prevTap.pointerType === "mouse") &&
-          now - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS &&
+          (now - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS ||
+            finished.downAt - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS) &&
           Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) <=
             DOUBLE_TAP_MAX_DIST_PX
         ) {
@@ -6138,8 +6172,15 @@ export function PenNoteEditor({
                 mutateSelectedImage((im, pw, ph) => {
                   const cx = im.x + im.w / 2;
                   const cy = im.y + im.h / 2;
-                  const nextW = im.h;
-                  const nextH = im.w;
+                  let nextW = im.h;
+                  let nextH = im.w;
+                  const maxAllowedW = Math.max(48, pw - 24);
+                  const maxAllowedH = Math.max(48, ph - 24);
+                  if (nextW > maxAllowedW || nextH > maxAllowedH) {
+                    const shrink = Math.min(maxAllowedW / nextW, maxAllowedH / nextH);
+                    nextW = Math.max(48, Math.round(nextW * shrink));
+                    nextH = Math.max(48, Math.round(nextH * shrink));
+                  }
                   return {
                     ...im,
                     x: Math.round(Math.max(0, Math.min(pw - nextW, cx - nextW / 2))),

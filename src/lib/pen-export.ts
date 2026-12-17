@@ -56,9 +56,13 @@ function drawExportImages(
     if (!img || !img.complete || img.naturalWidth <= 0) continue;
     ctx.save();
     if (item.r) {
+      const deg = ((item.r % 360) + 360) % 360;
+      const swapAxes = deg === 90 || deg === 270;
+      const drawW = swapAxes ? item.h : item.w;
+      const drawH = swapAxes ? item.w : item.h;
       ctx.translate(item.x + item.w / 2, item.y + item.h / 2);
-      ctx.rotate((item.r * Math.PI) / 180);
-      ctx.drawImage(img, -item.w / 2, -item.h / 2, item.w, item.h);
+      ctx.rotate((deg * Math.PI) / 180);
+      ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
     } else {
       ctx.drawImage(img, item.x, item.y, item.w, item.h);
     }
@@ -74,7 +78,7 @@ export async function renderPenPageToCanvas(
   const logicalH = page.h || PEN_NOTE_DEFAULT_HEIGHT;
   const requestedScale = options.scale ?? 2;
   const maxDim = Math.max(logicalW, logicalH);
-  const scale = Math.min(requestedScale, 2200 / Math.max(1, maxDim));
+  const scale = Math.min(requestedScale, 3200 / Math.max(1, maxDim));
 
   const attIds = new Set<string>();
   if (page.pdfBg?.attId) attIds.add(page.pdfBg.attId);
@@ -101,6 +105,8 @@ export async function renderPenPageToCanvas(
   }
 
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
 
   // Pass 1: Background sheet or PDF slide
   ctx.fillStyle = page.pdfBg?.attId ? "#ffffff" : options.paperCol;
