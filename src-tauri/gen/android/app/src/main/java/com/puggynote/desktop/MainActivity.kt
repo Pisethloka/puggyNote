@@ -1,6 +1,7 @@
 package com.puggynote.desktop
 
 import android.annotation.SuppressLint
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -194,6 +195,24 @@ class MainActivity : TauriActivity() {
 
   override fun onResume() {
     super.onResume()
+    activeWebView?.let { wv ->
+      wv.onResume()
+      wv.resumeTimers()
+    }
+  }
+
+  override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+    super.onTopResumedActivityChanged(isTopResumedActivity)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInMultiWindowMode) {
+      activeWebView?.let { wv ->
+        wv.onResume()
+        wv.resumeTimers()
+      }
+    }
+  }
+
+  override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+    super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
     activeWebView?.let { wv ->
       wv.onResume()
       wv.resumeTimers()

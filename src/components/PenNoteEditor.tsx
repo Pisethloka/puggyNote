@@ -123,7 +123,8 @@ interface PenNoteEditorProps {
   onChangeTheme?: (theme: ThemeId) => void;
 }
 
-const PAGE_GAP = 28;
+const PAGE_GAP = 10;
+const MAX_ZOOM = 4;
 const PEN_WIDTHS = [
   { id: "fine", label: "Fine", size: 2 },
   { id: "med", label: "Med", size: 3.5 },
@@ -374,7 +375,6 @@ export function PenNoteEditor({
     vy: number;
     lastT: number;
   }>({ vx: 0, vy: 0, lastT: 0 });
-  const userPannedRef = useRef<boolean>(false);
   const pendingResizeRef = useRef<boolean>(false);
   const liveDrawnCountRef = useRef<number>(0);
   const liveStrokeObjRef = useRef<SketchStroke | null>(null);
@@ -499,7 +499,7 @@ export function PenNoteEditor({
       totalHeight: number;
     } => {
       const layouts: PageLayout[] = [];
-      let top = 16;
+      let top = 0;
       for (let i = 0; i < pages.length; i += 1) {
         const pg = pages[i];
         const width = pg.w ?? baseWidth;
@@ -507,7 +507,13 @@ export function PenNoteEditor({
         layouts.push({ index: i, top, width, height });
         top += height + PAGE_GAP;
       }
-      return { layouts, totalHeight: Math.max(PEN_NOTE_DEFAULT_HEIGHT, top + 40) };
+      return {
+        layouts,
+        totalHeight:
+          pages.length > 0
+            ? Math.max(PEN_NOTE_DEFAULT_HEIGHT, top - PAGE_GAP)
+            : PEN_NOTE_DEFAULT_HEIGHT,
+      };
     },
     [baseWidth]
   );
@@ -532,27 +538,17 @@ export function PenNoteEditor({
     ) => {
       const cssW = Math.max(240, stageSizeRef.current.w);
       const cssH = Math.max(200, stageSizeRef.current.h);
-      const fitScale = Math.max(0.24, (cssW - 24) / baseWidth);
+      const fitScale = Math.max(0.24, cssW / baseWidth);
       const effectiveScale = fitScale * nextZoom;
       const pagePixelW = baseWidth * effectiveScale;
       const { layouts, totalHeight } = computePageLayouts(customPages);
 
-      const centerPanX = Math.round((cssW - pagePixelW) / 2);
-      const sideMargin = Math.round(cssW * 0.32);
-      let clampedPanX: number;
-      if (!userPannedRef.current && nextZoom <= 1.005) {
-        clampedPanX = centerPanX;
-      } else {
-        const minPanX =
-          pagePixelW <= cssW - 12
-            ? centerPanX - sideMargin
-            : Math.min(centerPanX, cssW - pagePixelW - sideMargin);
-        const maxPanX =
-          pagePixelW <= cssW - 12
-            ? centerPanX + sideMargin
-            : Math.max(centerPanX, sideMargin);
-        clampedPanX = Math.max(minPanX, Math.min(maxPanX, nextPanX));
-      }
+      const minPanX = Math.min(0, Math.round(cssW - pagePixelW));
+      const maxPanX = 0;
+      const clampedPanX = Math.max(
+        minPanX,
+        Math.min(maxPanX, Math.round(nextPanX))
+      );
 
       const maxScrollYVal = Math.max(
         0,
@@ -563,7 +559,7 @@ export function PenNoteEditor({
       return {
         cssW,
         cssH,
-        centerPanX,
+        centerPanX: 0,
         effectiveScale,
         panX: clampedPanX,
         scrollY: clampedScrollY,
@@ -616,15 +612,15 @@ export function PenNoteEditor({
       const version = pageVersionsRef.current.get(page.id) ?? 0;
       const rasterDpr = Math.min(dpr, 2);
       const snappedScale = Math.min(
-        2.5,
+        3.5,
         Math.max(0.5, Math.ceil(effectiveScale * 4) / 4)
       );
       const targetPixelW = Math.min(
-        2400,
+        2600,
         Math.max(1, Math.round(pageWidth * snappedScale * rasterDpr))
       );
       const targetPixelH = Math.min(
-        3400,
+        3600,
         Math.max(1, Math.round(pageHeight * snappedScale * rasterDpr))
       );
       const actualScale = targetPixelW / Math.max(1, pageWidth * rasterDpr);
@@ -855,14 +851,16 @@ export function PenNoteEditor({
         }
       }
 
-      // Page frame & indicator drawn cleanly over cached page bitmap
-      ctx.strokeStyle =
-        layout.index === activePageIndexRef.current ? accentCol : borderCol;
-      ctx.lineWidth =
-        layout.index === activePageIndexRef.current
-          ? 1.8 / effectiveScale
-          : 1.1 / effectiveScale;
-      ctx.strokeRect(0, 0, layout.width, layout.height);
+      // Subtle separator between stacked pages (no outer frame box)
+      if (layout.index > 0) {
+        ctx.strokeStyle =
+          layout.index === activePageIndexRef.current ? accentCol : borderCol;
+        ctx.lineWidth = 1.4 / effectiveScale;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(layout.width, 0);
+        ctx.stroke();
+      }
 
       if (layouts.length > 1) {
         ctx.fillStyle = mutedCol;
@@ -1038,13 +1036,13 @@ export function PenNoteEditor({
       viewportSyncTimerRef.current = null;
       setZoom(zoomRef.current);
       setScrollY(scrollYRef.current);
-      setIsTransformActive(zoomRef.current > 1.03 || userPannedRef.current);
+      setIsTransformActive(zoomRef.current > 1.03);
     }, 110);
   }, []);
 
   const commitViewportNow = useCallback(
     (nextZoom: number, nextPanX: number, nextScrollY: number) => {
-      const clampedZoom = Math.max(1, Math.min(3, nextZoom));
+      const clampedZoom = Math.max(1, Math.min(MAX_ZOOM, nextZoom));
       zoomRef.current = clampedZoom;
 
       const resolved = getScaleAndPan(clampedZoom, nextPanX, nextScrollY);
@@ -1125,13 +1123,11 @@ export function PenNoteEditor({
 
   const resetViewportView = useCallback(() => {
     cancelInertia();
-    userPannedRef.current = false;
     zoomRef.current = 1;
-    const { centerPanX, scrollY: sy } = getScaleAndPan(1, 0, scrollYRef.current);
-    commitViewportNow(1, centerPanX, sy);
+    commitViewportNow(1, 0, scrollYRef.current);
     setZoom(1);
     setIsTransformActive(false);
-  }, [cancelInertia, commitViewportNow, getScaleAndPan]);
+  }, [cancelInertia, commitViewportNow]);
 
   const flushSave = useCallback(
     async (overrideTitle?: string, overrideContent?: string) => {
@@ -1255,7 +1251,6 @@ export function PenNoteEditor({
     setRedoCount(0);
     cancelInertia();
     invalidatePageCache();
-    userPannedRef.current = false;
     zoomRef.current = 1;
     setZoom(1);
     setIsTransformActive(false);
@@ -1371,6 +1366,20 @@ export function PenNoteEditor({
     redrawLiveLayer,
     refreshPalette,
   ]);
+
+  const wheelHandlerRef = useRef<(e: WheelEvent) => void>(() => {});
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const onWheel = (e: WheelEvent) => {
+      wheelHandlerRef.current(e);
+    };
+    stage.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      stage.removeEventListener("wheel", onWheel);
+    };
+  }, []);
 
   // Stop Android WebView / browser scrolling strictly on the canvas (never on floating UI buttons inside stageRef)
   useEffect(() => {
@@ -2302,7 +2311,6 @@ export function PenNoteEditor({
         handPanPointerRef.current.moved = true;
       }
       if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5) {
-        if (Math.abs(dx) >= 1) userPannedRef.current = true;
         applyViewportTransform(
           zoomRef.current,
           panXRef.current + dx,
@@ -2406,7 +2414,7 @@ export function PenNoteEditor({
           const oldZoom = zoomRef.current;
           const ratio =
             gesture.lastDist > 24 && dist > 24 ? dist / gesture.lastDist : 1;
-          const nextZoom = Math.max(1, Math.min(3, oldZoom * ratio));
+          const nextZoom = Math.max(1, Math.min(MAX_ZOOM, oldZoom * ratio));
           const dxMid = midX - gesture.lastMidX;
           const dyMid = midY - gesture.lastMidY;
 
@@ -2416,7 +2424,7 @@ export function PenNoteEditor({
           const docX = (anchorStageX - oldMetrics.panX) / oldMetrics.effectiveScale;
           const docY = (anchorStageY + oldMetrics.scrollY) / oldMetrics.effectiveScale;
 
-          const nextFitScale = Math.max(0.24, (stageSizeRef.current.w - 24) / baseWidth);
+          const nextFitScale = Math.max(0.24, stageSizeRef.current.w / baseWidth);
           const nextScale = nextFitScale * nextZoom;
           const nextPanX = midX - rect.left - docX * nextScale + dxMid * 0.2;
           const nextScrollY = docY * nextScale - (midY - rect.top) - dyMid * 0.2;
@@ -2424,7 +2432,6 @@ export function PenNoteEditor({
           gesture.lastMidX = midX;
           gesture.lastMidY = midY;
           gesture.lastDist = dist;
-          userPannedRef.current = true;
           applyViewportTransform(nextZoom, nextPanX, nextScrollY);
           return;
         }
@@ -2456,7 +2463,6 @@ export function PenNoteEditor({
             lastT: now,
           };
           if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5) {
-            if (Math.abs(dx) >= 1) userPannedRef.current = true;
             applyViewportTransform(
               zoomRef.current,
               panXRef.current + dx,
@@ -2770,7 +2776,7 @@ export function PenNoteEditor({
     }
   };
 
-  const handleStageWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+  const handleStageWheel = (e: WheelEvent) => {
     cancelInertia();
     const stage = stageRef.current;
     if (e.ctrlKey && stage) {
@@ -2778,25 +2784,27 @@ export function PenNoteEditor({
       const rect = stage.getBoundingClientRect();
       const oldZoom = zoomRef.current;
       const factor = e.deltaY < 0 ? 1.12 : 0.9;
-      const nextZoom = Math.max(1, Math.min(3, oldZoom * factor));
+      const nextZoom = Math.max(1, Math.min(MAX_ZOOM, oldZoom * factor));
       const oldM = getScaleAndPan(oldZoom);
       const ax = e.clientX - rect.left;
       const ay = e.clientY - rect.top;
       const docX = (ax - oldM.panX) / oldM.effectiveScale;
       const docY = (ay + oldM.scrollY) / oldM.effectiveScale;
-      const nextFit = Math.max(0.24, (stageSizeRef.current.w - 24) / baseWidth);
+      const nextFit = Math.max(0.24, stageSizeRef.current.w / baseWidth);
       const nextScale = nextFit * nextZoom;
-      userPannedRef.current = true;
       applyViewportTransform(nextZoom, ax - docX * nextScale, docY * nextScale - ay);
       return;
     }
-    if (Math.abs(e.deltaX) >= 1) userPannedRef.current = true;
     applyViewportTransform(
       zoomRef.current,
       panXRef.current - e.deltaX,
       scrollYRef.current + e.deltaY
     );
   };
+
+  useEffect(() => {
+    wheelHandlerRef.current = handleStageWheel;
+  });
 
   const handleAddTag = () => {
     const clean = tagDraft.trim().replace(/^#+/, "");
@@ -2808,7 +2816,7 @@ export function PenNoteEditor({
   };
 
   const isLockedNote = Boolean(note.isLocked);
-  const effectiveScale = Math.max(0.24, (stageSize.w - 24) / baseWidth) * zoom;
+  const effectiveScale = Math.max(0.24, stageSize.w / baseWidth) * zoom;
   const { layouts, totalHeight } = computePageLayouts(pagesState);
   const maxScrollY = Math.max(0, Math.round(totalHeight * effectiveScale - stageSize.h));
   const activeLayout = layouts[activePageIndex];
@@ -2901,7 +2909,7 @@ export function PenNoteEditor({
             setNoteMenuOpen(false);
             setFloatingRefOpen((prev) => !prev);
           }}
-          className="ui-press ui-ripple-host flex h-11 w-11 shrink-0 items-center justify-center rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+          className="ui-press ui-ripple-host flex h-11 w-11 shrink-0 items-center justify-center gap-1.5 rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)] md:w-auto md:px-2.5"
           style={{
             borderColor: floatingRefOpen ? "var(--accent)" : "var(--border-subtle)",
             backgroundColor: floatingRefOpen ? "var(--surface-selected)" : undefined,
@@ -2911,6 +2919,7 @@ export function PenNoteEditor({
             size={16}
             className={floatingRefOpen ? "text-[var(--accent)]" : "text-[var(--text-primary)]"}
           />
+          <span className="hidden text-[12px] font-medium md:inline">Float</span>
         </button>
 
         <button
@@ -3771,7 +3780,6 @@ export function PenNoteEditor({
       {/* Full-Viewport Multi-Page Palm-Rejected Pen Canvas */}
       <div
         ref={stageRef}
-        onWheel={handleStageWheel}
         className="relative min-h-0 flex-1 overflow-hidden select-none"
         style={{
           touchAction: "none",

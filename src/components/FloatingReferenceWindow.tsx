@@ -9,8 +9,11 @@ import {
 } from "@/lib/sketch";
 import {
   CloseGlyph,
+  ExternalLinkGlyph,
   FloatWindowGlyph,
+  LinkGlyph,
   LockGlyph,
+  PinGlyph,
   UploadGlyph,
 } from "@/components/icons/UiGlyphs";
 
@@ -48,10 +51,14 @@ export function FloatingReferenceWindow({
     isPdf: boolean;
   } | null>(null);
   const [collapsed, setCollapsed] = useState(false);
+  const [positionLocked, setPositionLocked] = useState(false);
+  const [webMode, setWebMode] = useState(false);
+  const [webUrlInput, setWebUrlInput] = useState("https://en.wikipedia.org");
+  const [webUrlActive, setWebUrlActive] = useState<string | null>(null);
   const [opacityIdx, setOpacityIdx] = useState(0);
   const [bounds, setBounds] = useState(() => {
-    const w = typeof window !== "undefined" ? Math.min(360, Math.round(window.innerWidth * 0.44)) : 340;
-    const h = 280;
+    const w = typeof window !== "undefined" ? Math.min(380, Math.round(window.innerWidth * 0.44)) : 340;
+    const h = 300;
     const x =
       typeof window !== "undefined"
         ? Math.max(12, window.innerWidth - w - 16)
@@ -61,7 +68,7 @@ export function FloatingReferenceWindow({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragRef = useRef<{
-    mode: "move" | "resize";
+    mode: "move" | "resize-se" | "resize-sw";
     pointerId: number;
     startX: number;
     startY: number;
@@ -112,13 +119,31 @@ export function FloatingReferenceWindow({
 
   const headerTitle = localMedia
     ? localMedia.name
-    : activeNote?.title || "Reference";
+    : webUrlActive
+      ? webUrlActive.replace(/^https?:\/\//i, "").split("/")[0] || "Web Page"
+      : activeNote?.title || "Reference";
 
   const opacity = OPACITY_STEPS[opacityIdx] ?? 1;
+
+  const sanitizeWebUrl = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    try {
+      const parsed = new URL(withScheme);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.href;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
 
   const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     if (target.closest("button, select, input")) return;
+    if (positionLocked) return;
     e.preventDefault();
     e.stopPropagation();
     try {
@@ -138,7 +163,11 @@ export function FloatingReferenceWindow({
     };
   };
 
-  const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleResizePointerDown = (
+    corner: "resize-se" | "resize-sw",
+    e: React.PointerEvent<HTMLDivElement>
+  ) => {
+    if (positionLocked) return;
     e.preventDefault();
     e.stopPropagation();
     try {
@@ -147,7 +176,7 @@ export function FloatingReferenceWindow({
       // Ignore capture error
     }
     dragRef.current = {
-      mode: "resize",
+      mode: corner,
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
@@ -174,12 +203,19 @@ export function FloatingReferenceWindow({
       const nextX = Math.max(8, Math.min(winW - boxW - 8, d.origX + dx));
       const nextY = Math.max(56, Math.min(winH - boxH - 8, d.origY + dy));
       setBounds((prev) => ({ ...prev, x: nextX, y: nextY }));
-    } else {
-      const maxW = Math.min(Math.round(winW * 0.85), 620);
-      const maxH = Math.min(Math.round(winH * 0.72), 560);
+    } else if (d.mode === "resize-se") {
+      const maxW = Math.min(Math.round(winW * 0.9), winW - d.origX - 8, 720);
+      const maxH = Math.min(Math.round(winH * 0.78), winH - d.origY - 8, 640);
       const nextW = Math.max(240, Math.min(maxW, d.origW + dx));
       const nextH = Math.max(180, Math.min(maxH, d.origH + dy));
       setBounds((prev) => ({ ...prev, w: nextW, h: nextH }));
+    } else {
+      const maxW = Math.min(Math.round(winW * 0.9), d.origX + d.origW - 8, 720);
+      const maxH = Math.min(Math.round(winH * 0.78), winH - d.origY - 8, 640);
+      const nextW = Math.max(240, Math.min(maxW, d.origW - dx));
+      const nextX = Math.max(8, d.origX + (d.origW - nextW));
+      const nextH = Math.max(180, Math.min(maxH, d.origH + dy));
+      setBounds((prev) => ({ ...prev, x: nextX, w: nextW, h: nextH }));
     }
   };
 
@@ -263,7 +299,9 @@ export function FloatingReferenceWindow({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        className="flex min-h-[44px] shrink-0 cursor-grab items-center gap-1.5 border-b px-2.5 py-1 select-none active:cursor-grabbing"
+        className={`flex min-h-[44px] shrink-0 items-center gap-1 border-b px-2 py-1 select-none ${
+          positionLocked ? "cursor-default" : "cursor-grab active:cursor-grabbing"
+        }`}
         style={{
           touchAction: "none",
           backgroundColor: "var(--bg-chrome)",
@@ -274,14 +312,16 @@ export function FloatingReferenceWindow({
 
         <select
           aria-label="Reference note selector"
-          value={localMedia ? "__file__" : activeNote?.id ?? ""}
+          value={webUrlActive ? "__web__" : localMedia ? "__file__" : activeNote?.id ?? ""}
           onChange={(e) => {
             const val = e.target.value;
-            if (val === "__file__") return;
+            if (val === "__file__" || val === "__web__") return;
             if (localMedia) {
               URL.revokeObjectURL(localMedia.url);
               setLocalMedia(null);
             }
+            setWebUrlActive(null);
+            setWebMode(false);
             setSelectedNoteId(val);
           }}
           className="h-8 min-w-0 flex-1 rounded-md border px-1.5 text-xs font-medium outline-none"
@@ -291,6 +331,7 @@ export function FloatingReferenceWindow({
             color: "var(--text-primary)",
           }}
         >
+          {webUrlActive && <option value="__web__">Web: {headerTitle}</option>}
           {localMedia && <option value="__file__">File: {localMedia.name}</option>}
           {candidates.length === 0 ? (
             <option value="">No unlocked notes</option>
@@ -314,6 +355,8 @@ export function FloatingReferenceWindow({
             if (!f) return;
             if (localMedia) URL.revokeObjectURL(localMedia.url);
             const url = URL.createObjectURL(f);
+            setWebUrlActive(null);
+            setWebMode(false);
             setLocalMedia({
               name: f.name,
               url,
@@ -324,6 +367,21 @@ export function FloatingReferenceWindow({
 
         <button
           type="button"
+          onClick={() => setWebMode((prev) => !prev)}
+          aria-pressed={webMode || Boolean(webUrlActive)}
+          aria-label="Open web page URL"
+          title="Pin web page URL"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border hover:bg-[var(--surface-hover)]"
+          style={{
+            borderColor: webMode || webUrlActive ? "var(--accent)" : "var(--border-subtle)",
+            backgroundColor: webMode || webUrlActive ? "var(--surface-selected)" : undefined,
+          }}
+        >
+          <LinkGlyph size={13} />
+        </button>
+
+        <button
+          type="button"
           onClick={() => fileInputRef.current?.click()}
           aria-label="Open reference image or PDF"
           title="Open image or PDF"
@@ -331,6 +389,25 @@ export function FloatingReferenceWindow({
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <UploadGlyph size={13} />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setPositionLocked((prev) => !prev)}
+          aria-pressed={positionLocked}
+          aria-label={positionLocked ? "Unlock window position" : "Pin window position"}
+          title={positionLocked ? "Unlock drag and resize" : "Pin position (lock drag and resize)"}
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border hover:bg-[var(--surface-hover)]"
+          style={{
+            borderColor: positionLocked ? "var(--accent)" : "var(--border-subtle)",
+            backgroundColor: positionLocked ? "var(--surface-selected)" : undefined,
+          }}
+        >
+          <PinGlyph
+            size={13}
+            filled={positionLocked}
+            className={positionLocked ? "text-[var(--accent)]" : undefined}
+          />
         </button>
 
         <button
@@ -365,9 +442,89 @@ export function FloatingReferenceWindow({
         </button>
       </div>
 
+      {webMode && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const safe = sanitizeWebUrl(webUrlInput);
+            if (!safe) return;
+            if (localMedia) {
+              URL.revokeObjectURL(localMedia.url);
+              setLocalMedia(null);
+            }
+            setWebUrlActive(safe);
+          }}
+          className="flex shrink-0 items-center gap-1.5 border-b px-2 py-1.5"
+          style={{
+            borderColor: "var(--border-subtle)",
+            backgroundColor: "var(--bg-chrome)",
+          }}
+        >
+          <input
+            type="url"
+            value={webUrlInput}
+            onChange={(e) => setWebUrlInput(e.target.value)}
+            placeholder="https://example.com/study-guide"
+            aria-label="Floating web page URL"
+            className="h-8 min-w-0 flex-1 rounded-md border px-2 text-xs outline-none"
+            style={{
+              backgroundColor: "var(--bg-canvas)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-primary)",
+            }}
+          />
+          <button
+            type="submit"
+            className="h-8 shrink-0 rounded-md border px-2.5 text-xs font-semibold hover:bg-[var(--surface-hover)]"
+            style={{
+              borderColor: "var(--accent)",
+              color: "var(--accent)",
+            }}
+          >
+            Load
+          </button>
+          {webUrlActive && (
+            <button
+              type="button"
+              onClick={() => {
+                setWebUrlActive(null);
+                setWebMode(false);
+              }}
+              className="h-8 shrink-0 rounded-md border px-2 text-xs hover:bg-[var(--surface-hover)]"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              Note
+            </button>
+          )}
+        </form>
+      )}
+
       {/* Scrollable content preview */}
       <div className="min-h-0 flex-1 overflow-y-auto p-3 text-xs leading-relaxed">
-        {localMedia ? (
+        {webUrlActive ? (
+          <div className="flex h-full flex-col gap-2">
+            <div className="flex items-center justify-between gap-2 text-[11px]" style={{ color: "var(--text-secondary)" }}>
+              <span className="truncate">Some sites block embedded frames.</span>
+              <a
+                href={webUrlActive}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex shrink-0 items-center gap-1 font-semibold underline"
+                style={{ color: "var(--accent)" }}
+              >
+                <span>Open tab</span>
+                <ExternalLinkGlyph size={11} />
+              </a>
+            </div>
+            <iframe
+              src={webUrlActive}
+              title={headerTitle}
+              referrerPolicy="no-referrer"
+              className="min-h-0 w-full flex-1 rounded-md border bg-white"
+              style={{ borderColor: "var(--border-subtle)" }}
+            />
+          </div>
+        ) : localMedia ? (
           localMedia.isPdf ? (
             <iframe
               src={localMedia.url}
@@ -431,21 +588,41 @@ export function FloatingReferenceWindow({
         )}
       </div>
 
+      {/* Bottom-left resize handle */}
+      {!positionLocked && (
+        <div
+          role="separator"
+          aria-label="Resize reference window bottom left"
+          onPointerDown={(e) => handleResizePointerDown("resize-sw", e)}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          className="absolute bottom-0 left-0 h-7 w-7 cursor-nesw-resize select-none"
+          style={{ touchAction: "none" }}
+        >
+          <svg viewBox="0 0 16 16" className="h-full w-full opacity-55" aria-hidden="true">
+            <path d="M11 13L3 5M7 13L3 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+        </div>
+      )}
+
       {/* Bottom-right resize handle */}
-      <div
-        role="separator"
-        aria-label="Resize reference window"
-        onPointerDown={handleResizePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        className="absolute right-0 bottom-0 h-6 w-6 cursor-nwse-resize select-none"
-        style={{ touchAction: "none" }}
-      >
-        <svg viewBox="0 0 16 16" className="h-full w-full opacity-55" aria-hidden="true">
-          <path d="M5 13L13 5M9 13L13 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-        </svg>
-      </div>
+      {!positionLocked && (
+        <div
+          role="separator"
+          aria-label="Resize reference window"
+          onPointerDown={(e) => handleResizePointerDown("resize-se", e)}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          className="absolute right-0 bottom-0 h-7 w-7 cursor-nwse-resize select-none"
+          style={{ touchAction: "none" }}
+        >
+          <svg viewBox="0 0 16 16" className="h-full w-full opacity-55" aria-hidden="true">
+            <path d="M5 13L13 5M9 13L13 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+        </div>
+      )}
     </section>
   );
 }
