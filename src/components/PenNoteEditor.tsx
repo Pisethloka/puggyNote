@@ -233,6 +233,15 @@ const PINCH_PAN_DEADZONE_PX = 10;
 const PINCH_SCALE_DEADZONE_RATIO = 0.05;
 const STYLUS_PROTECT_MS = 1000;
 const GESTURE_ROLLBACK_MS = 450;
+const DOUBLE_TAP_MAX_DELAY_MS = 340;
+const DOUBLE_TAP_MAX_DIST_PX = 28;
+const SINGLE_TAP_MAX_DURATION_MS = 220;
+const SINGLE_TAP_MAX_MOVE_PX = 10;
+
+function getCanvasDpr(): number {
+  if (typeof window === "undefined") return 1;
+  return Math.min(window.devicePixelRatio || 1, 3);
+}
 
 export function PenNoteEditor({
   note,
@@ -378,12 +387,27 @@ export function PenNoteEditor({
     pageIndex: number;
     stroke: SketchStroke;
     startedByTouch?: boolean;
+    downAt: number;
+    downClientX: number;
+    downClientY: number;
+    maxClientMove: number;
   } | null>(null);
   const lassoPolygonRef = useRef<{ pageIndex: number; points: Array<[number, number]> } | null>(null);
   const selectionRef = useRef<LassoSelection | null>(null);
   const selectedImageRef = useRef<{ pageIndex: number; imageId: string } | null>(null);
   const readOnlyModeRef = useRef<boolean>(false);
   const toolRef = useRef<PenToolMode>("pen");
+  const lastNonHandToolRef = useRef<Exclude<PenToolMode, "hand">>("pen");
+  const canvasTapRef = useRef<{
+    at: number;
+    x: number;
+    y: number;
+    pointerType: string;
+    pageIndex: number | null;
+    hadMicroDotStroke: boolean;
+  } | null>(null);
+  const isFastGestureRef = useRef<boolean>(false);
+  const usedBitmapCacheInFrameRef = useRef<boolean>(false);
   const shapeAssistEnabledRef = useRef<boolean>(false);
   const eyedropperActiveRef = useRef<boolean>(false);
   const multiTapRef = useRef<{ maxCount: number; startedAt: number; invalid: boolean } | null>(null);
@@ -419,6 +443,7 @@ export function PenNoteEditor({
     lastY: number;
     startX: number;
     startY: number;
+    downAt: number;
     moved: boolean;
   } | null>(null);
 
@@ -591,6 +616,9 @@ export function PenNoteEditor({
 
   useEffect(() => {
     toolRef.current = tool;
+    if (tool !== "hand") {
+      lastNonHandToolRef.current = tool;
+    }
   }, [tool]);
 
   useEffect(() => {
@@ -623,6 +651,22 @@ export function PenNoteEditor({
       toastTimerRef.current = null;
     }, durationMs);
   }, []);
+
+  const toggleHandModeFromDoubleTap = useCallback(() => {
+    if (toolRef.current === "hand") {
+      const next = lastNonHandToolRef.current || "pen";
+      toolRef.current = next;
+      setTool(next);
+      setOpenPopover(null);
+      showToast("Writing mode", 1200);
+    } else if (!readOnlyModeRef.current) {
+      lastNonHandToolRef.current = toolRef.current;
+      toolRef.current = "hand";
+      setTool("hand");
+      setOpenPopover(null);
+      showToast("Hand mode ON (double-tap to write)", 1600);
+    }
+  }, [showToast]);
 
   const computePageLayouts = useCallback(
     (pages: SketchPage[] = pagesRef.current): {
@@ -747,20 +791,19 @@ export function PenNoteEditor({
     ): HTMLCanvasElement | null => {
       const tokens = themeTokensRef.current;
       const version = pageVersionsRef.current.get(page.id) ?? 0;
-      const rasterDpr = Math.min(dpr, 2);
-      const snappedScale = Math.min(
-        3.5,
-        Math.max(0.5, Math.ceil(effectiveScale * 4) / 4)
+      const rasterDpr = Math.min(dpr, 2.5);
+      const maxScaleW = 3072 / Math.max(1, pageWidth * rasterDpr);
+      const maxScaleH = 4096 / Math.max(1, pageHeight * rasterDpr);
+      const desiredScale = Math.max(1.25, effectiveScale);
+      const actualScale = Math.min(desiredScale, maxScaleW, maxScaleH);
+      const targetPixelW = Math.max(
+        1,
+        Math.round(pageWidth * actualScale * rasterDpr)
       );
-      const targetPixelW = Math.min(
-        2600,
-        Math.max(1, Math.round(pageWidth * snappedScale * rasterDpr))
+      const targetPixelH = Math.max(
+        1,
+        Math.round(pageHeight * actualScale * rasterDpr)
       );
-      const targetPixelH = Math.min(
-        3600,
-        Math.max(1, Math.round(pageHeight * snappedScale * rasterDpr))
-      );
-      const actualScale = targetPixelW / Math.max(1, pageWidth * rasterDpr);
 
       const existing = pageBitmapCacheRef.current.get(page.id);
       if (
@@ -768,8 +811,8 @@ export function PenNoteEditor({
         existing.version === version &&
         existing.themeKey === tokens.themeKey &&
         existing.rasterDpr === rasterDpr &&
-        existing.rasterScale >= effectiveScale * 0.88 &&
-        existing.rasterScale <= effectiveScale * 1.65
+        existing.rasterScale >= actualScale * 0.96 &&
+        existing.rasterScale <= actualScale * 1.15
       ) {
         existing.lastUsed = performance.now();
         return existing.canvas;
@@ -783,7 +826,16 @@ export function PenNoteEditor({
       const octx = offscreen.getContext("2d");
       if (!octx) return null;
 
-      octx.setTransform(actualScale * rasterDpr, 0, 0, actualScale * rasterDpr, 0, 0);
+      octx.setTransform(
+        targetPixelW / pageWidth,
+        0,
+        0,
+        targetPixelH / pageHeight,
+        0,
+        0
+      );
+      octx.imageSmoothingEnabled = true;
+      octx.imageSmoothingQuality = "high";
       octx.clearRect(0, 0, pageWidth, pageHeight);
 
       octx.fillStyle = page.pdfBg?.attId ? "#ffffff" : tokens.paperCol;
@@ -908,7 +960,7 @@ export function PenNoteEditor({
     const stage = stageRef.current;
     if (!canvas || !stage) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = getCanvasDpr();
     const cssW = Math.max(240, stage.clientWidth);
     const cssH = Math.max(200, stage.clientHeight);
     stageSizeRef.current = { w: cssW, h: cssH };
@@ -936,10 +988,13 @@ export function PenNoteEditor({
     const { effectiveScale, panX, scrollY: sy, layouts } = getScaleAndPan();
     panXRef.current = panX;
     scrollYRef.current = sy;
+    usedBitmapCacheInFrameRef.current = false;
 
     const { borderCol, accentCol, paperCol, mutedCol } = themeTokensRef.current;
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
     ctx.clearRect(0, 0, cssW, cssH);
 
     ctx.save();
@@ -966,7 +1021,11 @@ export function PenNoteEditor({
       ctx.translate(0, layout.top);
 
       let drawnFromCache = false;
-      if (!playback.playing) {
+      if (
+        !playback.playing &&
+        isFastGestureRef.current &&
+        page.strokes.length > 450
+      ) {
         const bitmap = getOrRenderPageBitmap(
           page,
           layout.width,
@@ -977,6 +1036,7 @@ export function PenNoteEditor({
         if (bitmap) {
           ctx.drawImage(bitmap, 0, 0, layout.width, layout.height);
           drawnFromCache = true;
+          usedBitmapCacheInFrameRef.current = true;
         }
       }
 
@@ -1028,6 +1088,26 @@ export function PenNoteEditor({
                 ctx.drawImage(cachedImg, item.x, item.y, item.w, item.h);
               }
               ctx.restore();
+            } else {
+              ctx.save();
+              ctx.strokeStyle = borderCol;
+              ctx.lineWidth = 1.2 / effectiveScale;
+              ctx.strokeRect(item.x, item.y, item.w, item.h);
+              ctx.restore();
+              if (!pdfImageLoadingRef.current.has(item.attId)) {
+                pdfImageLoadingRef.current.add(item.attId);
+                const img = new Image();
+                img.onload = () => {
+                  pdfImageCacheRef.current.set(item.attId, img);
+                  pdfImageLoadingRef.current.delete(item.attId);
+                  invalidatePageCache(page.id);
+                  redrawCommittedRef.current();
+                };
+                img.onerror = () => {
+                  pdfImageLoadingRef.current.delete(item.attId);
+                };
+                img.src = `/api/attachments/${item.attId}`;
+              }
             }
           }
         };
@@ -1116,9 +1196,16 @@ export function PenNoteEditor({
       const stage = stageRef.current;
       if (!live || !stage) return;
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      const dpr = getCanvasDpr();
       const cssW = Math.max(240, stage.clientWidth);
       const cssH = Math.max(200, stage.clientHeight);
+      const targetW = Math.round(cssW * dpr);
+      const targetH = Math.round(cssH * dpr);
+      if (live.width !== targetW || live.height !== targetH) {
+        live.width = targetW;
+        live.height = targetH;
+        liveCtxRef.current = null;
+      }
 
       if (!liveCtxRef.current) {
         liveCtxRef.current =
@@ -1310,6 +1397,10 @@ export function PenNoteEditor({
     }
     viewportSyncTimerRef.current = window.setTimeout(() => {
       viewportSyncTimerRef.current = null;
+      isFastGestureRef.current = false;
+      if (usedBitmapCacheInFrameRef.current) {
+        redrawCommittedRef.current();
+      }
       setZoom(zoomRef.current);
       setScrollY(scrollYRef.current);
       setIsTransformActive(Math.abs(zoomRef.current - 1) > 0.03);
@@ -2869,6 +2960,7 @@ export function PenNoteEditor({
         lastY: e.clientY,
         startX: e.clientX,
         startY: e.clientY,
+        downAt: now,
         moved: false,
       };
       return;
@@ -2930,6 +3022,9 @@ export function PenNoteEditor({
       });
 
       const touchCount = activeTouchMapRef.current.size;
+      if (touchCount >= 2) {
+        canvasTapRef.current = null;
+      }
       if (palm || touchCount >= 4) {
         multiTapRef.current = null;
         markActiveTouchesAsPalm(now);
@@ -3315,6 +3410,10 @@ export function PenNoteEditor({
       pageIndex: hit.pageIndex,
       stroke,
       startedByTouch: e.pointerType === "touch",
+      downAt: now,
+      downClientX: e.clientX,
+      downClientY: e.clientY,
+      maxClientMove: 0,
     };
     if (activeTool === "pen" || activeTool === "hl") {
       scheduleShapeHoldCheck(hit.x, hit.y);
@@ -3343,6 +3442,7 @@ export function PenNoteEditor({
         handPanPointerRef.current.moved = true;
       }
       if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5) {
+        isFastGestureRef.current = true;
         applyViewportTransform(
           zoomRef.current,
           panXRef.current + dx,
@@ -3486,6 +3586,7 @@ export function PenNoteEditor({
           gesture.lastMidX = midX;
           gesture.lastMidY = midY;
           gesture.lastDist = dist;
+          isFastGestureRef.current = true;
           applyViewportTransform(nextZoom, nextPanX, nextScrollY);
           return;
         }
@@ -3522,6 +3623,7 @@ export function PenNoteEditor({
             lastT: now,
           };
           if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5) {
+            isFastGestureRef.current = true;
             applyViewportTransform(
               zoomRef.current,
               panXRef.current + dx,
@@ -3702,6 +3804,11 @@ export function PenNoteEditor({
     const active = activeStrokeRef.current;
     if (!active) return;
 
+    active.maxClientMove = Math.max(
+      active.maxClientMove,
+      Math.hypot(e.clientX - active.downClientX, e.clientY - active.downClientY)
+    );
+
     if (shapeSnappedForStrokeRef.current) {
       return;
     }
@@ -3768,52 +3875,85 @@ export function PenNoteEditor({
         removed &&
         !removed.palm &&
         activeTouchMapRef.current.size === 0 &&
-        (tool === "hand" || penOnly || readOnlyMode)
+        (toolRef.current === "hand" || penOnly || readOnlyMode)
       ) {
         const hit = clientToPagePoint(e.clientX, e.clientY);
-        if (hit) {
-          const page = pagesRef.current[hit.pageIndex];
-          const tappedImg = !readOnlyMode
+        const page = hit ? pagesRef.current[hit.pageIndex] : undefined;
+        const tappedImg =
+          hit && !readOnlyMode
             ? findTappedImage(page, hit.x, hit.y)
             : undefined;
-          if (tappedImg) {
-            const nextSelImg = { pageIndex: hit.pageIndex, imageId: tappedImg.id };
-            selectedImageRef.current = nextSelImg;
-            setSelectedImage(nextSelImg);
-            redrawLiveLayer();
-            showToast("Image selected. Drag corners to resize.", 1600);
-          } else {
-            let clearedAny = false;
-            if (selectedImageRef.current) {
-              selectedImageRef.current = null;
-              setSelectedImage(null);
-              clearedAny = true;
-            }
-            if (selectionRef.current) {
-              selectionRef.current = null;
-              setSelection(null);
-              clearedAny = true;
-            }
-            if (clearedAny) redrawLiveLayer();
+        if (tappedImg && hit) {
+          canvasTapRef.current = null;
+          const nextSelImg = { pageIndex: hit.pageIndex, imageId: tappedImg.id };
+          selectedImageRef.current = nextSelImg;
+          setSelectedImage(nextSelImg);
+          redrawLiveLayer();
+          showToast("Image selected. Drag corners to resize.", 1600);
+        } else {
+          let clearedAny = false;
+          if (selectedImageRef.current) {
+            selectedImageRef.current = null;
+            setSelectedImage(null);
+            clearedAny = true;
+          }
+          if (selectionRef.current) {
+            selectionRef.current = null;
+            setSelection(null);
+            clearedAny = true;
+          }
+          if (clearedAny) redrawLiveLayer();
 
-            if (!clearedAny && audioMemosRef.current.length > 0) {
-              const tapped = page?.strokes.find(
-                (st) =>
-                  st.aid &&
-                  typeof st.at === "number" &&
-                  hitTestStroke(hit.x, hit.y, st, 18)
-              );
-              if (tapped && tapped.aid && typeof tapped.at === "number") {
-                setVoiceBarVisible(true);
-                setActiveAudioId(tapped.aid);
-                setSeekRequest({
-                  memoId: tapped.aid,
-                  ms: tapped.at,
-                  seq: Date.now(),
-                });
-                showToast("Jumped to voice memo timestamp", 1600);
-              }
+          let handledMemo = false;
+          if (!clearedAny && hit && audioMemosRef.current.length > 0) {
+            const tapped = page?.strokes.find(
+              (st) =>
+                st.aid &&
+                typeof st.at === "number" &&
+                hitTestStroke(hit.x, hit.y, st, 18)
+            );
+            if (tapped && tapped.aid && typeof tapped.at === "number") {
+              handledMemo = true;
+              canvasTapRef.current = null;
+              setVoiceBarVisible(true);
+              setActiveAudioId(tapped.aid);
+              setSeekRequest({
+                memoId: tapped.aid,
+                ms: tapped.at,
+                seq: Date.now(),
+              });
+              showToast("Jumped to voice memo timestamp", 1600);
             }
+          }
+
+          if (
+            !handledMemo &&
+            !clearedAny &&
+            toolRef.current === "hand" &&
+            now - removed.downAt <= SINGLE_TAP_MAX_DURATION_MS &&
+            Math.hypot(e.clientX - removed.startX, e.clientY - removed.startY) <=
+              SINGLE_TAP_MAX_MOVE_PX
+          ) {
+            const prevTap = canvasTapRef.current;
+            if (
+              prevTap &&
+              now - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS &&
+              Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) <=
+                DOUBLE_TAP_MAX_DIST_PX
+            ) {
+              canvasTapRef.current = null;
+              touchGestureRef.current = null;
+              toggleHandModeFromDoubleTap();
+              return;
+            }
+            canvasTapRef.current = {
+              at: now,
+              x: e.clientX,
+              y: e.clientY,
+              pointerType: "touch",
+              pageIndex: null,
+              hadMicroDotStroke: false,
+            };
           }
         }
       }
@@ -3829,10 +3969,13 @@ export function PenNoteEditor({
           now - touchVelocityRef.current.lastT < 90;
         touchGestureRef.current = null;
 
+        let launchedFling = false;
         if (shouldFling) {
           let vx = Math.max(-3.2, Math.min(3.2, touchVelocityRef.current.vx));
           let vy = Math.max(-4.5, Math.min(4.5, touchVelocityRef.current.vy));
           if (Math.hypot(vx, vy) > 0.12) {
+            launchedFling = true;
+            isFastGestureRef.current = true;
             cancelInertia();
             let prevTs = performance.now();
             const stepFling = (ts: number) => {
@@ -3854,9 +3997,19 @@ export function PenNoteEditor({
                 inertiaRafRef.current = requestAnimationFrame(stepFling);
               } else {
                 inertiaRafRef.current = 0;
+                isFastGestureRef.current = false;
+                if (usedBitmapCacheInFrameRef.current) {
+                  redrawCommittedLayer();
+                }
               }
             };
             inertiaRafRef.current = requestAnimationFrame(stepFling);
+          }
+        }
+        if (!launchedFling) {
+          isFastGestureRef.current = false;
+          if (usedBitmapCacheInFrameRef.current) {
+            redrawCommittedLayer();
           }
         }
       }
@@ -3870,6 +4023,10 @@ export function PenNoteEditor({
     if (handPanPointerRef.current && handPanPointerRef.current.pointerId === e.pointerId) {
       const panInfo = handPanPointerRef.current;
       handPanPointerRef.current = null;
+      isFastGestureRef.current = false;
+      if (usedBitmapCacheInFrameRef.current) {
+        redrawCommittedLayer();
+      }
       try {
         if (e.currentTarget.hasPointerCapture(e.pointerId)) {
           e.currentTarget.releasePointerCapture(e.pointerId);
@@ -3879,18 +4036,21 @@ export function PenNoteEditor({
       }
       if (!panInfo.moved) {
         const hit = clientToPagePoint(e.clientX, e.clientY);
-        if (hit) {
-          const page = pagesRef.current[hit.pageIndex];
-          const tappedImg = !readOnlyMode
+        const page = hit ? pagesRef.current[hit.pageIndex] : undefined;
+        const tappedImg =
+          hit && !readOnlyMode
             ? findTappedImage(page, hit.x, hit.y)
             : undefined;
-          if (tappedImg) {
-            const nextSelImg = { pageIndex: hit.pageIndex, imageId: tappedImg.id };
-            selectedImageRef.current = nextSelImg;
-            setSelectedImage(nextSelImg);
-            redrawLiveLayer();
-            showToast("Image selected. Drag corners to resize.", 1600);
-          } else if (audioMemosRef.current.length > 0) {
+        if (tappedImg && hit) {
+          canvasTapRef.current = null;
+          const nextSelImg = { pageIndex: hit.pageIndex, imageId: tappedImg.id };
+          selectedImageRef.current = nextSelImg;
+          setSelectedImage(nextSelImg);
+          redrawLiveLayer();
+          showToast("Image selected. Drag corners to resize.", 1600);
+        } else {
+          let handledMemo = false;
+          if (hit && audioMemosRef.current.length > 0) {
             const tapped = page?.strokes.find(
               (st) =>
                 st.aid &&
@@ -3898,6 +4058,8 @@ export function PenNoteEditor({
                 hitTestStroke(hit.x, hit.y, st, 18)
             );
             if (tapped && tapped.aid && typeof tapped.at === "number") {
+              handledMemo = true;
+              canvasTapRef.current = null;
               setVoiceBarVisible(true);
               setActiveAudioId(tapped.aid);
               setSeekRequest({
@@ -3908,7 +4070,34 @@ export function PenNoteEditor({
               showToast("Jumped to voice memo timestamp", 1600);
             }
           }
+          if (
+            !handledMemo &&
+            toolRef.current === "hand" &&
+            now - panInfo.downAt <= SINGLE_TAP_MAX_DURATION_MS
+          ) {
+            const prevTap = canvasTapRef.current;
+            if (
+              prevTap &&
+              now - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS &&
+              Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) <=
+                DOUBLE_TAP_MAX_DIST_PX
+            ) {
+              canvasTapRef.current = null;
+              toggleHandModeFromDoubleTap();
+              return;
+            }
+            canvasTapRef.current = {
+              at: now,
+              x: e.clientX,
+              y: e.clientY,
+              pointerType: e.pointerType,
+              pageIndex: null,
+              hadMicroDotStroke: false,
+            };
+          }
         }
+      } else {
+        canvasTapRef.current = null;
       }
       return;
     }
@@ -3976,6 +4165,61 @@ export function PenNoteEditor({
     redrawLiveLayer();
 
     if (finished && finished.stroke.p.length > 0) {
+      const isWritingTool =
+        finished.stroke.t === "pen" || finished.stroke.t === "hl";
+      const isQuickTap =
+        isWritingTool &&
+        (e.pointerType === "pen" || e.pointerType === "mouse") &&
+        !readOnlyModeRef.current &&
+        now - finished.downAt <= SINGLE_TAP_MAX_DURATION_MS &&
+        finished.maxClientMove <= SINGLE_TAP_MAX_MOVE_PX &&
+        Math.hypot(
+          e.clientX - finished.downClientX,
+          e.clientY - finished.downClientY
+        ) <= SINGLE_TAP_MAX_MOVE_PX;
+
+      if (isQuickTap) {
+        const prevTap = canvasTapRef.current;
+        if (
+          prevTap &&
+          (prevTap.pointerType === "pen" || prevTap.pointerType === "mouse") &&
+          now - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS &&
+          Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) <=
+            DOUBLE_TAP_MAX_DIST_PX
+        ) {
+          canvasTapRef.current = null;
+          if (prevTap.hadMicroDotStroke && prevTap.pageIndex !== null) {
+            const topUndo = undoStackRef.current[undoStackRef.current.length - 1];
+            const prevTargetPage = pagesRef.current[prevTap.pageIndex];
+            if (
+              topUndo &&
+              topUndo.kind === "page" &&
+              topUndo.pageIndex === prevTap.pageIndex &&
+              prevTargetPage
+            ) {
+              undoStackRef.current.pop();
+              pagesRef.current[prevTap.pageIndex] = shallowClonePage(topUndo.page);
+              setUndoCount(undoStackRef.current.length);
+              invalidatePageCache(prevTargetPage.id);
+              redrawCommittedLayer();
+              commitDocument();
+            }
+          }
+          toggleHandModeFromDoubleTap();
+          return;
+        }
+        canvasTapRef.current = {
+          at: now,
+          x: e.clientX,
+          y: e.clientY,
+          pointerType: e.pointerType,
+          pageIndex: finished.pageIndex,
+          hadMicroDotStroke: true,
+        };
+      } else {
+        canvasTapRef.current = null;
+      }
+
       let committedStroke = finished.stroke;
       if (
         shapeAssistEnabledRef.current &&
@@ -4545,6 +4789,7 @@ export function PenNoteEditor({
           title="Pen (tap again for brush & color)"
           aria-pressed={tool === "pen"}
           onClick={() => {
+            canvasTapRef.current = null;
             if (tool === "pen") {
               toggleToolbarPopover("pen", penBtnRef.current);
             } else {
@@ -4579,6 +4824,7 @@ export function PenNoteEditor({
           title="Highlighter (tap again for color & size)"
           aria-pressed={tool === "hl"}
           onClick={() => {
+            canvasTapRef.current = null;
             if (tool === "hl") {
               toggleToolbarPopover("hl", hlBtnRef.current);
             } else {
@@ -4607,6 +4853,7 @@ export function PenNoteEditor({
           title="Eraser (tap again for Area / Stroke & size)"
           aria-pressed={tool === "eraser"}
           onClick={() => {
+            canvasTapRef.current = null;
             if (tool === "eraser") {
               toggleToolbarPopover("eraser", eraserBtnRef.current);
             } else {
@@ -4630,6 +4877,7 @@ export function PenNoteEditor({
           title="Lasso Select"
           aria-pressed={tool === "lasso"}
           onClick={() => {
+            canvasTapRef.current = null;
             setTool("lasso");
             setOpenPopover(null);
           }}
@@ -4649,6 +4897,7 @@ export function PenNoteEditor({
           title="Scroll / Pan"
           aria-pressed={tool === "hand"}
           onClick={() => {
+            canvasTapRef.current = null;
             setTool("hand");
             setOpenPopover(null);
           }}
