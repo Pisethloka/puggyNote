@@ -17,7 +17,7 @@ const plexMono = IBM_Plex_Mono({
 export const metadata: Metadata = {
   title: "puggyNote",
   description:
-    "Cozy desktop notes and study workspace backed by local SQLite storage.",
+    "Mobile and tablet study notebook with handwriting canvas, voice sync, and local SQLite storage.",
 };
 
 const themeInitScript = `

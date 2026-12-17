@@ -222,6 +222,18 @@ export function PenColorPickerPopover({
     ctx.fillRect(0, 0, w, h);
   }, [hsv, open, tab]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onCancel, open]);
+
   if (!open) return null;
 
   const updateSvFromPointer = (clientX: number, clientY: number) => {
@@ -248,20 +260,33 @@ export function PenColorPickerPopover({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-label="Color Picker"
-      onPointerDown={(e) => e.stopPropagation()}
-      onTouchStart={(e) => e.stopPropagation()}
-      className="surface-pop fixed z-[60] w-[308px] max-w-[calc(100vw-16px)] rounded-2xl border p-3.5 shadow-2xl"
-      style={{
-        top: `${coords.top}px`,
-        left: `${coords.left}px`,
-        backgroundColor: "var(--bg-elevated)",
-        borderColor: "var(--border-subtle)",
-        color: "var(--text-primary)",
-      }}
-    >
+    <>
+      <div
+        className="fixed inset-0 z-[55] bg-black/25 sm:bg-transparent"
+        aria-hidden="true"
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          onCancel();
+        }}
+        onClick={(e) => {
+          e.stopPropagation();
+          onCancel();
+        }}
+      />
+      <div
+        role="dialog"
+        aria-label="Color Picker"
+        onPointerDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        className="surface-pop smooth-scroll-pane fixed z-[60] max-h-[calc(100dvh-64px)] w-[308px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-2xl border p-3.5 shadow-2xl"
+        style={{
+          top: `${coords.top}px`,
+          left: `${coords.left}px`,
+          backgroundColor: "var(--bg-elevated)",
+          borderColor: "var(--border-subtle)",
+          color: "var(--text-primary)",
+        }}
+      >
       {/* Swatches / Spectrum Segmented Control */}
       <div
         className="mb-3 grid grid-cols-2 rounded-full border p-0.5"
@@ -561,5 +586,6 @@ export function PenColorPickerPopover({
         </button>
       </div>
     </div>
+    </>
   );
 }

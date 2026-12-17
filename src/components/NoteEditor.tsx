@@ -41,9 +41,7 @@ import {
   resolveWikiLinkNote,
 } from "@/lib/wiki-links";
 import { extractFlashcards } from "@/lib/flashcards";
-import { getLoadedKatex, loadKatex } from "@/lib/math-render";
-import { openExternalUrl } from "@/lib/external-links";
-import { renderStaticNoteHtml } from "@/lib/static-markdown-render";
+import { shareOrDownloadExportBlob } from "@/lib/pen-export";
 import { FlashcardStudyModal } from "@/components/FlashcardStudyModal";
 import {
   computeEditorStats,
@@ -78,7 +76,6 @@ import {
   RedoGlyph,
   SearchGlyph,
   SourceCodeGlyph,
-  SplitPaneGlyph,
   StarGlyph,
   TagGlyph,
   TemplateGlyph,
@@ -392,17 +389,9 @@ function NoteEditorInner({
   const [pdfPreviewAttachment, setPdfPreviewAttachment] =
     useState<AttachmentItem | null>(null);
   const [pdfSplitPercent, setPdfSplitPercent] = useState(46);
-  const [splitNoteId, setSplitNoteId] = useState<string | null>(null);
-  const [splitPickerOpen, setSplitPickerOpen] = useState(false);
-  const [splitFilterQuery, setSplitFilterQuery] = useState("");
   const [flashcardsOpen, setFlashcardsOpen] = useState(false);
-  const [katexVersion, setKatexVersion] = useState(0);
   const pdfSplitContainerRef = useRef<HTMLDivElement>(null);
   const pdfSplitDragRef = useRef(false);
-  const splitPickerRef = useRef<HTMLDivElement>(null);
-  const splitTriggerRef = useRef<HTMLButtonElement>(null);
-  const splitFilterInputRef = useRef<HTMLInputElement>(null);
-  const splitCloseButtonRef = useRef<HTMLButtonElement>(null);
   const [wikiTrigger, setWikiTrigger] = useState<{
     start: number;
     query: string;
@@ -692,14 +681,6 @@ function NoteEditorInner({
       } else if (pdfPreviewAttachment) {
         e.preventDefault();
         setPdfPreviewAttachment(null);
-      } else if (splitPickerOpen) {
-        e.preventDefault();
-        setSplitPickerOpen(false);
-        splitTriggerRef.current?.focus();
-      } else if (splitNoteId) {
-        e.preventDefault();
-        setSplitNoteId(null);
-        splitTriggerRef.current?.focus();
       } else if (lightboxAttachment) {
         e.preventDefault();
         setLightboxAttachment(null);
@@ -744,8 +725,6 @@ function NoteEditorInner({
     lightboxAttachment,
     pdfPreviewAttachment,
     rawMarkdownMode,
-    splitNoteId,
-    splitPickerOpen,
     stepContentZoom,
     templateModalOpen,
     wikiTrigger,
@@ -780,10 +759,6 @@ function NoteEditorInner({
         setTemplateModalOpen(false);
         return true;
       }
-      if (splitPickerOpen) {
-        setSplitPickerOpen(false);
-        return true;
-      }
       if (compactNoteMenuOpen) {
         setCompactNoteMenuOpen(false);
         return true;
@@ -798,10 +773,6 @@ function NoteEditorInner({
       }
       if (outlineOpen) {
         setOutlineOpen(false);
-        return true;
-      }
-      if (splitNoteId) {
-        setSplitNoteId(null);
         return true;
       }
       return false;
@@ -820,8 +791,6 @@ function NoteEditorInner({
     lightboxAttachment,
     outlineOpen,
     pdfPreviewAttachment,
-    splitNoteId,
-    splitPickerOpen,
     templateModalOpen,
   ]);
 
@@ -962,7 +931,7 @@ function NoteEditorInner({
   }, [applyContentZoom]);
 
   useEffect(() => {
-    if (!displayMenuOpen && !compactNoteMenuOpen && !splitPickerOpen) {
+    if (!displayMenuOpen && !compactNoteMenuOpen) {
       return;
     }
     const handlePointer = (e: PointerEvent) => {
@@ -980,17 +949,10 @@ function NoteEditorInner({
       ) {
         setCompactNoteMenuOpen(false);
       }
-      if (
-        splitPickerOpen &&
-        splitPickerRef.current &&
-        !splitPickerRef.current.contains(e.target as Node)
-      ) {
-        setSplitPickerOpen(false);
-      }
     };
     window.addEventListener("pointerdown", handlePointer);
     return () => window.removeEventListener("pointerdown", handlePointer);
-  }, [compactNoteMenuOpen, displayMenuOpen, splitPickerOpen]);
+  }, [compactNoteMenuOpen, displayMenuOpen]);
 
   const handleFindMetrics = useCallback((matchCount: number, activeIndex: number) => {
     setDocFindMatchCount(matchCount);
@@ -1348,7 +1310,7 @@ function NoteEditorInner({
     }, 2400);
   }
 
-  async function handleExportSaveAs() {
+  async function handleShareOrExportMarkdown() {
     if (exporting) return;
     setExporting(true);
     try {
@@ -1362,57 +1324,17 @@ function NoteEditorInner({
         .trim()
         .slice(0, 80);
       const suggestedName = `${safeName || "note"}.md`;
-
-      type SavePickerWindow = Window & {
-        showSaveFilePicker?: (options?: {
-          suggestedName?: string;
-          types?: Array<{
-            description?: string;
-            accept: Record<string, string[]>;
-          }>;
-        }) => Promise<{
-          createWritable: () => Promise<{
-            write: (data: string) => Promise<void>;
-            close: () => Promise<void>;
-          }>;
-        }>;
-      };
-      const win = window as SavePickerWindow;
-
-      if (typeof win.showSaveFilePicker === "function") {
-        try {
-          const handle = await win.showSaveFilePicker({
-            suggestedName,
-            types: [
-              {
-                description: "Markdown",
-                accept: { "text/markdown": [".md"] },
-              },
-            ],
-          });
-          const markdown = `# ${cleanTitle}\n\n${contentRef.current}`;
-          const writable = await handle.createWritable();
-          await writable.write(markdown);
-          await writable.close();
-          void flushSave();
-          flashExportStatus("Exported");
-        } catch (err) {
-          if (err instanceof DOMException && err.name === "AbortError") {
-            return;
-          }
-          throw err;
-        }
-        return;
-      }
-
+      const markdown = `# ${cleanTitle}\n\n${contentRef.current}`;
       await flushSave();
-      const link = document.createElement("a");
-      link.href = `/api/notes/${note.id}/export?t=${Date.now()}`;
-      link.download = suggestedName;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      flashExportStatus("Exported");
+      const blob = new Blob([markdown], {
+        type: "text/markdown;charset=utf-8",
+      });
+      const mode = await shareOrDownloadExportBlob(
+        blob,
+        suggestedName,
+        "text/markdown;charset=utf-8"
+      );
+      flashExportStatus(mode === "shared" ? "Shared" : "Exported");
     } finally {
       setExporting(false);
     }
@@ -1437,52 +1359,6 @@ function NoteEditorInner({
     hour: "numeric",
     minute: "2-digit",
   });
-
-  const splitNote = useMemo(() => {
-    if (!splitNoteId) return null;
-    return allNotes.find((n) => n.id === splitNoteId && n.id !== note.id) ?? null;
-  }, [allNotes, note.id, splitNoteId]);
-
-  const splitCandidateNotes = useMemo(() => {
-    const q = splitFilterQuery.trim().toLowerCase();
-    return allNotes
-      .filter((n) => n.id !== note.id)
-      .filter((n) => !q || n.title.toLowerCase().includes(q))
-      .slice(0, 24);
-  }, [allNotes, note.id, splitFilterQuery]);
-
-  const splitNoteIsLocked = useMemo(() => {
-    if (!splitNote) return false;
-    if (splitNote.isLocked && !unlockedNoteIds.has(splitNote.id)) return true;
-    if (
-      splitNote.inheritedLockFolderId !== null &&
-      !unlockedFolderIds.has(splitNote.inheritedLockFolderId)
-    ) {
-      return true;
-    }
-    return false;
-  }, [splitNote, unlockedFolderIds, unlockedNoteIds]);
-
-  useEffect(() => {
-    const needsMath =
-      content.includes("$") || (splitNote?.content.includes("$") ?? false);
-    if (!needsMath || getLoadedKatex()) return;
-    let active = true;
-    void loadKatex()
-      .then(() => {
-        if (active) setKatexVersion((v) => v + 1);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [content, splitNote]);
-
-  const splitNoteHtml = useMemo(() => {
-    void katexVersion;
-    if (!splitNote || splitNoteIsLocked) return "";
-    return renderStaticNoteHtml(splitNote.content, getLoadedKatex());
-  }, [katexVersion, splitNote, splitNoteIsLocked]);
 
   const flashcards = useMemo(() => extractFlashcards(content), [content]);
 
@@ -1867,137 +1743,6 @@ function NoteEditorInner({
             }}
           />
 
-          <div ref={splitPickerRef} className="relative">
-            <button
-              ref={splitTriggerRef}
-              type="button"
-              aria-haspopup="menu"
-              aria-expanded={splitPickerOpen || Boolean(splitNote)}
-              aria-label={splitNote ? "Close or change split note" : "Open side-by-side reference note"}
-              title={splitNote ? `Split: ${splitNote.title}` : "Split-Note View"}
-              onClick={(e) => {
-                spawnClickRipple(e);
-                if (splitNote) {
-                  setSplitNoteId(null);
-                  setSplitPickerOpen(false);
-                } else {
-                  setSplitPickerOpen((prev) => {
-                    const next = !prev;
-                    if (next) {
-                      setSplitFilterQuery("");
-                      requestAnimationFrame(() => splitFilterInputRef.current?.focus());
-                    }
-                    return next;
-                  });
-                }
-              }}
-              className="ui-press ui-ripple-host hidden h-11 items-center justify-center gap-1.5 rounded-md border px-3 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] md:flex"
-              style={{
-                borderColor:
-                  splitNote || splitPickerOpen
-                    ? "var(--accent)"
-                    : "var(--border-subtle)",
-                backgroundColor:
-                  splitNote || splitPickerOpen
-                    ? "var(--surface-selected)"
-                    : undefined,
-                color:
-                  splitNote || splitPickerOpen
-                    ? "var(--accent)"
-                    : "var(--text-primary)",
-              }}
-            >
-              <SplitPaneGlyph size={15} />
-              <span className="hidden md:inline">
-                {splitNote ? "Close Split" : "Split"}
-              </span>
-            </button>
-
-            {splitPickerOpen && (
-              <>
-                <div
-                  className="backdrop-fade fixed inset-0 z-40 bg-black/45 sm:hidden"
-                  aria-hidden="true"
-                  onClick={() => setSplitPickerOpen(false)}
-                />
-                <div
-                  role="menu"
-                  aria-label="Choose a note to open in Split-Note View"
-                  className="surface-pop theme-surface fixed inset-x-3 bottom-3 z-50 border p-2.5 sm:absolute sm:inset-auto sm:right-0 sm:top-[calc(100%+6px)] sm:z-50 sm:w-72 sm:max-w-[calc(100vw-24px)] sm:p-2"
-                  style={{
-                    borderColor: "var(--border-subtle)",
-                    backgroundColor: "var(--bg-elevated)",
-                    boxShadow: "0 12px 30px rgba(0,0,0,0.22)",
-                  }}
-                >
-                  <div className="mb-2 flex items-center justify-between sm:hidden">
-                    <span className="text-[12px] font-semibold uppercase tracking-[0.05em] text-[var(--text-secondary)]">
-                      Split-Note View
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setSplitPickerOpen(false)}
-                      aria-label="Close split view menu"
-                      className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                    >
-                      <CloseGlyph size={14} />
-                    </button>
-                  </div>
-                  <label htmlFor="split-note-filter" className="sr-only">
-                    Filter notes for split view
-                  </label>
-                  <input
-                    ref={splitFilterInputRef}
-                    id="split-note-filter"
-                    name="splitNoteFilter"
-                    type="search"
-                    value={splitFilterQuery}
-                    onChange={(e) => setSplitFilterQuery(e.target.value)}
-                    placeholder="Pick a note to compare..."
-                    className="mb-2 h-9 w-full rounded border px-2.5 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
-                    style={{
-                      borderColor: "var(--border-subtle)",
-                      backgroundColor: "var(--bg-canvas)",
-                    }}
-                  />
-                  <div className="smooth-scroll-pane max-h-60 space-y-0.5 overflow-y-auto">
-                    {splitCandidateNotes.length === 0 ? (
-                      <p className="px-2 py-3 text-center text-[12px] text-[var(--text-secondary)]">
-                        No other matching notes.
-                      </p>
-                    ) : (
-                      splitCandidateNotes.map((candidate) => {
-                        const folderLabel = candidate.folderId
-                          ? folders.find((f) => f.id === candidate.folderId)?.name ?? null
-                          : null;
-                        return (
-                          <button
-                            key={candidate.id}
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              setPdfPreviewAttachment(null);
-                              setSplitNoteId(candidate.id);
-                              setSplitPickerOpen(false);
-                            }}
-                            className="flex min-h-[36px] w-full items-center justify-between gap-2 rounded px-2 py-1 text-left transition-colors hover:bg-[var(--surface-hover)]"
-                          >
-                            <span className="truncate text-[12.5px] font-medium text-[var(--text-primary)]">
-                              {candidate.title}
-                            </span>
-                            <span className="shrink-0 text-[11px] text-[var(--text-secondary)]">
-                              {folderLabel ?? "All Notes"}
-                            </span>
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
-
           {!rawMarkdownMode && (
             <div className="flex items-center gap-1 sm:gap-1.5">
               <button
@@ -2062,33 +1807,6 @@ function NoteEditorInner({
             />
           </button>
 
-          <div className="hidden sm:block">
-            <button
-              type="button"
-              disabled={exporting}
-              onClick={(e) => {
-                spawnClickRipple(e);
-                void handleExportSaveAs();
-              }}
-              aria-label="Export note as Markdown"
-              className="ui-press ui-ripple-host flex h-11 w-11 items-center justify-center gap-1.5 rounded-md border text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-60 md:h-auto md:min-h-[44px] md:w-auto md:px-3"
-              style={{
-                borderColor: exportFeedback ? "var(--accent)" : "var(--border-subtle)",
-                backgroundColor: exportFeedback ? "var(--surface-selected)" : undefined,
-                color: exportFeedback ? "var(--accent)" : "var(--text-primary)",
-              }}
-            >
-              <DownloadGlyph size={15} className={exportFeedback ? "icon-pop" : ""} />
-              <span className="hidden md:inline">
-                {exportFeedback
-                  ? (exportStatusLabel ?? "Exported")
-                  : exporting
-                    ? "Saving..."
-                    : "Export .md"}
-              </span>
-            </button>
-          </div>
-
           {/* Note & Workspace actions overflow menu (all widths) */}
           <div ref={compactNoteMenuRef} className="relative">
             <button
@@ -2118,9 +1836,16 @@ function NoteEditorInner({
             {compactNoteMenuOpen && (
               <>
                 <div
-                  className="backdrop-fade fixed inset-0 z-40 bg-black/45 sm:hidden"
+                  className="backdrop-fade fixed inset-0 z-40 bg-black/45 sm:bg-transparent"
                   aria-hidden="true"
-                  onClick={() => setCompactNoteMenuOpen(false)}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    setCompactNoteMenuOpen(false);
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCompactNoteMenuOpen(false);
+                  }}
                 />
                 <div
                   role="menu"
@@ -2167,14 +1892,21 @@ function NoteEditorInner({
                   <button
                     type="button"
                     role="menuitem"
+                    disabled={exporting}
                     onClick={() => {
                       setCompactNoteMenuOpen(false);
-                      void handleExportSaveAs();
+                      void handleShareOrExportMarkdown();
                     }}
-                    className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] sm:hidden"
+                    className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-60"
                   >
                     <DownloadGlyph size={15} className="shrink-0 text-[var(--accent)]" />
-                    <span>Export .md</span>
+                    <span>
+                      {exporting
+                        ? "Saving..."
+                        : exportFeedback
+                          ? (exportStatusLabel ?? "Shared")
+                          : "Share / Export (.md)"}
+                    </span>
                   </button>
 
                   <button
@@ -2269,25 +2001,6 @@ function NoteEditorInner({
                       {flashcards.length}
                     </span>
                   )}
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setCompactNoteMenuOpen(false);
-                    if (splitNote) {
-                      setSplitNoteId(null);
-                    } else {
-                      setSplitPickerOpen(true);
-                      setSplitFilterQuery("");
-                      requestAnimationFrame(() => splitFilterInputRef.current?.focus());
-                    }
-                  }}
-                  className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] sm:hidden"
-                >
-                  <SplitPaneGlyph size={15} className="shrink-0 text-[var(--accent)]" />
-                  <span>{splitNote ? "Close Split Note" : "Split-Note View"}</span>
                 </button>
 
                 {!note.isLocked ? (
@@ -2516,18 +2229,18 @@ function NoteEditorInner({
         </div>
       </div>
 
-      {/* Document body + optional Split PDF / Reference Note Drawer */}
+      {/* Document body + optional PDF Preview Drawer */}
       <div
         ref={pdfSplitContainerRef}
         className={`no-print flex w-full flex-1 ${
-          pdfPreviewAttachment || splitNote
+          pdfPreviewAttachment
             ? "flex-col lg:flex-row lg:items-start"
             : "flex-col"
         }`}
       >
         <div
           className={`mx-auto flex w-full min-w-0 flex-1 flex-col px-3.5 py-4 sm:px-8 sm:py-6 ${
-            pdfPreviewAttachment || splitNote
+            pdfPreviewAttachment
               ? "max-w-none"
               : outlineOpen
                 ? widthMode === "wide"
@@ -3309,15 +3022,14 @@ function NoteEditorInner({
         </section>
         </div>
 
-        {/* In-app Split PDF / Split-Note Drawer (side-by-side on lg+, slide-over on compact) */}
-        {(pdfPreviewAttachment || splitNote) && (
+        {/* In-app PDF Preview Drawer (side-by-side on lg+, slide-over on compact) */}
+        {pdfPreviewAttachment && (
           <>
             <div
               className="backdrop-fade fixed inset-0 z-40 bg-black/55 lg:hidden"
               aria-hidden="true"
               onClick={() => {
                 setPdfPreviewAttachment(null);
-                setSplitNoteId(null);
               }}
             />
             <div
@@ -3375,7 +3087,6 @@ function NoteEditorInner({
               />
             </div>
 
-            {pdfPreviewAttachment ? (
               <aside
                 role="region"
                 aria-label={`PDF preview drawer: ${pdfPreviewAttachment.filename}`}
@@ -3452,7 +3163,7 @@ function NoteEditorInner({
                       type="button"
                       onClick={() => setPdfPreviewAttachment(null)}
                       aria-label="Close PDF drawer"
-                      title="Close PDF drawer (Esc)"
+                      title="Close PDF viewer"
                       className="flex h-8 w-8 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                     >
                       <CloseGlyph size={15} />
@@ -3493,127 +3204,6 @@ function NoteEditorInner({
                   />
                 </div>
               </aside>
-            ) : splitNote ? (
-              <aside
-                role="region"
-                aria-label={`Split reference note: ${splitNote.title}`}
-                style={
-                  {
-                    "--pdf-drawer-width": `${pdfSplitPercent}%`,
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-subtle)",
-                  } as CSSProperties
-                }
-                className="pdf-split-drawer fixed inset-y-0 right-0 z-50 flex w-full max-w-[92vw] flex-col border-l p-3 shadow-2xl lg:sticky lg:inset-auto lg:top-0 lg:z-auto lg:h-[calc(100vh-76px)] lg:max-w-none lg:shrink-0 lg:shadow-none"
-              >
-                <div
-                  className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b pb-2"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  <div className="flex min-w-0 flex-1 items-center gap-2">
-                    <SplitPaneGlyph size={15} className="shrink-0 text-[var(--accent)]" />
-                    <div className="min-w-0">
-                      <p className="truncate text-[13.5px] font-bold text-[var(--text-primary)]">
-                        {splitNote.title}
-                      </p>
-                      <p className="truncate text-[11px] text-[var(--text-secondary)]">
-                        {(splitNote.folderId
-                          ? folders.find((f) => f.id === splitNote.folderId)?.name
-                          : null) ?? "All Notes"}{" "}
-                        | Reference
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const targetId = splitNote.id;
-                        setSplitNoteId(null);
-                        onOpenNoteById(targetId);
-                      }}
-                      className="flex min-h-[30px] cursor-pointer items-center gap-1 rounded border px-2 text-[11.5px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                      style={{ borderColor: "var(--border-subtle)" }}
-                      title="Switch main editor to this note"
-                    >
-                      <ExternalLinkGlyph size={12} />
-                      <span>Open as Main</span>
-                    </button>
-                    <button
-                      ref={splitCloseButtonRef}
-                      type="button"
-                      onClick={() => setSplitNoteId(null)}
-                      aria-label="Close split note"
-                      title="Close split view (Esc)"
-                      className="flex h-8 w-8 cursor-pointer items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                    >
-                      <CloseGlyph size={15} />
-                    </button>
-                  </div>
-                </div>
-
-                {splitNoteIsLocked ? (
-                  <div
-                    className="flex flex-1 flex-col items-center justify-center gap-3 rounded-md border p-5 text-center"
-                    style={{
-                      backgroundColor: "var(--bg-canvas)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                  >
-                    <LockGlyph size={20} className="text-[var(--accent)]" />
-                    <p className="text-[13.5px] font-semibold text-[var(--text-primary)]">
-                      This reference note is locked.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const targetId = splitNote.id;
-                        setSplitNoteId(null);
-                        onOpenNoteById(targetId);
-                      }}
-                      className="min-h-[34px] cursor-pointer rounded px-3 text-[12.5px] font-semibold"
-                      style={{
-                        backgroundColor: "var(--accent)",
-                        color: "var(--accent-fg)",
-                      }}
-                    >
-                      Unlock & Open
-                    </button>
-                  </div>
-                ) : (
-                  <div
-                    className="smooth-scroll-pane min-h-0 flex-1 overflow-y-auto rounded-md border p-4"
-                    style={{
-                      backgroundColor: "var(--bg-canvas)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                  >
-                    <div
-                      className={`tiptap-doc ${fontClass}`}
-                      onClick={(e) => {
-                        const target = e.target as HTMLElement | null;
-                        const anchor = target?.closest?.(
-                          "a[href]"
-                        ) as HTMLAnchorElement | null;
-                        if (!anchor) return;
-                        const href = anchor.getAttribute("href") || "";
-                        if (!href) return;
-                        e.preventDefault();
-                        if (href.startsWith("/api/attachments/")) {
-                          handleOpenAttachmentUrl(
-                            href,
-                            anchor.textContent || "attachment"
-                          );
-                          return;
-                        }
-                        void openExternalUrl(href);
-                      }}
-                      dangerouslySetInnerHTML={{ __html: splitNoteHtml }}
-                    />
-                  </div>
-                )}
-              </aside>
-            ) : null}
           </>
         )}
       </div>

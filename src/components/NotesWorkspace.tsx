@@ -68,7 +68,6 @@ import {
   MoveItemsDialog,
   NameDialog,
   PasscodeDialog,
-  QuickSwitcherDialog,
   TemplatesDialog,
   type PasscodeDialogMode,
 } from "@/components/Dialogs";
@@ -78,7 +77,6 @@ import {
   ArrowLeftGlyph,
   ChevronRightGlyph,
   CloseGlyph,
-  CommandGlyph,
   CopyGlyph,
   FileDocGlyph,
   FolderMoveGlyph,
@@ -113,7 +111,6 @@ type DialogState =
   | { kind: "trash-note"; note: NoteItem }
   | { kind: "permanent-delete"; items: SelectionEntry[]; label: string }
   | { kind: "empty-trash" }
-  | { kind: "quick-switcher" }
   | { kind: "templates" }
   | { kind: "save-template"; note: NoteItem }
   | { kind: "backup" }
@@ -1776,189 +1773,6 @@ export function NotesWorkspace() {
     [activeNote?.folderId, announce, currentFolderId, openNoteInTab, refreshWorkspaceSilent, viewMode]
   );
 
-  // Global keyboard shortcuts for desktop file manager navigation
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
-        e.preventDefault();
-        setContextTarget(null);
-        setDialogState((prev) =>
-          prev?.kind === "quick-switcher" ? null : { kind: "quick-switcher" }
-        );
-        return;
-      }
-
-      if (dialogState || contextTarget || mobileMenuOpen) return;
-
-      const target = e.target as HTMLElement | null;
-      const isEditingText =
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement ||
-        Boolean(target?.isContentEditable);
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        if (activeNoteId) {
-          setActiveNoteId(null);
-        }
-        if (window.innerWidth < 640) {
-          setCompactSearchOpen(true);
-          requestAnimationFrame(() => compactSearchInputRef.current?.focus());
-        } else {
-          requestAnimationFrame(() => searchInputRef.current?.focus());
-        }
-        return;
-      }
-
-      if (isEditingText) {
-        if (
-          e.key === "Escape" &&
-          (target === searchInputRef.current || target === compactSearchInputRef.current)
-        ) {
-          (target as HTMLInputElement).blur();
-        }
-        return;
-      }
-
-      if (activeNoteId) {
-        return;
-      }
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
-        if (orderedGridItems.length > 0) {
-          e.preventDefault();
-          setSelectedItems(orderedGridItems);
-          setAnchorKey(`${orderedGridItems[0].type}:${orderedGridItems[0].id}`);
-        }
-        return;
-      }
-
-      if (e.key === "/") {
-        e.preventDefault();
-        if (window.innerWidth < 640) {
-          setCompactSearchOpen(true);
-          requestAnimationFrame(() => compactSearchInputRef.current?.focus());
-        } else {
-          searchInputRef.current?.focus();
-        }
-        return;
-      }
-
-      if (e.key === "N" && e.shiftKey && !e.ctrlKey && !e.metaKey) {
-        e.preventDefault();
-        setDialogState({
-          kind: "create-folder",
-          parentId: viewMode === "browse" ? currentFolderId : null,
-        });
-        return;
-      }
-
-      if (e.key.toLowerCase() === "n" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
-        e.preventDefault();
-        void handleCreateNote(viewMode === "browse" ? currentFolderId : null);
-        return;
-      }
-
-      if (e.key === "Escape") {
-        setSelectedItems([]);
-        setAnchorKey(null);
-        return;
-      }
-
-      if (
-        e.key === "ArrowRight" ||
-        e.key === "ArrowLeft" ||
-        e.key === "ArrowDown" ||
-        e.key === "ArrowUp"
-      ) {
-        if (orderedGridItems.length === 0) return;
-        e.preventDefault();
-        const primary = selectedItems[0] ?? null;
-        const idx = primary
-          ? orderedGridItems.findIndex(
-              (it) => it.type === primary.type && it.id === primary.id
-            )
-          : -1;
-        const step =
-          e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
-        const nextIdx =
-          idx === -1
-            ? 0
-            : (idx + step + orderedGridItems.length) % orderedGridItems.length;
-        const nextItem = orderedGridItems[nextIdx];
-        if (nextItem) {
-          setSelectedItems([nextItem]);
-          setAnchorKey(`${nextItem.type}:${nextItem.id}`);
-          const el = document.querySelector<HTMLButtonElement>(
-            `[data-grid-item="true"][data-item-type="${nextItem.type}"][data-item-id="${nextItem.id}"]`
-          );
-          el?.focus();
-        }
-        return;
-      }
-
-      if (e.key === "Enter" && selectedItems.length === 1 && viewMode !== "trash") {
-        if (selectedFolderObj) {
-          e.preventDefault();
-          attemptOpenFolder(selectedFolderObj);
-        } else if (selectedNoteObj) {
-          e.preventDefault();
-          attemptOpenNote(selectedNoteObj);
-        }
-        return;
-      }
-
-      if (e.key === "F2" && selectedItems.length === 1 && viewMode !== "trash") {
-        e.preventDefault();
-        if (selectedFolderObj) {
-          setDialogState({ kind: "rename-folder", folder: selectedFolderObj });
-        } else if (selectedNoteObj) {
-          setDialogState({ kind: "rename-note", note: selectedNoteObj });
-        }
-        return;
-      }
-
-      if ((e.key === "Delete" || e.key === "Backspace") && selectedItems.length > 0) {
-        e.preventDefault();
-        if (viewMode === "trash") {
-          setDialogState({
-            kind: "permanent-delete",
-            items: selectedItems,
-            label:
-              selectedItems.length === 1
-                ? selectedFolderObj?.name ?? selectedNoteObj?.title ?? "this item"
-                : `${selectedItems.length} items`,
-          });
-        } else if (selectedItems.length === 1 && selectedFolderObj) {
-          setDialogState({ kind: "trash-folder", folder: selectedFolderObj });
-        } else if (selectedItems.length === 1 && selectedNoteObj) {
-          setDialogState({ kind: "trash-note", note: selectedNoteObj });
-        } else {
-          void handleBulkAction({ action: "trash", items: selectedItems });
-        }
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [
-    activeNoteId,
-    attemptOpenFolder,
-    attemptOpenNote,
-    contextTarget,
-    currentFolderId,
-    dialogState,
-    handleBulkAction,
-    handleCreateNote,
-    mobileMenuOpen,
-    orderedGridItems,
-    selectedFolderObj,
-    selectedItems,
-    selectedNoteObj,
-    viewMode,
-  ]);
-
   useEffect(() => {
     const win = window as Window & {
       __puggyHandleBack?: () => boolean;
@@ -1988,6 +1802,7 @@ export function NotesWorkspace() {
       if (activeNoteId !== null) {
         win.__puggyEditorFlushSave?.();
         setActiveNoteId(null);
+        setSidebarCollapsed(false);
         setSelectedItems([]);
         setAnchorKey(null);
         return true;
@@ -2639,9 +2454,16 @@ export function NotesWorkspace() {
               {compactMoreOpen && (
                 <>
                   <div
-                    className="backdrop-fade fixed inset-0 z-40 bg-black/45 sm:hidden"
+                    className="backdrop-fade fixed inset-0 z-40 bg-black/45 sm:bg-transparent"
                     aria-hidden="true"
-                    onClick={() => setCompactMoreOpen(false)}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      setCompactMoreOpen(false);
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setCompactMoreOpen(false);
+                    }}
                   />
                   <div
                     role="menu"
@@ -2794,19 +2616,6 @@ export function NotesWorkspace() {
                       <span>Import Markdown (.md)</span>
                     </button>
                   )}
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setCompactMoreOpen(false);
-                      setDialogState({ kind: "quick-switcher" });
-                    }}
-                    className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                  >
-                    <CommandGlyph size={15} className="shrink-0 text-[var(--accent)]" />
-                    <span>Quick Switcher</span>
-                  </button>
 
                   <button
                     type="button"
@@ -4155,18 +3964,6 @@ export function NotesWorkspace() {
           description={`Permanently delete all ${trashedCount} trashed items and their attached images? This cannot be undone.`}
           confirmLabel="Empty Trash"
           onConfirm={() => handleEmptyTrash()}
-          onClose={() => setDialogState(null)}
-        />
-      )}
-
-      {dialogState?.kind === "quick-switcher" && (
-        <QuickSwitcherDialog
-          folders={folders}
-          notes={notes}
-          unlockedFolderIds={unlockedFolderIds}
-          unlockedNoteIds={unlockedNoteIds}
-          onSelectFolder={(folder) => attemptOpenFolder(folder)}
-          onSelectNote={(note) => attemptOpenNote(note)}
           onClose={() => setDialogState(null)}
         />
       )}

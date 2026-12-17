@@ -261,7 +261,6 @@ export function PenNoteEditor({
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const [tool, setTool] = useState<PenToolMode>("pen");
-  const [lastDrawTool, setLastDrawTool] = useState<"pen" | "hl" | "eraser" | "lasso">("pen");
   const [penBrush, setPenBrush] = useState<PenBrushStyle>("ballpoint");
   const [lineStyle, setLineStyle] = useState<SketchLineStyle>("solid");
   const [color, setColor] = useState<SketchColorValue>("ink");
@@ -270,7 +269,7 @@ export function PenNoteEditor({
   const [eraserMode, setEraserMode] = useState<EraserMode>("area");
   const [eraserSize, setEraserSize] = useState<number>(22);
   const [exportingKind, setExportingKind] = useState<null | "pdf" | "png">(null);
-  const [shapeAssistEnabled, setShapeAssistEnabled] = useState<boolean>(true);
+  const [shapeAssistEnabled, setShapeAssistEnabled] = useState<boolean>(false);
   const [readOnlyMode, setReadOnlyMode] = useState<boolean>(false);
   const [paperBg, setPaperBg] = useState<SketchPaperBg>(initialDoc.bg);
 
@@ -384,8 +383,10 @@ export function PenNoteEditor({
   const selectionRef = useRef<LassoSelection | null>(null);
   const selectedImageRef = useRef<{ pageIndex: number; imageId: string } | null>(null);
   const readOnlyModeRef = useRef<boolean>(false);
-  const shapeAssistEnabledRef = useRef<boolean>(true);
+  const toolRef = useRef<PenToolMode>("pen");
+  const shapeAssistEnabledRef = useRef<boolean>(false);
   const eyedropperActiveRef = useRef<boolean>(false);
+  const multiTapRef = useRef<{ maxCount: number; startedAt: number; invalid: boolean } | null>(null);
   const imageDragRef = useRef<{
     mode: "move" | "nw" | "ne" | "sw" | "se";
     pageIndex: number;
@@ -587,6 +588,10 @@ export function PenNoteEditor({
   useEffect(() => {
     readOnlyModeRef.current = readOnlyMode;
   }, [readOnlyMode]);
+
+  useEffect(() => {
+    toolRef.current = tool;
+  }, [tool]);
 
   useEffect(() => {
     shapeAssistEnabledRef.current = shapeAssistEnabled;
@@ -1766,6 +1771,82 @@ export function PenNoteEditor({
   }, []);
 
   useEffect(() => {
+    const win = window as Window & {
+      __puggyEditorFlushSave?: () => void;
+      __puggyEditorHandleBack?: () => boolean;
+    };
+    win.__puggyEditorFlushSave = () => {
+      void flushSave();
+    };
+    win.__puggyEditorHandleBack = () => {
+      if (eyedropperActiveRef.current) {
+        eyedropperActiveRef.current = false;
+        setEyedropperActive(false);
+        return true;
+      }
+      if (colorPickerOpen) {
+        setColorPickerOpen(false);
+        return true;
+      }
+      if (openPopover) {
+        setOpenPopover(null);
+        return true;
+      }
+      if (noteMenuOpen) {
+        setNoteMenuOpen(false);
+        return true;
+      }
+      if (ocrModalOpen) {
+        setOcrModalOpen(false);
+        return true;
+      }
+      if (pageDrawerOpen) {
+        setPageDrawerOpen(false);
+        return true;
+      }
+      if (floatingRefOpen) {
+        setFloatingRefOpen(false);
+        return true;
+      }
+      if (selectedImageRef.current) {
+        selectedImageRef.current = null;
+        setSelectedImage(null);
+        redrawLiveLayer();
+        return true;
+      }
+      if (selectionRef.current) {
+        selectionRef.current = null;
+        setSelection(null);
+        redrawLiveLayer();
+        return true;
+      }
+      return false;
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (win.__puggyEditorHandleBack?.()) {
+          e.preventDefault();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      delete win.__puggyEditorFlushSave;
+      delete win.__puggyEditorHandleBack;
+    };
+  }, [
+    colorPickerOpen,
+    floatingRefOpen,
+    flushSave,
+    noteMenuOpen,
+    ocrModalOpen,
+    openPopover,
+    pageDrawerOpen,
+    redrawLiveLayer,
+  ]);
+
+  useEffect(() => {
     if (!openPopover && !noteMenuOpen) return;
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node;
@@ -2055,12 +2136,10 @@ export function PenNoteEditor({
   const handleApplyFavorite = (slot: SketchFavoriteSlot) => {
     if (slot.brush === "hl") {
       setTool("hl");
-      setLastDrawTool("hl");
       setColor(slot.color);
       setHlSize(slot.size);
     } else {
       setTool("pen");
-      setLastDrawTool("pen");
       setPenBrush(slot.brush);
       setColor(slot.color);
       setPenSize(slot.size);
@@ -2551,6 +2630,7 @@ export function PenNoteEditor({
   };
 
   const scheduleShapeHoldCheck = (lx: number, ly: number) => {
+    if (!shapeAssistEnabledRef.current) return;
     const prev = shapeHoldAnchorRef.current;
     if (!prev || Math.hypot(lx - prev.x, ly - prev.y) > 7) {
       shapeHoldAnchorRef.current = { x: lx, y: ly };
@@ -2630,6 +2710,9 @@ export function PenNoteEditor({
     if (!penOnly && !manualTouchUnlockRef.current) {
       setPenOnly(true);
     }
+    if (toolRef.current === "hand") {
+      return;
+    }
     touchGestureRef.current = null;
     handPanPointerRef.current = null;
     for (const entry of activeTouchMapRef.current.values()) {
@@ -2703,8 +2786,76 @@ export function PenNoteEditor({
       notifyStylusActivity(now, e.pointerId, true);
     }
 
-    // Mouse Hand tool pan (stylus still writes cleanly!)
-    if (tool === "hand" && e.pointerType === "mouse") {
+    // Hand tool pan/drag for mouse and stylus (never draws ink!)
+    if (tool === "hand" && !isHardwareEraser && (e.pointerType === "mouse" || isPen)) {
+      const selImg = selectedImageRef.current;
+      if (!readOnlyMode && selImg) {
+        const hitImg = clientToPagePoint(e.clientX, e.clientY, selImg.pageIndex);
+        const pg = hitImg ? pagesRef.current[selImg.pageIndex] : null;
+        const item = pg?.images?.find((im) => im.id === selImg.imageId);
+        if (hitImg && pg && item) {
+          const corners: Array<{ mode: "nw" | "ne" | "sw" | "se"; cx: number; cy: number }> = [
+            { mode: "nw", cx: item.x, cy: item.y },
+            { mode: "ne", cx: item.x + item.w, cy: item.y },
+            { mode: "sw", cx: item.x, cy: item.y + item.h },
+            { mode: "se", cx: item.x + item.w, cy: item.y + item.h },
+          ];
+          for (const c of corners) {
+            if (Math.hypot(hitImg.x - c.cx, hitImg.y - c.cy) <= 28) {
+              e.preventDefault();
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Ignore
+              }
+              activePointerIdRef.current = e.pointerId;
+              imageDragRef.current = {
+                mode: c.mode,
+                pageIndex: selImg.pageIndex,
+                imageId: item.id,
+                startX: hitImg.x,
+                startY: hitImg.y,
+                orig: { ...item },
+                moved: false,
+              };
+              return;
+            }
+          }
+          if (
+            hitImg.x >= item.x &&
+            hitImg.x <= item.x + item.w &&
+            hitImg.y >= item.y &&
+            hitImg.y <= item.y + item.h
+          ) {
+            e.preventDefault();
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // Ignore
+            }
+            activePointerIdRef.current = e.pointerId;
+            imageDragRef.current = {
+              mode: "move",
+              pageIndex: selImg.pageIndex,
+              imageId: item.id,
+              startX: hitImg.x,
+              startY: hitImg.y,
+              orig: { ...item },
+              moved: false,
+            };
+            return;
+          }
+        }
+        setSelectedImage(null);
+        selectedImageRef.current = null;
+        redrawLiveLayer();
+      }
+      if (selectionRef.current) {
+        setSelection(null);
+        selectionRef.current = null;
+        redrawLiveLayer();
+      }
+
       cancelInertia();
       e.preventDefault();
       try {
@@ -2766,7 +2917,8 @@ export function PenNoteEditor({
     }
 
     if (e.pointerType === "touch") {
-      const palm = isPalmContact(e) || isStylusProtecting(now);
+      const palm =
+        isPalmContact(e) || (tool !== "hand" && isStylusProtecting(now));
       activeTouchMapRef.current.set(e.pointerId, {
         id: e.pointerId,
         startX: e.clientX,
@@ -2777,13 +2929,42 @@ export function PenNoteEditor({
         palm,
       });
 
-      if (palm || activeTouchMapRef.current.size >= 3) {
+      const touchCount = activeTouchMapRef.current.size;
+      if (palm || touchCount >= 4) {
+        multiTapRef.current = null;
         markActiveTouchesAsPalm(now);
         return;
       }
 
       const contacts = Array.from(activeTouchMapRef.current.values());
       if (contacts.some((c) => c.palm)) {
+        multiTapRef.current = null;
+        markActiveTouchesAsPalm(now);
+        return;
+      }
+
+      if (touchCount === 1) {
+        multiTapRef.current = { maxCount: 1, startedAt: now, invalid: false };
+      } else if (multiTapRef.current && !multiTapRef.current.invalid) {
+        if (now - multiTapRef.current.startedAt <= 220) {
+          multiTapRef.current.maxCount = Math.max(multiTapRef.current.maxCount, touchCount);
+        } else {
+          multiTapRef.current.invalid = true;
+        }
+      }
+
+      if (touchCount === 3) {
+        if (multiTapRef.current && !multiTapRef.current.invalid && now - multiTapRef.current.startedAt <= 220) {
+          touchGestureRef.current = null;
+          cancelInertia();
+          if (activeStrokeRef.current?.startedByTouch) {
+            activeStrokeRef.current = null;
+            activePointerIdRef.current = null;
+            redrawLiveLayer();
+          }
+          return;
+        }
+        multiTapRef.current = null;
         markActiveTouchesAsPalm(now);
         return;
       }
@@ -2982,8 +3163,9 @@ export function PenNoteEditor({
     refreshPalette();
 
     if (readOnlyMode) return;
+    if (tool === "hand" && !isHardwareEraser) return;
 
-    const activeTool = tool === "hand" ? lastDrawTool : tool;
+    const activeTool = tool === "hand" ? "eraser" : tool;
     const p = extractPressure(e);
 
     // Check active embedded image corner resize / move before drawing over it
@@ -3218,14 +3400,36 @@ export function PenNoteEditor({
         entry.x = e.clientX;
         entry.y = e.clientY;
         if (isPalmContact(e)) entry.palm = true;
+        if (
+          multiTapRef.current &&
+          Math.hypot(e.clientX - entry.startX, e.clientY - entry.startY) > 18
+        ) {
+          multiTapRef.current.invalid = true;
+        }
       }
 
-      if (isStylusProtecting(now) || activeTouchMapRef.current.size >= 3) {
+      const touchCount = activeTouchMapRef.current.size;
+      const stylusBlocking =
+        toolRef.current === "hand"
+          ? activeStylusIdsRef.current.size > 0
+          : isStylusProtecting(now);
+      const threeFingerWaiting =
+        touchCount === 3 &&
+        Boolean(multiTapRef.current) &&
+        !multiTapRef.current?.invalid &&
+        now - (multiTapRef.current?.startedAt ?? 0) <= 260;
+
+      if (stylusBlocking || touchCount >= 4 || (touchCount === 3 && !threeFingerWaiting)) {
+        multiTapRef.current = null;
         markActiveTouchesAsPalm(now);
+        return;
+      }
+      if (threeFingerWaiting) {
         return;
       }
       for (const c of activeTouchMapRef.current.values()) {
         if (c.palm) {
+          multiTapRef.current = null;
           markActiveTouchesAsPalm(now);
           return;
         }
@@ -3287,18 +3491,23 @@ export function PenNoteEditor({
         }
 
         if (gesture.mode === "scroll" && activeTouchMapRef.current.size === 1) {
+          const deadzone =
+            toolRef.current === "hand" ? 4 : TOUCH_SCROLL_DEADZONE_PX;
           if (!gesture.committed) {
             if (
               Math.hypot(e.clientX - gesture.startMidX, e.clientY - gesture.startMidY) <
-              TOUCH_SCROLL_DEADZONE_PX
+              deadzone
             ) {
               return;
             }
             gesture.committed = true;
-            gesture.lastX = e.clientX;
-            gesture.lastY = e.clientY;
-            touchVelocityRef.current = { vx: 0, vy: 0, lastT: now };
-            return;
+            if (toolRef.current !== "hand") {
+              gesture.lastX = e.clientX;
+              gesture.lastY = e.clientY;
+              touchVelocityRef.current = { vx: 0, vy: 0, lastT: now };
+              return;
+            }
+            touchVelocityRef.current = { vx: 0, vy: 0, lastT: now - 16 };
           }
           const dx = e.clientX - gesture.lastX;
           const dy = e.clientY - gesture.lastY;
@@ -3533,7 +3742,34 @@ export function PenNoteEditor({
       const removed = activeTouchMapRef.current.get(e.pointerId);
       activeTouchMapRef.current.delete(e.pointerId);
       const gesture = touchGestureRef.current;
-      if (gesture && !gesture.committed && removed && !removed.palm && tool === "hand") {
+
+      if (activeTouchMapRef.current.size === 0 && multiTapRef.current) {
+        const mt = multiTapRef.current;
+        multiTapRef.current = null;
+        if (!mt.invalid && !gesture?.committed && now - mt.startedAt < 280) {
+          if (mt.maxCount === 2) {
+            touchGestureRef.current = null;
+            handleUndo();
+            showToast("Undo", 900);
+            return;
+          }
+          if (mt.maxCount === 3) {
+            touchGestureRef.current = null;
+            handleRedo();
+            showToast("Redo", 900);
+            return;
+          }
+        }
+      }
+
+      if (
+        gesture &&
+        !gesture.committed &&
+        removed &&
+        !removed.palm &&
+        activeTouchMapRef.current.size === 0 &&
+        (tool === "hand" || penOnly || readOnlyMode)
+      ) {
         const hit = clientToPagePoint(e.clientX, e.clientY);
         if (hit) {
           const page = pagesRef.current[hit.pageIndex];
@@ -3546,22 +3782,37 @@ export function PenNoteEditor({
             setSelectedImage(nextSelImg);
             redrawLiveLayer();
             showToast("Image selected. Drag corners to resize.", 1600);
-          } else if (audioMemosRef.current.length > 0) {
-            const tapped = page?.strokes.find(
-              (st) =>
-                st.aid &&
-                typeof st.at === "number" &&
-                hitTestStroke(hit.x, hit.y, st, 18)
-            );
-            if (tapped && tapped.aid && typeof tapped.at === "number") {
-              setVoiceBarVisible(true);
-              setActiveAudioId(tapped.aid);
-              setSeekRequest({
-                memoId: tapped.aid,
-                ms: tapped.at,
-                seq: Date.now(),
-              });
-              showToast("Jumped to voice memo timestamp", 1600);
+          } else {
+            let clearedAny = false;
+            if (selectedImageRef.current) {
+              selectedImageRef.current = null;
+              setSelectedImage(null);
+              clearedAny = true;
+            }
+            if (selectionRef.current) {
+              selectionRef.current = null;
+              setSelection(null);
+              clearedAny = true;
+            }
+            if (clearedAny) redrawLiveLayer();
+
+            if (!clearedAny && audioMemosRef.current.length > 0) {
+              const tapped = page?.strokes.find(
+                (st) =>
+                  st.aid &&
+                  typeof st.at === "number" &&
+                  hitTestStroke(hit.x, hit.y, st, 18)
+              );
+              if (tapped && tapped.aid && typeof tapped.at === "number") {
+                setVoiceBarVisible(true);
+                setActiveAudioId(tapped.aid);
+                setSeekRequest({
+                  memoId: tapped.aid,
+                  ms: tapped.at,
+                  seq: Date.now(),
+                });
+                showToast("Jumped to voice memo timestamp", 1600);
+              }
             }
           }
         }
@@ -3995,9 +4246,16 @@ export function PenNoteEditor({
           {noteMenuOpen && (
             <>
               <div
-                className="backdrop-fade fixed inset-0 z-40 bg-black/45 sm:hidden"
+                className="backdrop-fade fixed inset-0 z-40 bg-black/45 sm:bg-transparent"
                 aria-hidden="true"
-                onClick={() => setNoteMenuOpen(false)}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  setNoteMenuOpen(false);
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setNoteMenuOpen(false);
+                }}
               />
               <div
                 role="menu"
@@ -4291,7 +4549,6 @@ export function PenNoteEditor({
               toggleToolbarPopover("pen", penBtnRef.current);
             } else {
               setTool("pen");
-              setLastDrawTool("pen");
               setOpenPopover(null);
             }
           }}
@@ -4326,7 +4583,6 @@ export function PenNoteEditor({
               toggleToolbarPopover("hl", hlBtnRef.current);
             } else {
               setTool("hl");
-              setLastDrawTool("hl");
               setOpenPopover(null);
             }
           }}
@@ -4355,7 +4611,6 @@ export function PenNoteEditor({
               toggleToolbarPopover("eraser", eraserBtnRef.current);
             } else {
               setTool("eraser");
-              setLastDrawTool("eraser");
               setOpenPopover(null);
             }
           }}
@@ -4376,7 +4631,6 @@ export function PenNoteEditor({
           aria-pressed={tool === "lasso"}
           onClick={() => {
             setTool("lasso");
-            setLastDrawTool("lasso");
             setOpenPopover(null);
           }}
           className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition-colors"
@@ -4408,13 +4662,51 @@ export function PenNoteEditor({
           <HandPanGlyph size={16} />
         </button>
 
+        <button
+          type="button"
+          aria-label="Straighten lines and shapes"
+          title="Straighten lines & shapes"
+          aria-pressed={shapeAssistEnabled}
+          onClick={() => {
+            const next = !shapeAssistEnabled;
+            setShapeAssistEnabled(next);
+            shapeAssistEnabledRef.current = next;
+            setOpenPopover(null);
+            showToast(
+              next ? "Shape & line straighten ON" : "Shape & line straighten OFF",
+              1400
+            );
+          }}
+          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition-colors"
+          style={{
+            backgroundColor: shapeAssistEnabled ? "var(--surface-selected)" : "transparent",
+            borderColor: shapeAssistEnabled ? "var(--accent)" : "transparent",
+            color: shapeAssistEnabled ? "var(--accent)" : "var(--text-primary)",
+          }}
+        >
+          <svg
+            viewBox="0 0 24 24"
+            width="16"
+            height="16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 19 11 5l4 8 5-4" />
+            <rect x="13" y="13" width="7" height="7" rx="1" />
+          </svg>
+        </button>
+
         <span
           aria-hidden="true"
           className="mx-0.5 h-5 w-px shrink-0"
           style={{ backgroundColor: "var(--border-subtle)" }}
         />
 
-        {/* 3 One-Tap Favorite Pen Slots */}
+        {/* 3 One-Tap Favorite Pen Color Swatches */}
         {favorites.map((slot, idx) => {
           const isMatched =
             (slot.brush === "hl"
@@ -4426,8 +4718,8 @@ export function PenNoteEditor({
               key={idx}
               type="button"
               onClick={() => handleApplyFavorite(slot)}
-              aria-label={`Favorite pen slot ${idx + 1}: ${slot.brush} ${slot.color}`}
-              title={`Favorite ${idx + 1} (${slot.brush})`}
+              aria-label={`Favorite ink preset ${idx + 1}: ${slot.brush} ${slot.color}`}
+              title={`Preset ${idx + 1}`}
               className="ui-press flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-transform"
               style={{
                 borderColor: isMatched ? "var(--accent)" : "var(--border-subtle)",
@@ -4435,23 +4727,12 @@ export function PenNoteEditor({
               }}
             >
               <span
-                className="flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold"
+                className="h-6 w-6 rounded-full border border-black/20"
                 style={{
                   backgroundColor: getBrushColorCss(slot.color),
-                  color: slot.color === "ink" ? "var(--bg-canvas)" : "#ffffff",
-                  opacity: slot.brush === "hl" ? 0.72 : 1,
+                  opacity: slot.brush === "hl" ? 0.65 : 1,
                 }}
-              >
-                {slot.brush === "fountain"
-                  ? "F"
-                  : slot.brush === "pencil"
-                    ? "P"
-                    : slot.brush === "brush"
-                      ? "B"
-                      : slot.brush === "hl"
-                        ? "H"
-                        : idx + 1}
-              </span>
+              />
             </button>
           );
         })}
@@ -4503,7 +4784,7 @@ export function PenNoteEditor({
             imageFileInputRef.current?.click();
           }}
           aria-label="Insert image onto page"
-          title="Insert image (or drag & drop / paste)"
+          title="Insert image"
           className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
         >
           <ImageGlyph size={15} />
@@ -4651,19 +4932,32 @@ export function PenNoteEditor({
 
       {/* Popover Menus */}
       {openPopover && (
-        <div
-          ref={popoverRef}
-          role="dialog"
-          aria-label="Brush and Canvas Settings"
-          className="surface-pop fixed z-50 w-[294px] rounded-2xl border p-3 shadow-2xl"
-          style={{
-            top: `${popoverCoords.top}px`,
-            left: `${popoverCoords.left}px`,
-            backgroundColor: "var(--bg-elevated)",
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-primary)",
-          }}
-        >
+        <>
+          <div
+            className="fixed inset-0 z-40"
+            aria-hidden="true"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              setOpenPopover(null);
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              setOpenPopover(null);
+            }}
+          />
+          <div
+            ref={popoverRef}
+            role="dialog"
+            aria-label="Brush and Canvas Settings"
+            className="surface-pop smooth-scroll-pane fixed z-50 max-h-[calc(100dvh-116px)] w-[294px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-2xl border p-3 shadow-2xl"
+            style={{
+              top: `${popoverCoords.top}px`,
+              left: `${popoverCoords.left}px`,
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-primary)",
+            }}
+          >
           {(openPopover === "pen" || openPopover === "hl") && (
             <div className="space-y-3">
               {/* Live Canvas Stroke Preview (renders actual selected brush physics) */}
@@ -4952,26 +5246,6 @@ export function PenNoteEditor({
                   </div>
                 </div>
               )}
-
-              {/* Straighten & Shapes Toggle */}
-              <div className="flex items-center justify-between pt-0.5">
-                <span className="text-[12px] font-medium">Straighten &amp; shapes</span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={shapeAssistEnabled}
-                  aria-label="Straighten lines and shapes"
-                  onClick={() => setShapeAssistEnabled((p) => !p)}
-                  className="min-h-[32px] rounded-md border px-2.5 text-[11px] font-semibold"
-                  style={{
-                    borderColor: shapeAssistEnabled ? "var(--accent)" : "var(--border-subtle)",
-                    backgroundColor: shapeAssistEnabled ? "var(--surface-selected)" : "transparent",
-                    color: shapeAssistEnabled ? "var(--accent)" : "var(--text-secondary)",
-                  }}
-                >
-                  {shapeAssistEnabled ? "On" : "Off"}
-                </button>
-              </div>
 
               {/* Ink Color Swatches + Custom Color Picker */}
               <div>
@@ -5357,34 +5631,6 @@ export function PenNoteEditor({
               </div>
 
               <div
-                className="flex items-center justify-between border-t pt-2"
-                style={{ borderColor: "var(--border-subtle)" }}
-              >
-                <div>
-                  <p className="text-[12px] font-medium">Straighten &amp; Shapes</p>
-                  <p className="text-[10.5px] text-[var(--text-secondary)]">
-                    Auto-straighten on release or hold to snap
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={shapeAssistEnabled}
-                  onClick={() => setShapeAssistEnabled((p) => !p)}
-                  className="min-h-[34px] rounded-md border px-2.5 text-[11px] font-semibold"
-                  style={{
-                    borderColor: shapeAssistEnabled ? "var(--accent)" : "var(--border-subtle)",
-                    backgroundColor: shapeAssistEnabled
-                      ? "var(--surface-selected)"
-                      : "transparent",
-                    color: shapeAssistEnabled ? "var(--accent)" : "var(--text-secondary)",
-                  }}
-                >
-                  {shapeAssistEnabled ? "On" : "Off"}
-                </button>
-              </div>
-
-              <div
                 className="space-y-1 border-t pt-2"
                 style={{ borderColor: "var(--border-subtle)" }}
               >
@@ -5445,7 +5691,8 @@ export function PenNoteEditor({
               </div>
             </div>
           )}
-        </div>
+          </div>
+        </>
       )}
 
       {/* Samsung-Style Full Color Picker Popover */}
@@ -5594,10 +5841,9 @@ export function PenNoteEditor({
               type="button"
               aria-label="Reset page zoom"
               onClick={resetViewportView}
-              className="flex h-8 items-center gap-1 rounded-full px-2 hover:bg-[var(--surface-hover)]"
+              className="flex h-8 items-center rounded-full px-2.5 hover:bg-[var(--surface-hover)]"
             >
               <span className="tabular-nums">{Math.round(zoom * 100)}%</span>
-              <span style={{ color: "var(--accent)" }}>Reset</span>
             </button>
             <button
               type="button"

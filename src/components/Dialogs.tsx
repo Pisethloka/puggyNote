@@ -13,6 +13,7 @@ import type {
 import { BUILT_IN_TEMPLATES } from "@/lib/templates";
 import { FolderIcon } from "@/components/icons/FolderIcon";
 import { NoteIcon } from "@/components/icons/NoteIcon";
+import { shareOrDownloadExportBlob } from "@/lib/pen-export";
 import {
   AllNotesGlyph,
   CheckGlyph,
@@ -646,6 +647,7 @@ export function BackupRestoreDialog({
   onClose,
 }: BackupRestoreDialogProps) {
   const [restoring, setRestoring] = useState(false);
+  const [downloadingBackup, setDownloadingBackup] = useState(false);
   const [autoBackups, setAutoBackups] = useState<AutoBackupItem[]>([]);
   const [autoLoading, setAutoLoading] = useState(true);
   const [creatingAuto, setCreatingAuto] = useState(false);
@@ -715,7 +717,7 @@ export function BackupRestoreDialog({
         throw new Error(payload.error || "Could not create automatic backup.");
       }
       setAutoBackups((payload.backups as AutoBackupItem[]) ?? []);
-      setStatusMessage("Rolling backup created in data/backups.");
+      setStatusMessage("Backup saved on this device.");
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : "Could not create automatic backup."
@@ -750,26 +752,62 @@ export function BackupRestoreDialog({
     }
   }
 
+  async function handleExportBackupZip() {
+    if (downloadingBackup) return;
+    setDownloadingBackup(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const res = await fetch("/api/backup", { cache: "no-store" });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload.error || "Could not create backup archive.");
+      }
+      const blob = await res.blob();
+      const stamp = new Date().toISOString().slice(0, 10);
+      const outcome = await shareOrDownloadExportBlob(
+        blob,
+        `puggynote-backup-${stamp}.zip`,
+        "application/zip"
+      );
+      setStatusMessage(
+        outcome === "shared"
+          ? "Backup archive ready to share."
+          : "Backup archive downloaded."
+      );
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        return;
+      }
+      setErrorMessage(
+        err instanceof Error ? err.message : "Could not export backup archive."
+      );
+    } finally {
+      setDownloadingBackup(false);
+    }
+  }
+
   return (
     <ModalFrame title="Local Backup & Restore" onClose={onClose} maxWidthClass="max-w-lg">
       <div className="space-y-4">
         <p className="text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
-          Export your SQLite database and attached images as a single ZIP archive, or restore from a previous backup.
+          Save your notes and attached images as a single ZIP archive, or restore from a previous backup.
         </p>
 
         <div className="flex flex-wrap gap-2.5">
-          <a
-            href="/api/backup"
-            download
-            className="flex min-h-[44px] items-center gap-2 rounded-md px-4 text-[13.5px] font-semibold"
+          <button
+            type="button"
+            disabled={downloadingBackup}
+            onClick={() => void handleExportBackupZip()}
+            className="flex min-h-[44px] items-center gap-2 rounded-md px-4 text-[13.5px] font-semibold disabled:opacity-60"
             style={{
               backgroundColor: "var(--accent)",
               color: "var(--accent-fg)",
             }}
           >
             <DownloadGlyph size={15} />
-            <span>Download Backup (.zip)</span>
-          </a>
+            <span>{downloadingBackup ? "Preparing..." : "Share / Save Backup (.zip)"}</span>
+          </button>
 
           <button
             type="button"
@@ -809,7 +847,7 @@ export function BackupRestoreDialog({
                 Automatic Rolling Backups (Last 5)
               </h3>
               <p className="text-[12px] text-[var(--text-secondary)]">
-                Stored locally in data/backups/
+                Saved on this device
               </p>
             </div>
             <button

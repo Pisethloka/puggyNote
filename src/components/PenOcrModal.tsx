@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { CloseGlyph, CopyGlyph, OcrTextGlyph } from "@/components/icons/UiGlyphs";
 
 interface PenOcrModalProps {
@@ -38,6 +38,18 @@ export function PenOcrModal({
       ? draftOverride.value
       : initialText;
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose, open]);
+
   if (!open) return null;
 
   const handleCopy = async () => {
@@ -65,11 +77,13 @@ export function PenOcrModal({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={{ backgroundColor: "rgba(10, 12, 16, 0.56)" }}
+      onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label="Handwriting to Text"
     >
       <div
+        onClick={(e) => e.stopPropagation()}
         className="w-full max-w-lg rounded-2xl border p-4 shadow-2xl"
         style={{
           backgroundColor: "var(--bg-surface)",
