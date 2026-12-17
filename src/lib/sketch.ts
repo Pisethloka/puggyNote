@@ -1048,7 +1048,7 @@ export function renderStrokeToCanvas(
     const sinN = -Math.SQRT1_2;
     const perpX = -sinN;
     const perpY = cosN;
-    ctx.globalAlpha = 0.96 * opacityScale;
+    ctx.globalAlpha = 1 * opacityScale;
     for (let i = 1; i < dense.length; i += 1) {
       const a = dense[i - 1];
       const b = dense[i];
@@ -1157,11 +1157,8 @@ export function renderStrokeToCanvas(
     );
     ctx.closePath();
 
-    ctx.globalAlpha = 0.94 * opacityScale;
+    ctx.globalAlpha = 1 * opacityScale;
     ctx.fill();
-    ctx.globalAlpha = 0.22 * opacityScale;
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
     ctx.restore();
     return;
   }
@@ -1169,7 +1166,7 @@ export function renderStrokeToCanvas(
   // Ballpoint: crisp, clean, uniform ink line
   let prevMidX = pts[0][0];
   let prevMidY = pts[0][1];
-  ctx.globalAlpha = 0.96 * opacityScale;
+  ctx.globalAlpha = 1 * opacityScale;
   for (let i = 1; i < pts.length; i += 1) {
     const prev = pts[i - 1];
     const cur = pts[i];
@@ -1414,17 +1411,28 @@ export function eraseStrokeArea(
     return null;
   }
 
-  // Densify long segments (e.g. snapped lines/rectangles) for crisp cuts
+  // Densify only segments near the eraser circle for crisp cuts without per-point overhead elsewhere
   const dense: Array<[number, number, number]> = [rawPts[0]];
   for (let i = 1; i < rawPts.length; i += 1) {
     const [ax, ay, ap] = rawPts[i - 1];
     const [bx, by, bp] = rawPts[i];
-    const segLen = Math.hypot(bx - ax, by - ay);
-    if (segLen > 5) {
-      const steps = Math.min(96, Math.ceil(segLen / 4));
-      for (let k = 1; k < steps; k += 1) {
-        const t = k / steps;
-        dense.push([ax + (bx - ax) * t, ay + (by - ay) * t, ap + (bp - ap) * t]);
+    const segMinX = ax < bx ? ax : bx;
+    const segMaxX = ax > bx ? ax : bx;
+    const segMinY = ay < by ? ay : by;
+    const segMaxY = ay > by ? ay : by;
+    if (
+      segMaxX >= cx - effR &&
+      segMinX <= cx + effR &&
+      segMaxY >= cy - effR &&
+      segMinY <= cy + effR
+    ) {
+      const segLen = Math.hypot(bx - ax, by - ay);
+      if (segLen > 5) {
+        const steps = Math.min(96, Math.ceil(segLen / 4));
+        for (let k = 1; k < steps; k += 1) {
+          const t = k / steps;
+          dense.push([ax + (bx - ax) * t, ay + (by - ay) * t, ap + (bp - ap) * t]);
+        }
       }
     }
     dense.push([bx, by, bp]);

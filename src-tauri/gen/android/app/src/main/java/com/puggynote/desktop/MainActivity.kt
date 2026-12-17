@@ -50,6 +50,8 @@ class MainActivity : TauriActivity() {
   private var floatingUrlEdit: EditText? = null
   private var floatingPinBtn: Button? = null
   private var floatingOpacityBtn: Button? = null
+  private var floatingZoomLabelBtn: Button? = null
+  private var floatingZoomPercent: Int = 100
   private var floatingResizeLeftHandle: View? = null
   private var floatingResizeRightHandle: View? = null
   private var floatingPinLocked: Boolean = false
@@ -70,6 +72,17 @@ class MainActivity : TauriActivity() {
   private var lastPalmTimeMs: Long = 0L
 
   private fun inspectMotionEvent(ev: MotionEvent) {
+    val overlay = floatingOverlayContainer
+    if (overlay != null && overlay.visibility == View.VISIBLE && overlay.width > 0 && overlay.height > 0) {
+      val loc = IntArray(2)
+      overlay.getLocationOnScreen(loc)
+      val rx = ev.rawX
+      val ry = ev.rawY
+      if (rx >= loc[0] && rx <= loc[0] + overlay.width && ry >= loc[1] && ry <= loc[1] + overlay.height) {
+        return
+      }
+    }
+
     val action = ev.actionMasked
     val upIdx = if (
       action == MotionEvent.ACTION_UP ||
@@ -297,6 +310,21 @@ class MainActivity : TauriActivity() {
     floatingOpacityBtn?.text = "${(a * 100).roundToInt()}%"
   }
 
+  private fun applyFloatingWebZoom() {
+    floatingZoomLabelBtn?.text = "${floatingZoomPercent}%"
+    floatingWebView?.let { wv ->
+      wv.settings.textZoom = floatingZoomPercent
+      val factor = floatingZoomPercent / 100.0
+      val js =
+        "(function(){try{document.documentElement.style.zoom='${factor}';" +
+          "var m=document.querySelector('meta[name=viewport]');" +
+          "if(!m){m=document.createElement('meta');m.name='viewport';document.head&&document.head.appendChild(m);}" +
+          "if(m){var c=(m.getAttribute('content')||'width=device-width, initial-scale=1').replace(/user-scalable\\s*=\\s*[^,;]+/ig,'').replace(/maximum-scale\\s*=\\s*[^,;]+/ig,'');" +
+          "m.setAttribute('content',c+', maximum-scale=5.0, user-scalable=yes');}}catch(e){}})();"
+      wv.evaluateJavascript(js, null)
+    }
+  }
+
   private fun clampFloatingViewsToParent(parent: FrameLayout) {
     val pw = parent.width
     val ph = parent.height
@@ -351,6 +379,7 @@ class MainActivity : TauriActivity() {
       elevation = dp(20).toFloat()
       clipToOutline = true
       isClickable = true
+      setOnTouchListener { _, _ -> true }
       visibility = View.GONE
     }
     val panelLp = FrameLayout.LayoutParams(defaultW, defaultH).apply {
@@ -528,15 +557,44 @@ class MainActivity : TauriActivity() {
     val btnGo = makeHeaderBtn("Go", "#E18D9F", "#1E1D21").apply {
       setOnClickListener { loadEnteredUrl() }
     }
+    val btnZoomOut = makeHeaderBtn("-").apply {
+      contentDescription = "Zoom out floating browser"
+      setOnClickListener {
+        floatingZoomPercent = (floatingZoomPercent - 20).coerceAtLeast(60)
+        applyFloatingWebZoom()
+      }
+    }
+    val btnZoomLabel = makeHeaderBtn("${floatingZoomPercent}%").apply {
+      contentDescription = "Reset floating browser zoom"
+      setOnClickListener {
+        floatingZoomPercent = 100
+        applyFloatingWebZoom()
+      }
+    }
+    floatingZoomLabelBtn = btnZoomLabel
+    val btnZoomIn = makeHeaderBtn("+").apply {
+      contentDescription = "Zoom in floating browser"
+      setOnClickListener {
+        floatingZoomPercent = (floatingZoomPercent + 20).coerceAtMost(220)
+        applyFloatingWebZoom()
+      }
+    }
 
     urlRow.addView(btnTg, gap())
     urlRow.addView(btnYt, gap())
     urlRow.addView(urlInput)
-    urlRow.addView(btnGo, LinearLayout.LayoutParams(dp(38), dp(32)))
+    urlRow.addView(btnGo, gap())
+    urlRow.addView(btnZoomOut, gap())
+    urlRow.addView(btnZoomLabel, gap())
+    urlRow.addView(btnZoomIn, LinearLayout.LayoutParams(dp(30), dp(32)))
 
     // Sandboxed hardware-accelerated WebView (NO PuggyAndroidBridge attached!)
     val fWeb = WebView(this).apply {
       setLayerType(View.LAYER_TYPE_HARDWARE, null)
+      setOnTouchListener { v, _ ->
+        v.parent?.requestDisallowInterceptTouchEvent(true)
+        false
+      }
       layoutParams = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT,
         0,
@@ -576,6 +634,7 @@ class MainActivity : TauriActivity() {
           if (!url.isNullOrBlank() && url != "about:blank") {
             urlInput.setText(url)
           }
+          applyFloatingWebZoom()
         }
       }
     }

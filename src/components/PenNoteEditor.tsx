@@ -453,6 +453,7 @@ export function PenNoteEditor({
   const activePointerIdRef = useRef<number | null>(null);
   const erasingPointerRef = useRef<boolean>(false);
   const erasedDirtyRef = useRef<boolean>(false);
+  const eraseNeedsCommittedRedrawRef = useRef<boolean>(false);
   const eraserModeRef = useRef<EraserMode>("area");
   const eraserSizeRef = useRef<number>(22);
   const eraserCursorRef = useRef<{ pageIndex: number; x: number; y: number } | null>(null);
@@ -1147,6 +1148,17 @@ export function PenNoteEditor({
               opacityScale,
             });
           }
+          if (
+            isHlPass &&
+            activeStrokeRef.current?.stroke.t === "hl" &&
+            activeStrokeRef.current.pageIndex === layout.index
+          ) {
+            renderStrokeToCanvas(
+              ctx,
+              activeStrokeRef.current.stroke,
+              resolveSketchColor(activeStrokeRef.current.stroke.c, palette)
+            );
+          }
         };
 
         drawStrokePass(true);
@@ -1261,7 +1273,10 @@ export function PenNoteEditor({
       ctx.translate(panX, -sy);
       ctx.scale(effectiveScale, effectiveScale);
 
-      if (active) {
+      if (
+        active &&
+        (active.stroke.t !== "hl" || usedBitmapCacheInFrameRef.current)
+      ) {
         const layout = layouts[active.pageIndex];
         if (layout) {
           ctx.save();
@@ -2026,22 +2041,29 @@ export function PenNoteEditor({
     ) / 10;
   };
 
-  const eraseAtPoint = (pageIndex: number, lx: number, ly: number) => {
+  const eraseAtPoint = (pageIndex: number, lx: number, ly: number): boolean => {
     const page = pagesRef.current[pageIndex];
-    if (!page || page.strokes.length === 0) return;
+    if (!page || page.strokes.length === 0) return false;
 
     const r = eraserSizeRef.current;
     if (eraserModeRef.current === "stroke") {
-      const hitIdx = page.strokes.findIndex((st) => hitTestStroke(lx, ly, st, r));
-      if (hitIdx === -1) return;
+      let changed = false;
+      const remaining: SketchStroke[] = [];
+      for (const st of page.strokes) {
+        if (hitTestStroke(lx, ly, st, r)) {
+          changed = true;
+        } else {
+          remaining.push(st);
+        }
+      }
+      if (!changed) return false;
       if (!erasedDirtyRef.current) {
         pushPageUndo(pageIndex);
         erasedDirtyRef.current = true;
       }
-      page.strokes = page.strokes.filter((_, idx) => idx !== hitIdx);
+      page.strokes = remaining;
       invalidatePageCache(page.id);
-      redrawCommittedLayer();
-      return;
+      return true;
     }
 
     let changed = false;
@@ -2055,7 +2077,7 @@ export function PenNoteEditor({
         nextStrokes.push(...pieces);
       }
     }
-    if (!changed) return;
+    if (!changed) return false;
 
     if (!erasedDirtyRef.current) {
       pushPageUndo(pageIndex);
@@ -2063,7 +2085,7 @@ export function PenNoteEditor({
     }
     page.strokes = nextStrokes;
     invalidatePageCache(page.id);
-    redrawCommittedLayer();
+    return true;
   };
 
   const handleUndo = () => {
@@ -2741,7 +2763,11 @@ export function PenNoteEditor({
         if (snapped) {
           shapeSnappedForStrokeRef.current = true;
           active.stroke = { ...active.stroke, p: snapped.points };
-          redrawLiveLayer();
+          if (active.stroke.t === "hl") {
+            redrawCommittedLayer();
+          } else {
+            redrawLiveLayer();
+          }
           showToast(SHAPE_TOAST_LABEL[snapped.kind], 1400);
         }
       }, 420);
@@ -3391,9 +3417,12 @@ export function PenNoteEditor({
     if (activeTool === "eraser" || isHardwareEraser) {
       erasingPointerRef.current = true;
       erasedDirtyRef.current = false;
+      eraseNeedsCommittedRedrawRef.current = false;
       lastErasePtRef.current = { pageIndex: hit.pageIndex, x: hit.x, y: hit.y };
       eraserCursorRef.current = { pageIndex: hit.pageIndex, x: hit.x, y: hit.y };
-      eraseAtPoint(hit.pageIndex, hit.x, hit.y);
+      if (eraseAtPoint(hit.pageIndex, hit.x, hit.y)) {
+        redrawCommittedLayer();
+      }
       redrawLiveLayer();
       return;
     }
@@ -3441,7 +3470,11 @@ export function PenNoteEditor({
     if (activeTool === "pen" || activeTool === "hl") {
       scheduleShapeHoldCheck(hit.x, hit.y);
     }
-    redrawLiveLayer();
+    if (stroke.t === "hl") {
+      redrawCommittedLayer();
+    } else {
+      redrawLiveLayer();
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -3774,7 +3807,8 @@ export function PenNoteEditor({
     const events = samples.length > 0 ? samples : [nativeEvent];
 
     if (erasingPointerRef.current) {
-      const step = Math.max(4, eraserSizeRef.current * 0.45);
+      const step = Math.max(6, eraserSizeRef.current * 0.55);
+      let anyErased = false;
       for (const sample of events) {
         const hit = clientToPagePoint(
           sample.clientX,
@@ -3785,23 +3819,45 @@ export function PenNoteEditor({
         const prev = lastErasePtRef.current;
         if (prev && prev.pageIndex === hit.pageIndex) {
           const dist = Math.hypot(hit.x - prev.x, hit.y - prev.y);
+          if (dist < step * 0.5) {
+            eraserCursorRef.current = { pageIndex: hit.pageIndex, x: hit.x, y: hit.y };
+            continue;
+          }
           if (dist > step) {
-            const count = Math.min(24, Math.ceil(dist / step));
+            const count = Math.min(12, Math.ceil(dist / step));
             for (let k = 1; k < count; k += 1) {
               const t = k / count;
-              eraseAtPoint(
-                hit.pageIndex,
-                prev.x + (hit.x - prev.x) * t,
-                prev.y + (hit.y - prev.y) * t
-              );
+              if (
+                eraseAtPoint(
+                  hit.pageIndex,
+                  prev.x + (hit.x - prev.x) * t,
+                  prev.y + (hit.y - prev.y) * t
+                )
+              ) {
+                anyErased = true;
+              }
             }
           }
         }
-        eraseAtPoint(hit.pageIndex, hit.x, hit.y);
+        if (eraseAtPoint(hit.pageIndex, hit.x, hit.y)) {
+          anyErased = true;
+        }
         lastErasePtRef.current = { pageIndex: hit.pageIndex, x: hit.x, y: hit.y };
         eraserCursorRef.current = { pageIndex: hit.pageIndex, x: hit.x, y: hit.y };
       }
-      redrawLiveLayer();
+      if (anyErased) {
+        eraseNeedsCommittedRedrawRef.current = true;
+      }
+      if (rafDrawRef.current === 0) {
+        rafDrawRef.current = requestAnimationFrame(() => {
+          rafDrawRef.current = 0;
+          if (eraseNeedsCommittedRedrawRef.current) {
+            eraseNeedsCommittedRedrawRef.current = false;
+            redrawCommittedLayer();
+          }
+          redrawLiveLayer();
+        });
+      }
       return;
     }
 
@@ -3854,9 +3910,14 @@ export function PenNoteEditor({
     scheduleShapeHoldCheck(lastX, lastY);
 
     if (rafDrawRef.current === 0) {
+      const isHighlighterStroke = active.stroke.t === "hl";
       rafDrawRef.current = requestAnimationFrame(() => {
         rafDrawRef.current = 0;
-        redrawLiveLayer(true);
+        if (isHighlighterStroke) {
+          redrawCommittedLayer();
+        } else {
+          redrawLiveLayer(true);
+        }
       });
     }
   };
@@ -4161,6 +4222,14 @@ export function PenNoteEditor({
 
     if (erasingPointerRef.current) {
       erasingPointerRef.current = false;
+      if (rafDrawRef.current !== 0) {
+        cancelAnimationFrame(rafDrawRef.current);
+        rafDrawRef.current = 0;
+      }
+      if (eraseNeedsCommittedRedrawRef.current) {
+        eraseNeedsCommittedRedrawRef.current = false;
+        redrawCommittedLayer();
+      }
       lastErasePtRef.current = null;
       eraserCursorRef.current = null;
       redrawLiveLayer();

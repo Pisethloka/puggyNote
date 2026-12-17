@@ -26,6 +26,12 @@ interface FloatingReferenceWindowProps {
 }
 
 const OPACITY_STEPS = [1, 0.85, 0.65] as const;
+const FLOAT_MIN_ZOOM = 0.5;
+const FLOAT_MAX_ZOOM = 3;
+
+function clampFloatZoom(val: number): number {
+  return Math.max(FLOAT_MIN_ZOOM, Math.min(FLOAT_MAX_ZOOM, Math.round(val * 100) / 100));
+}
 
 const FLOATING_WEB_PRESETS = [
   { label: "Telegram Web", url: "https://web.telegram.org/k/" },
@@ -73,6 +79,7 @@ export function FloatingReferenceWindow({
   const [webUrlInput, setWebUrlInput] = useState("https://en.wikipedia.org");
   const [webUrlActive, setWebUrlActive] = useState<string | null>(null);
   const [opacityIdx, setOpacityIdx] = useState(0);
+  const [contentZoom, setContentZoom] = useState(1);
   const [bounds, setBounds] = useState(() => {
     const w = typeof window !== "undefined" ? Math.min(380, Math.round(window.innerWidth * 0.44)) : 340;
     const h = 300;
@@ -84,6 +91,9 @@ export function FloatingReferenceWindow({
   });
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const scrollPaneRef = useRef<HTMLDivElement | null>(null);
+  const contentZoomRef = useRef<number>(1);
+  const pinchRef = useRef<{ startDist: number; startZoom: number } | null>(null);
   const dragRef = useRef<{
     mode: "move" | "resize-se" | "resize-sw";
     pointerId: number;
@@ -94,6 +104,67 @@ export function FloatingReferenceWindow({
     origW: number;
     origH: number;
   } | null>(null);
+
+  useEffect(() => {
+    contentZoomRef.current = contentZoom;
+  }, [contentZoom]);
+
+  useEffect(() => {
+    if (!open || collapsed) return;
+    const pane = scrollPaneRef.current;
+    if (!pane) return;
+    const onWheel = (e: WheelEvent) => {
+      e.stopPropagation();
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        setContentZoom((prev) => clampFloatZoom(prev + (e.deltaY < 0 ? 0.15 : -0.15)));
+      }
+    };
+    const onTouchStart = (e: TouchEvent) => {
+      e.stopPropagation();
+      if (e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        pinchRef.current = {
+          startDist: Math.max(1, Math.hypot(dx, dy)),
+          startZoom: contentZoomRef.current,
+        };
+      }
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      e.stopPropagation();
+      if (e.touches.length === 2 && pinchRef.current) {
+        e.preventDefault();
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const dist = Math.hypot(dx, dy);
+        setContentZoom(
+          clampFloatZoom(pinchRef.current.startZoom * (dist / pinchRef.current.startDist))
+        );
+      }
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      e.stopPropagation();
+      if (e.touches.length < 2) {
+        pinchRef.current = null;
+      }
+    };
+    const onTouchCancel = () => {
+      pinchRef.current = null;
+    };
+    pane.addEventListener("wheel", onWheel, { passive: false });
+    pane.addEventListener("touchstart", onTouchStart, { passive: true });
+    pane.addEventListener("touchmove", onTouchMove, { passive: false });
+    pane.addEventListener("touchend", onTouchEnd, { passive: true });
+    pane.addEventListener("touchcancel", onTouchCancel);
+    return () => {
+      pane.removeEventListener("wheel", onWheel);
+      pane.removeEventListener("touchstart", onTouchStart);
+      pane.removeEventListener("touchmove", onTouchMove);
+      pane.removeEventListener("touchend", onTouchEnd);
+      pane.removeEventListener("touchcancel", onTouchCancel);
+    };
+  }, [open, collapsed]);
 
   useEffect(() => {
     const clampBounds = () => {
@@ -141,6 +212,10 @@ export function FloatingReferenceWindow({
       : activeNote?.title || "Reference";
 
   const opacity = OPACITY_STEPS[opacityIdx] ?? 1;
+  const zoomPercent = Math.round(contentZoom * 100);
+  const stepContentZoom = (delta: number) => {
+    setContentZoom((prev) => clampFloatZoom(prev + delta));
+  };
 
   const sanitizeWebUrl = (raw: string): string | null => {
     const trimmed = raw.trim();
@@ -314,7 +389,10 @@ export function FloatingReferenceWindow({
       role="region"
       aria-label="Floating Reference Window"
       onPointerDown={(e) => e.stopPropagation()}
+      onPointerMove={(e) => e.stopPropagation()}
       onTouchStart={(e) => e.stopPropagation()}
+      onTouchMove={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
       className="surface-pop fixed z-40 flex flex-col overflow-hidden rounded-2xl border shadow-2xl"
       style={{
         left: `${bounds.x}px`,
@@ -455,6 +533,40 @@ export function FloatingReferenceWindow({
           {Math.round(opacity * 100)}%
         </button>
 
+        <div
+          className="flex h-8 shrink-0 items-center overflow-hidden rounded-md border"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <button
+            type="button"
+            onClick={() => stepContentZoom(-0.2)}
+            aria-label="Zoom out floating window"
+            title="Zoom out floating content"
+            className="flex h-full w-6 items-center justify-center text-xs font-semibold hover:bg-[var(--surface-hover)]"
+          >
+            -
+          </button>
+          <button
+            type="button"
+            onClick={() => setContentZoom(1)}
+            aria-label="Reset floating window zoom"
+            title="Reset floating zoom to 100%"
+            className="flex h-full min-w-[38px] items-center justify-center border-x px-1 text-[10.5px] font-semibold tabular-nums hover:bg-[var(--surface-hover)]"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            {zoomPercent}%
+          </button>
+          <button
+            type="button"
+            onClick={() => stepContentZoom(0.2)}
+            aria-label="Zoom in floating window"
+            title="Zoom in floating content"
+            className="flex h-full w-6 items-center justify-center text-xs font-semibold hover:bg-[var(--surface-hover)]"
+          >
+            +
+          </button>
+        </div>
+
         <button
           type="button"
           onClick={() => setCollapsed(true)}
@@ -554,8 +666,12 @@ export function FloatingReferenceWindow({
         </div>
       )}
 
-      {/* Scrollable content preview */}
-      <div className="min-h-0 flex-1 overflow-y-auto p-3 text-xs leading-relaxed">
+      {/* Scrollable content preview (zoom & pinch isolated from underlying note) */}
+      <div
+        ref={scrollPaneRef}
+        className="min-h-0 flex-1 overflow-auto p-3 text-xs leading-relaxed"
+        style={{ overscrollBehavior: "contain" }}
+      >
         {webUrlActive ? (
           <div className="flex h-full flex-col gap-2">
             <div className="flex items-center justify-between gap-2 text-[11px]" style={{ color: "var(--text-secondary)" }}>
@@ -571,27 +687,50 @@ export function FloatingReferenceWindow({
                 <ExternalLinkGlyph size={11} />
               </a>
             </div>
-            <iframe
-              src={webUrlActive}
-              title={headerTitle}
-              referrerPolicy="no-referrer"
-              className="min-h-0 w-full flex-1 rounded-md border bg-white"
-              style={{ borderColor: "var(--border-subtle)" }}
-            />
+            <div className="min-h-0 flex-1 overflow-auto rounded-md border bg-white" style={{ borderColor: "var(--border-subtle)" }}>
+              <iframe
+                src={webUrlActive}
+                title={headerTitle}
+                referrerPolicy="no-referrer"
+                className="h-full w-full border-0 bg-white"
+                style={
+                  contentZoom !== 1
+                    ? {
+                        width: `${Math.round(contentZoom * 100)}%`,
+                        height: `${Math.round(contentZoom * 100)}%`,
+                      }
+                    : undefined
+                }
+              />
+            </div>
           </div>
         ) : localMedia ? (
           localMedia.isPdf ? (
-            <iframe
-              src={localMedia.url}
-              title={localMedia.name}
-              className="h-full w-full rounded-md border-0 bg-white"
-            />
+            <div className="h-full w-full overflow-auto rounded-md bg-white">
+              <iframe
+                src={localMedia.url}
+                title={localMedia.name}
+                className="h-full w-full border-0 bg-white"
+                style={
+                  contentZoom !== 1
+                    ? {
+                        width: `${Math.round(contentZoom * 100)}%`,
+                        height: `${Math.round(contentZoom * 100)}%`,
+                      }
+                    : undefined
+                }
+              />
+            </div>
           ) : (
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={localMedia.url}
               alt={localMedia.name}
-              className="h-auto w-full rounded-md object-contain"
+              className="h-auto rounded-md object-contain"
+              style={{
+                width: `${zoomPercent}%`,
+                maxWidth: "none",
+              }}
             />
           )
         ) : !activeNote ? (
@@ -601,8 +740,9 @@ export function FloatingReferenceWindow({
           </div>
         ) : penPreview ? (
           <div
-            className="relative w-full overflow-hidden rounded-lg border"
+            className="relative overflow-hidden rounded-lg border"
             style={{
+              width: `${zoomPercent}%`,
               borderColor: "var(--border-subtle)",
               backgroundColor: penPreview.pdfBgAttId ? "#ffffff" : "var(--bg-canvas)",
             }}
@@ -640,7 +780,10 @@ export function FloatingReferenceWindow({
             </svg>
           </div>
         ) : (
-          <div className="whitespace-pre-wrap break-words text-[12.5px] leading-relaxed">
+          <div
+            className="whitespace-pre-wrap break-words leading-relaxed"
+            style={{ fontSize: `${Math.round(12.5 * contentZoom * 10) / 10}px` }}
+          >
             {textPreview || "Empty note."}
           </div>
         )}
