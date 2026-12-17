@@ -42,13 +42,14 @@ import {
   type SketchPaperBg,
   type SketchStroke,
 } from "@/lib/sketch";
-import { detectAndSnapShape } from "@/lib/shape-assist";
+import { detectAndSnapShape, type DetectedShapeKind } from "@/lib/shape-assist";
 import { renderPdfToSlidePngs } from "@/lib/pdf-slides";
 import { recognizeHandwritingFromStrokes } from "@/lib/handwriting-ocr";
 import { spawnClickRipple } from "@/lib/motion";
 import { PenOcrModal } from "@/components/PenOcrModal";
 import { PenPageDrawer } from "@/components/PenPageDrawer";
 import { PenVoiceBar } from "@/components/PenVoiceBar";
+import { PenColorPickerPopover, recordRecentInkColor } from "@/components/PenColorPickerPopover";
 import { FloatingReferenceWindow } from "@/components/FloatingReferenceWindow";
 import {
   ArrowLeftGlyph,
@@ -133,12 +134,37 @@ interface PenNoteEditorProps {
 }
 
 const PAGE_GAP = 10;
+const MIN_ZOOM = 0.45;
 const MAX_ZOOM = 4;
+
+const SHAPE_TOAST_LABEL: Record<DetectedShapeKind, string> = {
+  line: "Straightened line",
+  rectangle: "Snapped to rectangle",
+  triangle: "Snapped to triangle",
+  circle: "Snapped to circle",
+  ellipse: "Snapped to ellipse",
+  arrow: "Snapped to arrow",
+};
 
 const EXTRA_INK_HEXES: Array<{ label: string; hex: `#${string}` }> = [
   { label: "Crimson", hex: "#e03e3e" },
   { label: "Sky", hex: "#0ea5e9" },
 ];
+
+function cssColorToHex(raw: string): `#${string}` {
+  const s = raw.trim();
+  if (/^#[0-9a-f]{6}$/i.test(s)) return s.toLowerCase() as `#${string}`;
+  if (/^#[0-9a-f]{3}$/i.test(s)) {
+    return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`.toLowerCase() as `#${string}`;
+  }
+  const m = s.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
+  if (m) {
+    const hexByte = (v: number) =>
+      Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");
+    return `#${hexByte(Number(m[1]))}${hexByte(Number(m[2]))}${hexByte(Number(m[3]))}`;
+  }
+  return "#1c1b1a";
+}
 
 const EDITOR_THEMES: Array<{ id: ThemeId; label: string }> = [
   { id: "light", label: "Light" },
@@ -251,6 +277,13 @@ export function PenNoteEditor({
     top: 108,
     left: 16,
   });
+  const [colorPickerOpen, setColorPickerOpen] = useState<boolean>(false);
+  const [colorPickerInitialHex, setColorPickerInitialHex] = useState<`#${string}`>("#1c1b1a");
+  const [colorPickerCoords, setColorPickerCoords] = useState<{ top: number; left: number }>({
+    top: 108,
+    left: 16,
+  });
+  const [eyedropperActive, setEyedropperActive] = useState<boolean>(false);
   const [noteMenuOpen, setNoteMenuOpen] = useState<boolean>(false);
   const [pageDrawerOpen, setPageDrawerOpen] = useState<boolean>(false);
   const [pdfImporting, setPdfImporting] = useState<boolean>(false);
@@ -295,6 +328,9 @@ export function PenNoteEditor({
   const canvasMoreBtnRef = useRef<HTMLButtonElement>(null);
   const noteMenuRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const previewCanvasRef = useRef<HTMLCanvasElement>(null);
+  const sizeTrackRef = useRef<HTMLDivElement>(null);
+  const sizeTrackDragRef = useRef<boolean>(false);
   const imageFileInputRef = useRef<HTMLInputElement>(null);
 
   const baseWidth = initialDoc.w ?? PEN_NOTE_DEFAULT_WIDTH;
@@ -317,6 +353,8 @@ export function PenNoteEditor({
   const selectionRef = useRef<LassoSelection | null>(null);
   const selectedImageRef = useRef<{ pageIndex: number; imageId: string } | null>(null);
   const readOnlyModeRef = useRef<boolean>(false);
+  const shapeAssistEnabledRef = useRef<boolean>(true);
+  const eyedropperActiveRef = useRef<boolean>(false);
   const imageDragRef = useRef<{
     mode: "move" | "nw" | "ne" | "sw" | "se";
     pageIndex: number;
@@ -516,6 +554,14 @@ export function PenNoteEditor({
   }, [readOnlyMode]);
 
   useEffect(() => {
+    shapeAssistEnabledRef.current = shapeAssistEnabled;
+  }, [shapeAssistEnabled]);
+
+  useEffect(() => {
+    eyedropperActiveRef.current = eyedropperActive;
+  }, [eyedropperActive]);
+
+  useEffect(() => {
     activePageIndexRef.current = activePageIndex;
   }, [activePageIndex]);
 
@@ -580,8 +626,14 @@ export function PenNoteEditor({
       const pagePixelW = baseWidth * effectiveScale;
       const { layouts, totalHeight } = computePageLayouts(customPages);
 
-      const minPanX = Math.min(0, Math.round(cssW - pagePixelW));
-      const maxPanX = 0;
+      const minPanX =
+        pagePixelW <= cssW
+          ? Math.round((cssW - pagePixelW) / 2)
+          : Math.round(cssW - pagePixelW);
+      const maxPanX =
+        pagePixelW <= cssW
+          ? Math.round((cssW - pagePixelW) / 2)
+          : 0;
       const clampedPanX = Math.max(
         minPanX,
         Math.min(maxPanX, Math.round(nextPanX))
@@ -596,7 +648,7 @@ export function PenNoteEditor({
       return {
         cssW,
         cssH,
-        centerPanX: 0,
+        centerPanX: pagePixelW <= cssW ? Math.round((cssW - pagePixelW) / 2) : 0,
         effectiveScale,
         panX: clampedPanX,
         scrollY: clampedScrollY,
@@ -759,12 +811,17 @@ export function PenNoteEditor({
         }
       };
 
-      drawImageList(octx, page.images);
+      const backImages = page.images?.filter((im) => im.layer !== "front");
+      const frontImages = page.images?.filter((im) => im.layer === "front");
+
+      drawImageList(octx, backImages);
 
       const palette = paletteCacheRef.current;
       for (const stroke of page.strokes) {
         renderStrokeToCanvas(octx, stroke, resolveSketchColor(stroke.c, palette));
       }
+
+      drawImageList(octx, frontImages);
 
       const cache = pageBitmapCacheRef.current;
       cache.set(page.id, {
@@ -902,8 +959,9 @@ export function PenNoteEditor({
           );
         }
 
-        if (page.images && page.images.length > 0) {
-          for (const item of page.images) {
+        const drawLayerImages = (imgs?: SketchImageItem[]) => {
+          if (!imgs || imgs.length === 0) return;
+          for (const item of imgs) {
             const cachedImg = pdfImageCacheRef.current.get(item.attId);
             if (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
               ctx.save();
@@ -917,7 +975,12 @@ export function PenNoteEditor({
               ctx.restore();
             }
           }
-        }
+        };
+
+        const backImages = page.images?.filter((im) => im.layer !== "front");
+        const frontImages = page.images?.filter((im) => im.layer === "front");
+
+        drawLayerImages(backImages);
 
         for (const stroke of page.strokes) {
           let minY = Infinity;
@@ -945,6 +1008,14 @@ export function PenNoteEditor({
             opacityScale,
           });
         }
+
+        drawLayerImages(frontImages);
+      }
+
+      if (zoomRef.current < 0.99) {
+        ctx.strokeStyle = borderCol;
+        ctx.lineWidth = 1.2 / effectiveScale;
+        ctx.strokeRect(0, 0, layout.width, layout.height);
       }
 
       // Subtle separator between stacked pages (no outer frame box)
@@ -1007,6 +1078,7 @@ export function PenNoteEditor({
         active.stroke === liveStrokeObjRef.current &&
         active.stroke.t !== "hl" &&
         !active.stroke.ls &&
+        (!active.stroke.b || active.stroke.b === "ballpoint") &&
         !lasso &&
         (!sel || sel.indices.length === 0) &&
         !selectedImageRef.current
@@ -1163,13 +1235,13 @@ export function PenNoteEditor({
       viewportSyncTimerRef.current = null;
       setZoom(zoomRef.current);
       setScrollY(scrollYRef.current);
-      setIsTransformActive(zoomRef.current > 1.03);
+      setIsTransformActive(Math.abs(zoomRef.current - 1) > 0.03);
     }, 110);
   }, []);
 
   const commitViewportNow = useCallback(
     (nextZoom: number, nextPanX: number, nextScrollY: number) => {
-      const clampedZoom = Math.max(1, Math.min(MAX_ZOOM, nextZoom));
+      const clampedZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
       zoomRef.current = clampedZoom;
 
       const resolved = getScaleAndPan(clampedZoom, nextPanX, nextScrollY);
@@ -1255,6 +1327,68 @@ export function PenNoteEditor({
     setZoom(1);
     setIsTransformActive(false);
   }, [cancelInertia, commitViewportNow]);
+
+  const stepZoomBy = useCallback(
+    (factor: number) => {
+      cancelInertia();
+      const oldZoom = zoomRef.current;
+      const nextZoom = Math.max(
+        MIN_ZOOM,
+        Math.min(MAX_ZOOM, Math.round(oldZoom * factor * 100) / 100)
+      );
+      const { cssW, cssH, panX, scrollY: sy, effectiveScale } = getScaleAndPan(oldZoom);
+      const ax = cssW / 2;
+      const ay = cssH / 2;
+      const docX = (ax - panX) / effectiveScale;
+      const docY = (ay + sy) / effectiveScale;
+      const nextFit = Math.max(0.24, cssW / baseWidth);
+      const nextScale = nextFit * nextZoom;
+      applyViewportTransform(nextZoom, ax - docX * nextScale, docY * nextScale - ay, true);
+    },
+    [applyViewportTransform, baseWidth, cancelInertia, getScaleAndPan]
+  );
+
+  // Paint live stroke preview inside Pen / Highlighter popover
+  useEffect(() => {
+    if (openPopover !== "pen" && openPopover !== "hl") return;
+    const canvas = previewCanvasRef.current;
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = 240;
+    const h = 44;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    refreshPalette();
+    const resolved = resolveSketchColor(color, paletteCacheRef.current);
+    const samplePts: Array<[number, number, number]> = [];
+    const count = 24;
+    for (let i = 0; i <= count; i += 1) {
+      const t = i / count;
+      const x = 14 + t * (w - 28);
+      const y = 22 - Math.sin(t * Math.PI * 2.15) * 11;
+      const pr = 0.25 + 0.65 * Math.sin(t * Math.PI);
+      samplePts.push([x, y, Math.round(pr * 100) / 100]);
+    }
+
+    const previewStroke: SketchStroke = {
+      t: openPopover === "hl" ? "hl" : "pen",
+      ...(openPopover === "pen" && penBrush !== "ballpoint" ? { b: penBrush } : {}),
+      ...(openPopover === "pen" && lineStyle !== "solid"
+        ? { ls: lineStyle === "dashed" ? "d" : "t" }
+        : {}),
+      c: color,
+      s: openPopover === "hl" ? Math.min(24, Math.max(8, hlSize * 0.72)) : penSize * 1.15,
+      p: samplePts,
+    };
+    renderStrokeToCanvas(ctx, previewStroke, resolved);
+  }, [color, hlSize, lineStyle, openPopover, penBrush, penSize, refreshPalette, theme]);
 
   const flushSave = useCallback(
     async (overrideTitle?: string, overrideContent?: string) => {
@@ -1567,6 +1701,8 @@ export function PenNoteEditor({
       });
     }
     setNoteMenuOpen(false);
+    setColorPickerOpen(false);
+    setEyedropperActive(false);
     setOpenPopover(which);
   };
 
@@ -2181,8 +2317,26 @@ export function PenNoteEditor({
     }
   };
 
+  const findTappedImage = (
+    page: SketchPage | undefined,
+    x: number,
+    y: number
+  ): SketchImageItem | undefined => {
+    if (!page?.images || page.images.length === 0) return undefined;
+    const hitBox = (im: SketchImageItem) =>
+      x >= im.x && x <= im.x + im.w && y >= im.y && y <= im.y + im.h;
+    const front = page.images.filter((im) => im.layer === "front");
+    for (let i = front.length - 1; i >= 0; i -= 1) {
+      if (hitBox(front[i])) return front[i];
+    }
+    const back = page.images.filter((im) => im.layer !== "front");
+    for (let i = back.length - 1; i >= 0; i -= 1) {
+      if (hitBox(back[i])) return back[i];
+    }
+    return undefined;
+  };
+
   const scheduleShapeHoldCheck = (lx: number, ly: number) => {
-    if (!shapeAssistEnabled) return;
     const prev = shapeHoldAnchorRef.current;
     if (!prev || Math.hypot(lx - prev.x, ly - prev.y) > 7) {
       shapeHoldAnchorRef.current = { x: lx, y: ly };
@@ -2193,14 +2347,16 @@ export function PenNoteEditor({
         shapeHoldTimerRef.current = null;
         const active = activeStrokeRef.current;
         if (!active || shapeSnappedForStrokeRef.current) return;
-        const snapped = detectAndSnapShape(active.stroke.p);
+        const snapped = detectAndSnapShape(active.stroke.p, {
+          mode: active.stroke.t === "hl" ? "line-only" : "all",
+        });
         if (snapped) {
           shapeSnappedForStrokeRef.current = true;
-          active.stroke = { ...active.stroke, p: snapped };
+          active.stroke = { ...active.stroke, p: snapped.points };
           redrawLiveLayer();
-          showToast("Snapped shape", 1400);
+          showToast(SHAPE_TOAST_LABEL[snapped.kind], 1400);
         }
-      }, 460);
+      }, 420);
     }
   };
 
@@ -2284,6 +2440,45 @@ export function PenNoteEditor({
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (openPopover) setOpenPopover(null);
     if (noteMenuOpen) setNoteMenuOpen(false);
+
+    if (eyedropperActiveRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      const base = baseCanvasRef.current;
+      if (base) {
+        const rect = base.getBoundingClientRect();
+        const px = Math.max(
+          0,
+          Math.min(
+            base.width - 1,
+            Math.round(((e.clientX - rect.left) / Math.max(1, rect.width)) * base.width)
+          )
+        );
+        const py = Math.max(
+          0,
+          Math.min(
+            base.height - 1,
+            Math.round(((e.clientY - rect.top) / Math.max(1, rect.height)) * base.height)
+          )
+        );
+        const bctx = base.getContext("2d");
+        if (bctx) {
+          try {
+            const pixel = bctx.getImageData(px, py, 1, 1).data;
+            const toHex = (n: number) => n.toString(16).padStart(2, "0");
+            const picked = `#${toHex(pixel[0])}${toHex(pixel[1])}${toHex(pixel[2])}` as `#${string}`;
+            setColor(picked);
+            recordRecentInkColor(picked);
+            showToast(`Picked color ${picked.toUpperCase()}`);
+          } catch {
+            showToast("Could not sample color at that spot");
+          }
+        }
+      }
+      eyedropperActiveRef.current = false;
+      setEyedropperActive(false);
+      return;
+    }
 
     const now = performance.now();
     const isPen = e.pointerType === "pen";
@@ -2852,7 +3047,7 @@ export function PenNoteEditor({
           const oldZoom = zoomRef.current;
           const ratio =
             gesture.lastDist > 24 && dist > 24 ? dist / gesture.lastDist : 1;
-          const nextZoom = Math.max(1, Math.min(MAX_ZOOM, oldZoom * ratio));
+          const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, oldZoom * ratio));
           const dxMid = midX - gesture.lastMidX;
           const dyMid = midY - gesture.lastMidY;
 
@@ -3105,14 +3300,8 @@ export function PenNoteEditor({
         const hit = clientToPagePoint(e.clientX, e.clientY);
         if (hit) {
           const page = pagesRef.current[hit.pageIndex];
-          const tappedImg = !readOnlyMode && page?.images
-            ? [...page.images].reverse().find(
-                (im) =>
-                  hit.x >= im.x &&
-                  hit.x <= im.x + im.w &&
-                  hit.y >= im.y &&
-                  hit.y <= im.y + im.h
-              )
+          const tappedImg = !readOnlyMode
+            ? findTappedImage(page, hit.x, hit.y)
             : undefined;
           if (tappedImg) {
             const nextSelImg = { pageIndex: hit.pageIndex, imageId: tappedImg.id };
@@ -3204,14 +3393,8 @@ export function PenNoteEditor({
         const hit = clientToPagePoint(e.clientX, e.clientY);
         if (hit) {
           const page = pagesRef.current[hit.pageIndex];
-          const tappedImg = !readOnlyMode && page?.images
-            ? [...page.images].reverse().find(
-                (im) =>
-                  hit.x >= im.x &&
-                  hit.x <= im.x + im.w &&
-                  hit.y >= im.y &&
-                  hit.y <= im.y + im.h
-              )
+          const tappedImg = !readOnlyMode
+            ? findTappedImage(page, hit.x, hit.y)
             : undefined;
           if (tappedImg) {
             const nextSelImg = { pageIndex: hit.pageIndex, imageId: tappedImg.id };
@@ -3302,10 +3485,25 @@ export function PenNoteEditor({
     redrawLiveLayer();
 
     if (finished && finished.stroke.p.length > 0) {
+      let committedStroke = finished.stroke;
+      if (
+        shapeAssistEnabledRef.current &&
+        !shapeSnappedForStrokeRef.current &&
+        (committedStroke.t === "pen" || committedStroke.t === "hl") &&
+        committedStroke.p.length >= 5
+      ) {
+        const snapped = detectAndSnapShape(committedStroke.p, {
+          mode: committedStroke.t === "hl" ? "line-only" : "all",
+        });
+        if (snapped) {
+          committedStroke = { ...committedStroke, p: snapped.points };
+          showToast(SHAPE_TOAST_LABEL[snapped.kind], 1400);
+        }
+      }
       const targetPage = pagesRef.current[finished.pageIndex];
       if (targetPage) {
         pushUndoSnapshot();
-        targetPage.strokes = [...targetPage.strokes, finished.stroke];
+        targetPage.strokes = [...targetPage.strokes, committedStroke];
         invalidatePageCache(targetPage.id);
         redrawCommittedLayer();
         commitDocument();
@@ -3329,7 +3527,7 @@ export function PenNoteEditor({
       const rect = stage.getBoundingClientRect();
       const oldZoom = zoomRef.current;
       const factor = e.deltaY < 0 ? 1.12 : 0.9;
-      const nextZoom = Math.max(1, Math.min(MAX_ZOOM, oldZoom * factor));
+      const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, oldZoom * factor));
       const oldM = getScaleAndPan(oldZoom);
       const ax = e.clientX - rect.left;
       const ay = e.clientY - rect.top;
@@ -4195,36 +4393,20 @@ export function PenNoteEditor({
         >
           {(openPopover === "pen" || openPopover === "hl") && (
             <div className="space-y-3">
-              {/* Live Stroke Curve Preview */}
+              {/* Live Canvas Stroke Preview (renders actual selected brush physics) */}
               <div
-                className="flex h-10 items-center justify-center rounded-lg border px-3"
+                className="flex h-11 items-center justify-center rounded-lg border px-2"
                 style={{
                   borderColor: "var(--border-subtle)",
                   backgroundColor: "var(--bg-canvas)",
                 }}
               >
-                <svg viewBox="0 0 240 28" className="h-7 w-full" aria-hidden="true">
-                  <path
-                    d="M 10 18 Q 52 4 95 16 T 180 14 T 230 14"
-                    fill="none"
-                    stroke={getBrushColorCss(color)}
-                    strokeWidth={
-                      openPopover === "hl"
-                        ? Math.min(18, Math.max(6, hlSize * 0.7))
-                        : Math.min(16, Math.max(1.5, penSize * 1.15))
-                    }
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeDasharray={
-                      openPopover === "pen" && lineStyle === "dashed"
-                        ? "10 7"
-                        : openPopover === "pen" && lineStyle === "dotted"
-                          ? "2 7"
-                          : undefined
-                    }
-                    opacity={openPopover === "hl" ? 0.42 : 0.96}
-                  />
-                </svg>
+                <canvas
+                  ref={previewCanvasRef}
+                  role="img"
+                  aria-label="Brush stroke preview"
+                  className="h-11 w-[240px] max-w-full"
+                />
               </div>
 
               {openPopover === "pen" && (
@@ -4296,66 +4478,159 @@ export function PenNoteEditor({
                 </div>
               )}
 
-              {/* Continuous Thickness Slider */}
-              <div>
-                <div className="mb-1 flex items-center justify-between">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
-                    Size
-                  </span>
-                  <span
-                    className="rounded px-1.5 py-0.5 text-[11px] font-semibold tabular-nums"
-                    style={{ backgroundColor: "var(--bg-canvas)", color: "var(--accent)" }}
-                  >
-                    {openPopover === "hl" ? `${Math.round(hlSize)} px` : `${penSize} px`}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    aria-label="Decrease size"
-                    onClick={() => {
-                      if (openPopover === "hl") {
-                        setHlSize((s) => Math.max(8, s - 2));
-                      } else {
-                        setPenSize((s) => Math.max(1, Math.round((s - 0.5) * 10) / 10));
-                      }
-                    }}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border text-sm font-semibold hover:bg-[var(--surface-hover)]"
-                    style={{ borderColor: "var(--border-subtle)" }}
-                  >
-                    -
-                  </button>
-                  <input
-                    type="range"
-                    aria-label="Stroke size slider"
-                    min={openPopover === "hl" ? 8 : 1}
-                    max={openPopover === "hl" ? 40 : 20}
-                    step={openPopover === "hl" ? 1 : 0.5}
-                    value={openPopover === "hl" ? hlSize : penSize}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (openPopover === "hl") setHlSize(val);
-                      else setPenSize(val);
-                    }}
-                    className="h-2 min-w-0 flex-1 accent-[var(--accent)]"
-                  />
-                  <button
-                    type="button"
-                    aria-label="Increase size"
-                    onClick={() => {
-                      if (openPopover === "hl") {
-                        setHlSize((s) => Math.min(40, s + 2));
-                      } else {
-                        setPenSize((s) => Math.min(20, Math.round((s + 0.5) * 10) / 10));
-                      }
-                    }}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border text-sm font-semibold hover:bg-[var(--surface-hover)]"
-                    style={{ borderColor: "var(--border-subtle)" }}
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
+              {/* Samsung-Style Pill Size Indicator Bar */}
+              {(() => {
+                const isHl = openPopover === "hl";
+                const min = isHl ? 8 : 1;
+                const max = isHl ? 40 : 20;
+                const step = isHl ? 1 : 0.5;
+                const cur = isHl ? hlSize : penSize;
+                const frac = Math.max(0, Math.min(1, (cur - min) / (max - min)));
+                const thumbDotPx = Math.round(3 + frac * 12);
+                const applyVal = (nextRaw: number) => {
+                  const snapped =
+                    Math.round(Math.max(min, Math.min(max, nextRaw)) / step) * step;
+                  const clean = Math.round(snapped * 10) / 10;
+                  if (isHl) setHlSize(clean);
+                  else setPenSize(clean);
+                };
+                const updateFromClientX = (clientX: number) => {
+                  const el = sizeTrackRef.current;
+                  if (!el) return;
+                  const rect = el.getBoundingClientRect();
+                  const innerPad = 14;
+                  const usable = Math.max(1, rect.width - innerPad * 2);
+                  const ratio = Math.max(
+                    0,
+                    Math.min(1, (clientX - rect.left - innerPad) / usable)
+                  );
+                  applyVal(min + ratio * (max - min));
+                };
+                return (
+                  <div>
+                    <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                      Size
+                    </p>
+                    <div className="flex items-center gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        aria-label="Decrease size"
+                        onClick={() => applyVal(cur - (isHl ? 2 : 0.5))}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border text-base font-semibold hover:bg-[var(--surface-hover)]"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        -
+                      </button>
+
+                      <div
+                        ref={sizeTrackRef}
+                        role="slider"
+                        tabIndex={0}
+                        aria-label="Stroke size slider"
+                        aria-valuemin={min}
+                        aria-valuemax={max}
+                        aria-valuenow={cur}
+                        onKeyDown={(e) => {
+                          if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+                            e.preventDefault();
+                            applyVal(cur - step);
+                          } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+                            e.preventDefault();
+                            applyVal(cur + step);
+                          }
+                        }}
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          try {
+                            e.currentTarget.setPointerCapture(e.pointerId);
+                          } catch {
+                            // Synthetic or uncapturable pointer
+                          }
+                          sizeTrackDragRef.current = true;
+                          updateFromClientX(e.clientX);
+                        }}
+                        onPointerMove={(e) => {
+                          if (!sizeTrackDragRef.current) return;
+                          updateFromClientX(e.clientX);
+                        }}
+                        onPointerUp={(e) => {
+                          sizeTrackDragRef.current = false;
+                          try {
+                            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                              e.currentTarget.releasePointerCapture(e.pointerId);
+                            }
+                          } catch {
+                            // Ignore release errors
+                          }
+                        }}
+                        onPointerCancel={() => {
+                          sizeTrackDragRef.current = false;
+                        }}
+                        className="relative flex h-8 min-w-0 flex-1 cursor-pointer touch-none items-center rounded-full border px-3.5 select-none"
+                        style={{
+                          backgroundColor: "var(--bg-canvas)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
+                        <div className="pointer-events-none flex w-full items-center justify-between">
+                          {Array.from({ length: 11 }, (_, idx) => {
+                            const barH = 4 + Math.round((idx / 10) * 10);
+                            return (
+                              <span
+                                key={idx}
+                                aria-hidden="true"
+                                className="w-[2px] rounded-full"
+                                style={{
+                                  height: `${barH}px`,
+                                  backgroundColor: "var(--text-secondary)",
+                                  opacity: idx / 10 <= frac ? 0.8 : 0.3,
+                                }}
+                              />
+                            );
+                          })}
+                        </div>
+
+                        <div className="pointer-events-none absolute inset-y-0 right-3.5 left-3.5">
+                          <div
+                            className="absolute top-1/2 flex h-[50px] w-8 -translate-x-1/2 -translate-y-[58%] flex-col items-center justify-between rounded-full border py-1.5 shadow-lg"
+                            style={{
+                              left: `${frac * 100}%`,
+                              backgroundColor: "var(--bg-elevated)",
+                              borderColor: "var(--accent)",
+                            }}
+                          >
+                            <span
+                              className="text-[10.5px] font-bold leading-none tabular-nums"
+                              style={{ color: "var(--text-primary)" }}
+                            >
+                              {Math.round(cur * 10) / 10}
+                            </span>
+                            <span
+                              aria-hidden="true"
+                              className="block rounded-full border border-black/15"
+                              style={{
+                                width: `${thumbDotPx}px`,
+                                height: `${thumbDotPx}px`,
+                                backgroundColor: getBrushColorCss(color),
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        aria-label="Increase size"
+                        onClick={() => applyVal(cur + (isHl ? 2 : 0.5))}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border text-base font-semibold hover:bg-[var(--surface-hover)]"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {openPopover === "pen" && (
                 <div>
@@ -4405,14 +4680,14 @@ export function PenNoteEditor({
                 </div>
               )}
 
-              {/* Straighten Lines Toggle */}
+              {/* Straighten & Shapes Toggle */}
               <div className="flex items-center justify-between pt-0.5">
-                <span className="text-[12px] font-medium">Straighten lines</span>
+                <span className="text-[12px] font-medium">Straighten &amp; shapes</span>
                 <button
                   type="button"
                   role="switch"
                   aria-checked={shapeAssistEnabled}
-                  aria-label="Straighten lines"
+                  aria-label="Straighten lines and shapes"
                   onClick={() => setShapeAssistEnabled((p) => !p)}
                   className="min-h-[32px] rounded-md border px-2.5 text-[11px] font-semibold"
                   style={{
@@ -4475,28 +4750,41 @@ export function PenNoteEditor({
                     );
                   })}
 
-                  <label
+                  <button
+                    type="button"
+                    aria-label="Custom color picker"
+                    title="Swatches & Spectrum color picker"
+                    onClick={() => {
+                      refreshPalette();
+                      const initial = cssColorToHex(
+                        isHexColor(color)
+                          ? color
+                          : paletteCacheRef.current[color] ??
+                              SKETCH_COLORS.find((c) => c.id === color)?.fallback ??
+                              "#1c1b1a"
+                      );
+                      setColorPickerInitialHex(initial);
+                      setColorPickerCoords({
+                        top: Math.max(
+                          52,
+                          Math.min(popoverCoords.top, Math.max(52, window.innerHeight - 460))
+                        ),
+                        left: Math.max(
+                          8,
+                          Math.min(popoverCoords.left, Math.max(8, window.innerWidth - 316))
+                        ),
+                      });
+                      setOpenPopover(null);
+                      setColorPickerOpen(true);
+                    }}
                     className="relative flex h-8 w-8 cursor-pointer items-center justify-center overflow-hidden rounded-full border"
-                    title="Pick custom ink color"
-                    aria-label="Pick custom ink color"
                     style={{
                       borderColor: isHexColor(color) ? "var(--accent)" : "var(--border-subtle)",
+                      boxShadow: isHexColor(color) ? "0 0 0 2px var(--accent)" : undefined,
                       background:
                         "conic-gradient(#ef4444, #f59e0b, #10b981, #3b82f6, #8b5cf6, #ef4444)",
                     }}
-                  >
-                    <input
-                      type="color"
-                      aria-label="Custom color picker"
-                      value={
-                        isHexColor(color)
-                          ? color
-                          : SKETCH_COLORS.find((c) => c.id === color)?.fallback ?? "#1c1b1a"
-                      }
-                      onChange={(e) => setColor(e.target.value.toLowerCase() as `#${string}`)}
-                      className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                    />
-                  </label>
+                  />
                 </div>
               </div>
 
@@ -4556,10 +4844,48 @@ export function PenNoteEditor({
                 className="flex items-center justify-between border-t pt-2"
                 style={{ borderColor: "var(--border-subtle)" }}
               >
+                <span className="text-[12px] font-medium">Page Zoom</span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label="Zoom out"
+                    onClick={() => stepZoomBy(0.84)}
+                    disabled={zoom <= MIN_ZOOM + 0.01}
+                    className="flex h-8 w-8 items-center justify-center rounded border text-sm font-semibold hover:bg-[var(--surface-hover)] disabled:opacity-35"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    -
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Reset zoom to 100%"
+                    onClick={resetViewportView}
+                    className="min-h-[32px] rounded border px-2 text-[11px] font-semibold tabular-nums hover:bg-[var(--surface-hover)]"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    {Math.round(zoom * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Zoom in"
+                    onClick={() => stepZoomBy(1.18)}
+                    disabled={zoom >= MAX_ZOOM - 0.05}
+                    className="flex h-8 w-8 items-center justify-center rounded border text-sm font-semibold hover:bg-[var(--surface-hover)] disabled:opacity-35"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              <div
+                className="flex items-center justify-between border-t pt-2"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
                 <div>
-                  <p className="text-[12px] font-medium">Shape Assist</p>
+                  <p className="text-[12px] font-medium">Straighten &amp; Shapes</p>
                   <p className="text-[10.5px] text-[var(--text-secondary)]">
-                    Hold still at end of stroke to snap
+                    Auto-straighten on release or hold to snap
                   </p>
                 </div>
                 <button
@@ -4644,6 +4970,26 @@ export function PenNoteEditor({
         </div>
       )}
 
+      {/* Samsung-Style Full Color Picker Popover */}
+      {colorPickerOpen && (
+        <PenColorPickerPopover
+          open
+          initialHex={colorPickerInitialHex}
+          coords={colorPickerCoords}
+          onCancel={() => setColorPickerOpen(false)}
+          onApply={(hex) => {
+            setColor(hex);
+            setColorPickerOpen(false);
+          }}
+          onStartEyedropper={() => {
+            setColorPickerOpen(false);
+            setEyedropperActive(true);
+            eyedropperActiveRef.current = true;
+            showToast("Tap anywhere on the page to pick a color");
+          }}
+        />
+      )}
+
       {/* Full-Viewport Multi-Page Palm-Rejected Pen Canvas */}
       <div
         ref={stageRef}
@@ -4715,23 +5061,75 @@ export function PenNoteEditor({
           }}
         />
 
-        {/* Zoom / Pan Reset Pill */}
-        {isTransformActive && (
-          <button
-            type="button"
+        {/* Eyedropper Mode Banner */}
+        {eyedropperActive && (
+          <div
+            role="status"
             onPointerDown={(e) => e.stopPropagation()}
             onTouchStart={(e) => e.stopPropagation()}
-            onClick={resetViewportView}
-            className="ui-press absolute right-3 bottom-3 z-30 flex min-h-[40px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold shadow-md"
+            className="surface-pop absolute top-3 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold shadow-lg"
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--accent)",
               color: "var(--text-primary)",
             }}
           >
-            <span>{Math.round(zoom * 100)}%</span>
-            <span style={{ color: "var(--accent)" }}>Reset</span>
-          </button>
+            <span>Tap anywhere on page to pick color</span>
+            <button
+              type="button"
+              onClick={() => {
+                setEyedropperActive(false);
+                eyedropperActiveRef.current = false;
+              }}
+              className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+              style={{
+                backgroundColor: "var(--surface-selected)",
+                color: "var(--accent)",
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+
+        {/* Zoom / Pan Controls Pill */}
+        {isTransformActive && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            className="ui-press absolute right-3 bottom-3 z-30 flex min-h-[40px] items-center gap-1 rounded-full border px-1.5 text-xs font-semibold shadow-md"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--accent)",
+              color: "var(--text-primary)",
+            }}
+          >
+            <button
+              type="button"
+              aria-label="Zoom out page"
+              onClick={() => stepZoomBy(0.84)}
+              className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-[var(--surface-hover)]"
+            >
+              -
+            </button>
+            <button
+              type="button"
+              aria-label="Reset page zoom"
+              onClick={resetViewportView}
+              className="flex h-8 items-center gap-1 rounded-full px-2 hover:bg-[var(--surface-hover)]"
+            >
+              <span className="tabular-nums">{Math.round(zoom * 100)}%</span>
+              <span style={{ color: "var(--accent)" }}>Reset</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Zoom in page"
+              onClick={() => stepZoomBy(1.18)}
+              className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-[var(--surface-hover)]"
+            >
+              +
+            </button>
+          </div>
         )}
 
         {/* Drop file indicator */}
@@ -4787,6 +5185,33 @@ export function PenNoteEditor({
             >
               <span>Rotate 90 deg</span>
             </button>
+
+            {(() => {
+              const activeItem = pagesState[selectedImage.pageIndex]?.images?.find(
+                (im) => im.id === selectedImage.imageId
+              );
+              const isFront = activeItem?.layer === "front";
+              return (
+                <button
+                  type="button"
+                  aria-label={isFront ? "Send image behind ink" : "Bring image in front of ink"}
+                  onClick={() =>
+                    mutateSelectedImage((im) => ({
+                      ...im,
+                      layer: im.layer === "front" ? undefined : "front",
+                    }))
+                  }
+                  className="flex min-h-[38px] items-center gap-1 rounded-lg border px-2.5 text-xs font-medium"
+                  style={{
+                    borderColor: isFront ? "var(--accent)" : "var(--border-subtle)",
+                    backgroundColor: isFront ? "var(--surface-selected)" : "transparent",
+                    color: isFront ? "var(--accent)" : "var(--text-primary)",
+                  }}
+                >
+                  <span>{isFront ? "Send backward" : "Bring to front"}</span>
+                </button>
+              );
+            })()}
 
             <button
               type="button"

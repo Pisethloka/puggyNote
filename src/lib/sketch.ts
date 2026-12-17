@@ -40,6 +40,8 @@ export interface SketchImageItem {
   h: number;
   /** Rotation in degrees (0 | 90 | 180 | 270) */
   r?: number;
+  /** Layer stacking order relative to ink strokes (default 'back') */
+  layer?: "back" | "front";
   name?: string;
 }
 
@@ -280,6 +282,7 @@ function sanitizeImageItem(raw: unknown): SketchImageItem | null {
     Number.isFinite(rawRot) && (rawRot === 90 || rawRot === 180 || rawRot === 270)
       ? rawRot
       : undefined;
+  const layer = item.layer === "front" ? "front" : undefined;
   const name =
     typeof item.name === "string" && item.name.trim()
       ? item.name.trim().slice(0, 120)
@@ -292,6 +295,7 @@ function sanitizeImageItem(raw: unknown): SketchImageItem | null {
     w,
     h,
     ...(r ? { r } : {}),
+    ...(layer ? { layer } : {}),
     ...(name ? { name } : {}),
   };
 }
@@ -820,6 +824,132 @@ export function hitTestStroke(
   return false;
 }
 
+const GRAPHITE_TILE_CACHE = new Map<string, HTMLCanvasElement>();
+
+function parseCssColorToRgb(colorStr: string): [number, number, number] {
+  const s = colorStr.trim();
+  if (s.startsWith("#") && (s.length === 7 || s.length === 4)) {
+    const hex =
+      s.length === 4
+        ? `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`
+        : s;
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
+      return [r, g, b];
+    }
+  }
+  const m = s.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
+  if (m) {
+    return [
+      Math.max(0, Math.min(255, Math.round(Number(m[1])))),
+      Math.max(0, Math.min(255, Math.round(Number(m[2])))),
+      Math.max(0, Math.min(255, Math.round(Number(m[3])))),
+    ];
+  }
+  return [28, 27, 26];
+}
+
+function getGraphitePattern(
+  ctx: CanvasRenderingContext2D,
+  resolvedColor: string
+): CanvasPattern | null {
+  if (typeof document === "undefined") return null;
+  let tile = GRAPHITE_TILE_CACHE.get(resolvedColor);
+  if (!tile) {
+    tile = document.createElement("canvas");
+    tile.width = 96;
+    tile.height = 96;
+    const tctx = tile.getContext("2d");
+    if (!tctx) return null;
+    const [r, g, b] = parseCssColorToRgb(resolvedColor);
+    const img = tctx.createImageData(96, 96);
+    const data = img.data;
+    // Deterministic 32-bit LCG for repeatable paper-tooth graphite texture
+    let seed = 0x51a9c3;
+    for (let y = 0; y < 96; y += 1) {
+      for (let x = 0; x < 96; x += 1) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        const n1 = (seed >>> 16) / 65535;
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        const n2 = (seed >>> 16) / 65535;
+        // Fine diagonal paper grain + tooth speckles
+        const ridge = 0.5 + 0.5 * Math.sin((x * 0.55 + y * 0.35) * 1.15);
+        const tooth = n1 * 0.58 + n2 * 0.27 + ridge * 0.15;
+        // Sparse pinholes give realistic chalk/graphite paper bite
+        const alphaFrac = tooth < 0.22 ? 0.14 : tooth > 0.72 ? 0.9 : 0.25 + tooth * 0.72;
+        const idx = (y * 96 + x) * 4;
+        data[idx] = r;
+        data[idx + 1] = g;
+        data[idx + 2] = b;
+        data[idx + 3] = Math.round(Math.max(0.14, Math.min(0.92, alphaFrac)) * 255);
+      }
+    }
+    tctx.putImageData(img, 0, 0);
+    if (GRAPHITE_TILE_CACHE.size >= 32) {
+      const oldest = GRAPHITE_TILE_CACHE.keys().next().value;
+      if (oldest) GRAPHITE_TILE_CACHE.delete(oldest);
+    }
+    GRAPHITE_TILE_CACHE.set(resolvedColor, tile);
+  }
+  return ctx.createPattern(tile, "repeat");
+}
+
+function strokeQuadraticPath(
+  ctx: CanvasRenderingContext2D,
+  pts: Array<[number, number, number]>
+): void {
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i += 1) {
+    const prev = pts[i - 1];
+    const cur = pts[i];
+    const midX = (prev[0] + cur[0]) / 2;
+    const midY = (prev[1] + cur[1]) / 2;
+    ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
+  }
+  const tail = pts[pts.length - 1];
+  ctx.lineTo(tail[0], tail[1]);
+  ctx.stroke();
+}
+
+function sampleSmoothCurve(
+  pts: Array<[number, number, number]>,
+  maxStep = 5
+): Array<[number, number, number]> {
+  if (pts.length <= 2) return pts;
+  const out: Array<[number, number, number]> = [pts[0]];
+  let prevMidX = pts[0][0];
+  let prevMidY = pts[0][1];
+  let prevP = pts[0][2];
+
+  for (let i = 1; i < pts.length; i += 1) {
+    const prev = pts[i - 1];
+    const cur = pts[i];
+    const isLast = i === pts.length - 1;
+    const endX = isLast ? cur[0] : (prev[0] + cur[0]) / 2;
+    const endY = isLast ? cur[1] : (prev[1] + cur[1]) / 2;
+    const endP = cur[2];
+    const chord =
+      Math.hypot(prev[0] - prevMidX, prev[1] - prevMidY) +
+      Math.hypot(endX - prev[0], endY - prev[1]);
+    const steps = Math.max(1, Math.min(18, Math.ceil(chord / maxStep)));
+    for (let s = 1; s <= steps; s += 1) {
+      const t = s / steps;
+      const mt = 1 - t;
+      const x = mt * mt * prevMidX + 2 * mt * t * prev[0] + t * t * endX;
+      const y = mt * mt * prevMidY + 2 * mt * t * prev[1] + t * t * endY;
+      const p = prevP + (endP - prevP) * t;
+      out.push([x, y, p]);
+    }
+    prevMidX = endX;
+    prevMidY = endY;
+    prevP = endP;
+  }
+  return out;
+}
+
 export function renderStrokeToCanvas(
   ctx: CanvasRenderingContext2D,
   stroke: SketchStroke,
@@ -856,18 +986,7 @@ export function renderStrokeToCanvas(
 
   if (stroke.t === "hl") {
     ctx.lineWidth = stroke.s;
-    ctx.beginPath();
-    ctx.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < pts.length; i += 1) {
-      const prev = pts[i - 1];
-      const cur = pts[i];
-      const midX = (prev[0] + cur[0]) / 2;
-      const midY = (prev[1] + cur[1]) / 2;
-      ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
-    }
-    const last = pts[pts.length - 1];
-    ctx.lineTo(last[0], last[1]);
-    ctx.stroke();
+    strokeQuadraticPath(ctx, pts);
     ctx.restore();
     return;
   }
@@ -879,108 +998,185 @@ export function renderStrokeToCanvas(
     ctx.setLineDash([Math.max(1, stroke.s * 0.25), Math.max(5, stroke.s * 2.1)]);
   }
 
-  if (brush === "brush") {
-    let prevMidX = pts[0][0];
-    let prevMidY = pts[0][1];
-    for (let i = 1; i < pts.length; i += 1) {
-      const prev = pts[i - 1];
-      const cur = pts[i];
-      const midX = (prev[0] + cur[0]) / 2;
-      const midY = (prev[1] + cur[1]) / 2;
-      const pressure = cur[2] > 0 ? cur[2] : 0.5;
-      ctx.lineWidth = Math.max(1.2, stroke.s * (0.4 + pressure * 1.45));
-      ctx.beginPath();
-      ctx.moveTo(prevMidX, prevMidY);
-      ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
-      ctx.stroke();
-      prevMidX = midX;
-      prevMidY = midY;
-    }
-    const tail = pts[pts.length - 1];
-    ctx.lineWidth = Math.max(1.2, stroke.s * 0.5);
-    ctx.beginPath();
-    ctx.moveTo(prevMidX, prevMidY);
-    ctx.lineTo(tail[0], tail[1]);
-    ctx.stroke();
-    ctx.restore();
-    return;
-  }
-
   if (brush === "pencil") {
-    let prevMidX = pts[0][0];
-    let prevMidY = pts[0][1];
-    for (let i = 1; i < pts.length; i += 1) {
-      const prev = pts[i - 1];
-      const cur = pts[i];
-      const midX = (prev[0] + cur[0]) / 2;
-      const midY = (prev[1] + cur[1]) / 2;
-      const pressure = cur[2] > 0 ? cur[2] : 0.5;
-      const w = Math.max(0.8, stroke.s * (0.55 + pressure * 0.65));
-
-      ctx.globalAlpha = Math.min(0.92, (0.36 + pressure * 0.48) * opacityScale);
-      ctx.lineWidth = w;
-      ctx.beginPath();
-      ctx.moveTo(prevMidX, prevMidY);
-      ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
-      ctx.stroke();
-
-      // Subtle graphite grain parallel pass
-      ctx.globalAlpha = Math.min(0.45, (0.14 + pressure * 0.2) * opacityScale);
-      ctx.lineWidth = Math.max(0.6, w * 0.65);
-      const jitter = ((i % 3) - 1) * 0.55;
-      ctx.beginPath();
-      ctx.moveTo(prevMidX + jitter, prevMidY - jitter);
-      ctx.quadraticCurveTo(prev[0] - jitter, prev[1] + jitter, midX + jitter, midY);
-      ctx.stroke();
-
-      prevMidX = midX;
-      prevMidY = midY;
+    let sumP = 0;
+    for (const pt of pts) sumP += pt[2] > 0 ? pt[2] : 0.5;
+    const avgP = sumP / pts.length;
+    const baseW = Math.max(1.2, stroke.s * (0.82 + avgP * 0.42));
+    const grain = getGraphitePattern(ctx, resolvedColor);
+    if (grain) {
+      ctx.strokeStyle = grain;
     }
+    ctx.globalAlpha = 0.88 * opacityScale;
+    ctx.lineWidth = baseW;
+    strokeQuadraticPath(ctx, pts);
+
+    ctx.globalAlpha = 0.28 * opacityScale;
+    ctx.lineWidth = Math.max(0.8, baseW * 0.56);
+    strokeQuadraticPath(ctx, pts);
     ctx.restore();
     return;
   }
 
   if (brush === "fountain") {
-    let prevMidX = pts[0][0];
-    let prevMidY = pts[0][1];
-    for (let i = 1; i < pts.length; i += 1) {
-      const prev = pts[i - 1];
-      const cur = pts[i];
-      const midX = (prev[0] + cur[0]) / 2;
-      const midY = (prev[1] + cur[1]) / 2;
-      const dx = cur[0] - prev[0];
-      const dy = cur[1] - prev[1];
-      const angle = Math.atan2(dy, dx);
-      const nibFactor = 0.45 + 0.55 * Math.abs(Math.sin(angle - Math.PI / 4));
-      const pressure = cur[2] > 0 ? cur[2] : 0.5;
-      ctx.lineWidth = Math.max(0.85, stroke.s * (0.45 + pressure * 1.15) * nibFactor);
-      ctx.beginPath();
-      ctx.moveTo(prevMidX, prevMidY);
-      ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
-      ctx.stroke();
-      prevMidX = midX;
-      prevMidY = midY;
+    if (stroke.ls) {
+      let prevMidX = pts[0][0];
+      let prevMidY = pts[0][1];
+      for (let i = 1; i < pts.length; i += 1) {
+        const prev = pts[i - 1];
+        const cur = pts[i];
+        const midX = (prev[0] + cur[0]) / 2;
+        const midY = (prev[1] + cur[1]) / 2;
+        const angle = Math.atan2(cur[1] - prev[1], cur[0] - prev[0]);
+        const nibFactor = 0.25 + 0.95 * Math.abs(Math.sin(angle - Math.PI / 4));
+        const pressure = cur[2] > 0 ? cur[2] : 0.5;
+        ctx.lineWidth = Math.max(0.6, stroke.s * (0.7 + pressure * 0.7) * nibFactor);
+        ctx.beginPath();
+        ctx.moveTo(prevMidX, prevMidY);
+        ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
+        ctx.stroke();
+        prevMidX = midX;
+        prevMidY = midY;
+      }
+      ctx.restore();
+      return;
     }
-    const tail = pts[pts.length - 1];
-    ctx.lineWidth = Math.max(0.85, stroke.s * 0.55);
+
+    // 45-degree oblique chisel nib swept along smooth quadratic samples
+    const dense = sampleSmoothCurve(pts, 4);
+    const cosN = Math.SQRT1_2;
+    const sinN = -Math.SQRT1_2;
+    const perpX = -sinN;
+    const perpY = cosN;
+    ctx.globalAlpha = 0.96 * opacityScale;
+    for (let i = 1; i < dense.length; i += 1) {
+      const a = dense[i - 1];
+      const b = dense[i];
+      const pr = ((a[2] > 0 ? a[2] : 0.5) + (b[2] > 0 ? b[2] : 0.5)) * 0.5;
+      const hw = Math.max(1.2, stroke.s * (0.85 + pr * 0.65) * 0.5);
+      const ht = Math.max(0.55, stroke.s * 0.18 * 0.5);
+      const dxN = cosN * hw;
+      const dyN = sinN * hw;
+      const dxT = perpX * ht;
+      const dyT = perpY * ht;
+
+      ctx.beginPath();
+      ctx.moveTo(a[0] - dxN - dxT, a[1] - dyN - dyT);
+      ctx.lineTo(a[0] + dxN + dxT, a[1] + dyN + dyT);
+      ctx.lineTo(b[0] + dxN + dxT, b[1] + dyN + dyT);
+      ctx.lineTo(b[0] - dxN - dxT, b[1] - dyN - dyT);
+      ctx.closePath();
+      ctx.fill();
+
+      // Seal oblique nib join corners with rotated nib cap
+      ctx.beginPath();
+      ctx.ellipse(b[0], b[1], hw, Math.max(0.55, ht * 1.15), -Math.PI / 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (brush === "brush") {
+    const dense = sampleSmoothCurve(pts, 4.5);
+    const n = dense.length;
+    if (stroke.ls || n < 3) {
+      let prevMidX = pts[0][0];
+      let prevMidY = pts[0][1];
+      for (let i = 1; i < pts.length; i += 1) {
+        const prev = pts[i - 1];
+        const cur = pts[i];
+        const midX = (prev[0] + cur[0]) / 2;
+        const midY = (prev[1] + cur[1]) / 2;
+        const d = Math.hypot(cur[0] - prev[0], cur[1] - prev[1]);
+        const velFactor = Math.max(0.52, Math.min(1.2, 1.12 - d / 44));
+        const pressure = cur[2] > 0 ? cur[2] : 0.5;
+        const tFrac = i / Math.max(1, pts.length - 1);
+        const taper =
+          tFrac < 0.12 ? 0.35 + (tFrac / 0.12) * 0.65 : tFrac > 0.82 ? 0.25 + ((1 - tFrac) / 0.18) * 0.75 : 1;
+        ctx.lineWidth = Math.max(1, stroke.s * (0.35 + pressure * 1.6) * velFactor * taper);
+        ctx.beginPath();
+        ctx.moveTo(prevMidX, prevMidY);
+        ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
+        ctx.stroke();
+        prevMidX = midX;
+        prevMidY = midY;
+      }
+      ctx.restore();
+      return;
+    }
+
+    // Unified painterly brush ribbon with entry/exit taper & velocity modulation
+    const leftPts: Array<[number, number]> = [];
+    const rightPts: Array<[number, number]> = [];
+    let smoothSpeed = 4;
+
+    for (let i = 0; i < n; i += 1) {
+      const prev = dense[Math.max(0, i - 1)];
+      const cur = dense[i];
+      const next = dense[Math.min(n - 1, i + 1)];
+      const tx = next[0] - prev[0];
+      const ty = next[1] - prev[1];
+      const tLen = Math.hypot(tx, ty) || 1;
+      const nx = -ty / tLen;
+      const ny = tx / tLen;
+
+      if (i > 0) {
+        const segD = Math.hypot(cur[0] - prev[0], cur[1] - prev[1]);
+        smoothSpeed = smoothSpeed * 0.72 + segD * 0.28;
+      }
+      const speedMod = Math.max(0.54, Math.min(1.18, 1.12 - smoothSpeed / 26));
+      const pressure = cur[2] > 0 ? cur[2] : 0.5;
+      const frac = i / (n - 1);
+      const entryTaper = frac < 0.12 ? 0.32 + (frac / 0.12) * 0.68 : 1;
+      const exitTaper = frac > 0.82 ? 0.22 + ((1 - frac) / 0.18) * 0.78 : 1;
+      const radius = Math.max(
+        0.7,
+        stroke.s * (0.28 + pressure * 1.67) * speedMod * entryTaper * exitTaper * 0.5
+      );
+      leftPts.push([cur[0] + nx * radius, cur[1] + ny * radius]);
+      rightPts.push([cur[0] - nx * radius, cur[1] - ny * radius]);
+    }
+
     ctx.beginPath();
-    ctx.moveTo(prevMidX, prevMidY);
-    ctx.lineTo(tail[0], tail[1]);
+    ctx.moveTo(leftPts[0][0], leftPts[0][1]);
+    for (let i = 1; i < n; i += 1) {
+      ctx.lineTo(leftPts[i][0], leftPts[i][1]);
+    }
+    const endPt = dense[n - 1];
+    ctx.lineTo(endPt[0], endPt[1]);
+    for (let i = n - 1; i >= 0; i -= 1) {
+      ctx.lineTo(rightPts[i][0], rightPts[i][1]);
+    }
+    const startPt = dense[0];
+    ctx.quadraticCurveTo(
+      startPt[0] - (dense[1][0] - startPt[0]) * 0.15,
+      startPt[1] - (dense[1][1] - startPt[1]) * 0.15,
+      leftPts[0][0],
+      leftPts[0][1]
+    );
+    ctx.closePath();
+
+    ctx.globalAlpha = 0.94 * opacityScale;
+    ctx.fill();
+    ctx.globalAlpha = 0.22 * opacityScale;
+    ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.restore();
     return;
   }
 
-  // Ballpoint: crisp variable-pressure quadratic midpoints
+  // Ballpoint: crisp, clean, uniform ink line
   let prevMidX = pts[0][0];
   let prevMidY = pts[0][1];
+  ctx.globalAlpha = 0.96 * opacityScale;
   for (let i = 1; i < pts.length; i += 1) {
     const prev = pts[i - 1];
     const cur = pts[i];
     const midX = (prev[0] + cur[0]) / 2;
     const midY = (prev[1] + cur[1]) / 2;
     const pressure = cur[2] > 0 ? cur[2] : 0.5;
-    ctx.lineWidth = Math.max(0.9, stroke.s * (0.55 + pressure * 0.85));
+    ctx.lineWidth = Math.max(1, stroke.s * (0.9 + pressure * 0.22));
     ctx.beginPath();
     ctx.moveTo(prevMidX, prevMidY);
     ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
@@ -989,7 +1185,7 @@ export function renderStrokeToCanvas(
     prevMidY = midY;
   }
   const tail = pts[pts.length - 1];
-  ctx.lineWidth = Math.max(0.9, stroke.s * (0.55 + (tail[2] > 0 ? tail[2] : 0.5) * 0.85));
+  ctx.lineWidth = Math.max(1, stroke.s * (0.9 + (tail[2] > 0 ? tail[2] : 0.5) * 0.22));
   ctx.beginPath();
   ctx.moveTo(prevMidX, prevMidY);
   ctx.lineTo(tail[0], tail[1]);
@@ -998,7 +1194,7 @@ export function renderStrokeToCanvas(
 }
 
 /**
- * Draws only newly added points [fromIndex..end] for opaque pen strokes
+ * Draws only newly added points [fromIndex..end] for uniform ballpoint pen strokes
  * in O(1) time during active stylus movement without clearing the live layer.
  */
 export function renderStrokeSegment(
@@ -1008,7 +1204,14 @@ export function renderStrokeSegment(
   resolvedColor: string
 ): void {
   const pts = stroke.p;
-  if (pts.length === 0 || stroke.t === "hl" || stroke.ls) return;
+  if (
+    pts.length === 0 ||
+    stroke.t === "hl" ||
+    stroke.ls ||
+    (stroke.b && stroke.b !== "ballpoint")
+  ) {
+    return;
+  }
   const start = Math.max(1, fromIndex);
   if (start >= pts.length) return;
 
@@ -1016,7 +1219,7 @@ export function renderStrokeSegment(
   ctx.strokeStyle = resolvedColor;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  const brush = stroke.b ?? "ballpoint";
+  ctx.globalAlpha = 0.96;
 
   for (let i = start; i < pts.length; i += 1) {
     const prev = pts[i - 1];
@@ -1032,38 +1235,11 @@ export function renderStrokeSegment(
     const midX = (prev[0] + cur[0]) / 2;
     const midY = (prev[1] + cur[1]) / 2;
 
-    if (brush === "pencil") {
-      const w = Math.max(0.8, stroke.s * (0.55 + pressure * 0.65));
-      ctx.globalAlpha = Math.min(0.92, 0.36 + pressure * 0.48);
-      ctx.lineWidth = w;
-      ctx.beginPath();
-      ctx.moveTo(p0x, p0y);
-      ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
-      ctx.stroke();
-    } else if (brush === "brush") {
-      ctx.globalAlpha = 1;
-      ctx.lineWidth = Math.max(1.2, stroke.s * (0.4 + pressure * 1.45));
-      ctx.beginPath();
-      ctx.moveTo(p0x, p0y);
-      ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
-      ctx.stroke();
-    } else if (brush === "fountain") {
-      const angle = Math.atan2(cur[1] - prev[1], cur[0] - prev[0]);
-      const nibFactor = 0.45 + 0.55 * Math.abs(Math.sin(angle - Math.PI / 4));
-      ctx.globalAlpha = 1;
-      ctx.lineWidth = Math.max(0.85, stroke.s * (0.45 + pressure * 1.15) * nibFactor);
-      ctx.beginPath();
-      ctx.moveTo(p0x, p0y);
-      ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
-      ctx.stroke();
-    } else {
-      ctx.globalAlpha = 1;
-      ctx.lineWidth = Math.max(0.9, stroke.s * (0.55 + pressure * 0.85));
-      ctx.beginPath();
-      ctx.moveTo(p0x, p0y);
-      ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
-      ctx.stroke();
-    }
+    ctx.lineWidth = Math.max(1, stroke.s * (0.9 + pressure * 0.22));
+    ctx.beginPath();
+    ctx.moveTo(p0x, p0y);
+    ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
+    ctx.stroke();
   }
   ctx.restore();
 }
