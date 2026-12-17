@@ -184,6 +184,18 @@ export function NotesWorkspace() {
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
   const [openTabIds, setOpenTabIds] = useState<string[]>([]);
+  const [inMultiWindow, setInMultiWindow] = useState<boolean>(() =>
+    typeof window !== "undefined"
+      ? Boolean(
+          (
+            window as unknown as {
+              PuggyAndroid?: { isInMultiWindow?: () => boolean };
+            }
+          ).PuggyAndroid?.isInMultiWindow?.()
+        )
+      : false
+  );
+  const [splitFocusOverride, setSplitFocusOverride] = useState<boolean | null>(null);
   const [selectedItems, setSelectedItems] = useState<SelectionEntry[]>([]);
   const [anchorKey, setAnchorKey] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -197,6 +209,16 @@ export function NotesWorkspace() {
   const [entranceActive, setEntranceActive] = useState(true);
   const handleEntranceComplete = useCallback(() => {
     setEntranceActive(false);
+  }, []);
+
+  useEffect(() => {
+    const onMultiWindow = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ active?: boolean }>).detail;
+      setInMultiWindow(Boolean(detail?.active));
+      setSplitFocusOverride(null);
+    };
+    window.addEventListener("puggy:multiwindow", onMultiWindow);
+    return () => window.removeEventListener("puggy:multiwindow", onMultiWindow);
   }, []);
 
   useEffect(() => {
@@ -473,6 +495,7 @@ export function NotesWorkspace() {
     [activeNoteId, notes]
   );
   const activeIsPenNote = Boolean(activeNote && isPenNoteContent(activeNote.content));
+  const splitFocusActive = splitFocusOverride ?? inMultiWindow;
 
   const openTabNotes = useMemo(() => {
     const noteMap = new Map(notes.map((n) => [n.id, n]));
@@ -3376,7 +3399,7 @@ export function NotesWorkspace() {
         >
           {activeNote ? (
             <>
-              {openTabNotes.length > 0 && (
+              {openTabNotes.length > 0 && !(activeIsPenNote && splitFocusActive) && (
                 <div
                   role="tablist"
                   aria-label="Open notes"
@@ -3491,6 +3514,10 @@ export function NotesWorkspace() {
                     note={activeNote}
                     allNotes={notes}
                     folders={folders}
+                    compactFocusMode={splitFocusActive}
+                    onToggleCompactFocus={() =>
+                      setSplitFocusOverride((prev) => !(prev ?? inMultiWindow))
+                    }
                   onNoteLockAction={handleNoteLockAction}
                   onBack={() => {
                     setActiveNoteId(null);

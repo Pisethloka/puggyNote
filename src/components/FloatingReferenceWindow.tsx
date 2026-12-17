@@ -26,6 +26,22 @@ interface FloatingReferenceWindowProps {
 
 const OPACITY_STEPS = [1, 0.85, 0.65] as const;
 
+const FLOATING_WEB_PRESETS = [
+  { label: "Telegram Web", url: "https://web.telegram.org/k/" },
+  { label: "YouTube", url: "https://m.youtube.com" },
+  { label: "Wikipedia", url: "https://en.wikipedia.org" },
+] as const;
+
+interface AndroidFloatBridge {
+  hasNativeFloatingBrowser?: () => boolean;
+  openFloatingBrowser?: (url: string) => void;
+}
+
+function getAndroidFloatBridge(): AndroidFloatBridge | null {
+  if (typeof window === "undefined") return null;
+  return (window as unknown as { PuggyAndroid?: AndroidFloatBridge }).PuggyAndroid ?? null;
+}
+
 export function FloatingReferenceWindow({
   open,
   allNotes,
@@ -138,6 +154,23 @@ export function FloatingReferenceWindow({
     } catch {
       return null;
     }
+  };
+
+  const launchWebUrl = (raw: string) => {
+    const safe = sanitizeWebUrl(raw);
+    if (!safe) return;
+    setWebUrlInput(safe);
+    const bridge = getAndroidFloatBridge();
+    if (bridge?.hasNativeFloatingBrowser?.() && bridge.openFloatingBrowser) {
+      bridge.openFloatingBrowser(safe);
+      onClose();
+      return;
+    }
+    if (localMedia) {
+      URL.revokeObjectURL(localMedia.url);
+      setLocalMedia(null);
+    }
+    setWebUrlActive(safe);
   };
 
   const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -443,60 +476,81 @@ export function FloatingReferenceWindow({
       </div>
 
       {webMode && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const safe = sanitizeWebUrl(webUrlInput);
-            if (!safe) return;
-            if (localMedia) {
-              URL.revokeObjectURL(localMedia.url);
-              setLocalMedia(null);
-            }
-            setWebUrlActive(safe);
-          }}
-          className="flex shrink-0 items-center gap-1.5 border-b px-2 py-1.5"
+        <div
+          className="flex shrink-0 flex-col gap-1.5 border-b px-2 py-1.5"
           style={{
             borderColor: "var(--border-subtle)",
             backgroundColor: "var(--bg-chrome)",
           }}
         >
-          <input
-            type="url"
-            value={webUrlInput}
-            onChange={(e) => setWebUrlInput(e.target.value)}
-            placeholder="https://example.com/study-guide"
-            aria-label="Floating web page URL"
-            className="h-8 min-w-0 flex-1 rounded-md border px-2 text-xs outline-none"
-            style={{
-              backgroundColor: "var(--bg-canvas)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-primary)",
+          <div className="flex flex-wrap items-center gap-1">
+            {FLOATING_WEB_PRESETS.map((preset) => (
+              <button
+                key={preset.url}
+                type="button"
+                onClick={() => launchWebUrl(preset.url)}
+                className="h-7 rounded-md border px-2 text-[11px] font-medium hover:bg-[var(--surface-hover)]"
+                style={{
+                  borderColor:
+                    webUrlActive === preset.url ? "var(--accent)" : "var(--border-subtle)",
+                  backgroundColor:
+                    webUrlActive === preset.url ? "var(--surface-selected)" : "var(--bg-canvas)",
+                  color:
+                    webUrlActive === preset.url ? "var(--accent)" : "var(--text-primary)",
+                }}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              launchWebUrl(webUrlInput);
             }}
-          />
-          <button
-            type="submit"
-            className="h-8 shrink-0 rounded-md border px-2.5 text-xs font-semibold hover:bg-[var(--surface-hover)]"
-            style={{
-              borderColor: "var(--accent)",
-              color: "var(--accent)",
-            }}
+            className="flex items-center gap-1.5"
           >
-            Load
-          </button>
-          {webUrlActive && (
-            <button
-              type="button"
-              onClick={() => {
-                setWebUrlActive(null);
-                setWebMode(false);
+            <input
+              type="url"
+              value={webUrlInput}
+              onChange={(e) => setWebUrlInput(e.target.value)}
+              placeholder="https://web.telegram.org/k/"
+              aria-label="Floating web page URL"
+              className="h-8 min-w-0 flex-1 rounded-md border px-2 text-xs outline-none"
+              style={{
+                backgroundColor: "var(--bg-canvas)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
               }}
-              className="h-8 shrink-0 rounded-md border px-2 text-xs hover:bg-[var(--surface-hover)]"
-              style={{ borderColor: "var(--border-subtle)" }}
+            />
+            <button
+              type="submit"
+              className="h-8 shrink-0 rounded-md border px-2.5 text-xs font-semibold hover:bg-[var(--surface-hover)]"
+              style={{
+                borderColor: "var(--accent)",
+                color: "var(--accent)",
+              }}
             >
-              Note
+              Load
             </button>
-          )}
-        </form>
+            {webUrlActive && (
+              <button
+                type="button"
+                onClick={() => {
+                  setWebUrlActive(null);
+                  setWebMode(false);
+                }}
+                className="h-8 shrink-0 rounded-md border px-2 text-xs hover:bg-[var(--surface-hover)]"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                Note
+              </button>
+            )}
+          </form>
+          <p className="text-[10.5px]" style={{ color: "var(--text-secondary)" }}>
+            Pins Telegram Web, YouTube, or study links on top while writing.
+          </p>
+        </div>
       )}
 
       {/* Scrollable content preview */}

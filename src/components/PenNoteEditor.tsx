@@ -95,6 +95,8 @@ interface PenNoteEditorProps {
   note: NoteItem;
   allNotes?: NoteItem[];
   folders: FolderItem[];
+  compactFocusMode?: boolean;
+  onToggleCompactFocus?: () => void;
   onNoteLockAction: (
     note: NoteItem,
     action: "set" | "unlock" | "lock-now" | "change" | "remove"
@@ -180,6 +182,8 @@ export function PenNoteEditor({
   note,
   allNotes = [],
   folders,
+  compactFocusMode = false,
+  onToggleCompactFocus,
   onNoteLockAction,
   onBack,
   onSaveNote,
@@ -2836,13 +2840,17 @@ export function PenNoteEditor({
     >
       {/* Compact Pen Note Header */}
       <header
-        className="relative z-40 flex min-h-[52px] shrink-0 items-center gap-1.5 border-b px-2 py-1 sm:gap-2 sm:px-4"
+        className={`relative z-40 flex shrink-0 items-center border-b ${
+          compactFocusMode
+            ? "min-h-[44px] gap-1 px-1.5 py-0.5"
+            : "min-h-[52px] gap-1.5 px-2 py-1 sm:gap-2 sm:px-4"
+        }`}
         style={{
           borderColor: "var(--border-subtle)",
           backgroundColor: "var(--bg-chrome)",
         }}
       >
-        {sidebarToggle}
+        {!compactFocusMode && sidebarToggle}
 
         <button
           type="button"
@@ -2851,15 +2859,19 @@ export function PenNoteEditor({
             void flushSave().then(() => onBack());
           }}
           aria-label="Back to workspace"
-          className="ui-press ui-ripple-host flex h-11 shrink-0 items-center gap-1 rounded-md border px-2.5 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+          className={`ui-press ui-ripple-host flex shrink-0 items-center gap-1 rounded-md border text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] ${
+            compactFocusMode ? "h-10 w-10 justify-center px-0" : "h-11 px-2.5"
+          }`}
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <ArrowLeftGlyph size={15} />
-          <span className="hidden sm:inline">Back</span>
+          {!compactFocusMode && <span className="hidden sm:inline">Back</span>}
         </button>
 
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <StylusPenGlyph size={15} className="hidden shrink-0 text-[var(--accent)] sm:inline" />
+          {!compactFocusMode && (
+            <StylusPenGlyph size={15} className="hidden shrink-0 text-[var(--accent)] sm:inline" />
+          )}
           <label htmlFor="pen-note-title" className="sr-only">
             Pen note title
           </label>
@@ -2884,19 +2896,21 @@ export function PenNoteEditor({
           />
         </div>
 
-        <span
-          className="hidden shrink-0 text-[12px] text-[var(--text-secondary)] sm:inline"
-          aria-live="polite"
-          title={saveError ?? undefined}
-        >
-          {saveState === "saving"
-            ? "Saving..."
-            : saveState === "unsaved"
-              ? "Unsaved"
-              : saveState === "error"
-                ? "Save failed"
-                : "Saved"}
-        </span>
+        {!compactFocusMode && (
+          <span
+            className="hidden shrink-0 text-[12px] text-[var(--text-secondary)] sm:inline"
+            aria-live="polite"
+            title={saveError ?? undefined}
+          >
+            {saveState === "saving"
+              ? "Saving..."
+              : saveState === "unsaved"
+                ? "Unsaved"
+                : saveState === "error"
+                  ? "Save failed"
+                  : "Saved"}
+          </span>
+        )}
 
         <button
           type="button"
@@ -2909,7 +2923,9 @@ export function PenNoteEditor({
             setNoteMenuOpen(false);
             setFloatingRefOpen((prev) => !prev);
           }}
-          className="ui-press ui-ripple-host flex h-11 w-11 shrink-0 items-center justify-center gap-1.5 rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)] md:w-auto md:px-2.5"
+          className={`ui-press ui-ripple-host flex shrink-0 items-center justify-center gap-1.5 rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)] ${
+            compactFocusMode ? "h-10 w-10" : "h-11 w-11 md:w-auto md:px-2.5"
+          }`}
           style={{
             borderColor: floatingRefOpen ? "var(--accent)" : "var(--border-subtle)",
             backgroundColor: floatingRefOpen ? "var(--surface-selected)" : undefined,
@@ -2919,7 +2935,7 @@ export function PenNoteEditor({
             size={16}
             className={floatingRefOpen ? "text-[var(--accent)]" : "text-[var(--text-primary)]"}
           />
-          <span className="hidden text-[12px] font-medium md:inline">Float</span>
+          {!compactFocusMode && <span className="hidden text-[12px] font-medium md:inline">Float</span>}
         </button>
 
         <button
@@ -3164,6 +3180,29 @@ export function PenNoteEditor({
                   </div>
                 )}
 
+                {onToggleCompactFocus && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setNoteMenuOpen(false);
+                      onToggleCompactFocus();
+                    }}
+                    className="ui-press flex min-h-[42px] w-full items-center justify-between gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <SlidersGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                      <span>Split Focus Mode</span>
+                    </span>
+                    <span
+                      className="text-[11px] font-semibold"
+                      style={{ color: compactFocusMode ? "var(--accent)" : "var(--text-secondary)" }}
+                    >
+                      {compactFocusMode ? "On" : "Off"}
+                    </span>
+                  </button>
+                )}
+
                 <div
                   className="mt-1 border-t pt-1"
                   style={{ borderColor: "var(--border-subtle)" }}
@@ -3192,7 +3231,9 @@ export function PenNoteEditor({
       <div
         role="toolbar"
         aria-label="Pen tools"
-        className="no-scrollbar relative z-30 flex h-12 shrink-0 flex-nowrap items-center gap-1 overflow-x-auto border-b px-2 sm:px-3"
+        className={`no-scrollbar relative z-30 flex shrink-0 flex-nowrap items-center gap-1 overflow-x-auto border-b ${
+          compactFocusMode ? "h-10 px-1.5" : "h-12 px-2 sm:px-3"
+        }`}
         style={{
           backgroundColor: "var(--bg-chrome)",
           borderColor: "var(--border-subtle)",

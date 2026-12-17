@@ -3,23 +3,54 @@ package com.puggynote.desktop
 import android.annotation.SuppressLint
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 class MainActivity : TauriActivity() {
   override val handleBackNavigation: Boolean = false
   private var activeWebView: WebView? = null
+
+  private var floatingOverlayContainer: FrameLayout? = null
+  private var floatingPillContainer: LinearLayout? = null
+  private var floatingWebView: WebView? = null
+  private var floatingUrlEdit: EditText? = null
+  private var floatingPinBtn: Button? = null
+  private var floatingOpacityBtn: Button? = null
+  private var floatingResizeLeftHandle: View? = null
+  private var floatingResizeRightHandle: View? = null
+  private var floatingPinLocked: Boolean = false
+  private var floatingOpacityStep: Int = 0
+  private var floatingIsOpen: Boolean = false
+  private var floatingIsMinimized: Boolean = false
 
   @Volatile
   private var lastStylusTimeMs: Long = 0L
@@ -137,6 +168,557 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun isInMultiWindow(): Boolean =
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInMultiWindowMode
+
+    @JavascriptInterface
+    fun hasNativeFloatingBrowser(): Boolean = true
+
+    @JavascriptInterface
+    fun isFloatingBrowserOpen(): Boolean = floatingIsOpen
+
+    @JavascriptInterface
+    fun openFloatingBrowser(rawUrl: String) {
+      val safeUrl = sanitizeHttpUrl(rawUrl) ?: return
+      runOnUiThread {
+        openNativeFloatingBrowser(safeUrl)
+      }
+    }
+
+    @JavascriptInterface
+    fun closeFloatingBrowser() {
+      runOnUiThread {
+        closeNativeFloatingBrowser()
+      }
+    }
+  }
+
+  private fun dp(value: Int): Int =
+    (value * resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
+
+  private fun sanitizeHttpUrl(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"
+    return try {
+      val uri = Uri.parse(withScheme)
+      val scheme = uri.scheme?.lowercase()
+      if (scheme == "http" || scheme == "https") uri.toString() else null
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  private fun notifyMultiWindowChanged(active: Boolean) {
+    activeWebView?.post {
+      activeWebView?.evaluateJavascript(
+        "window.dispatchEvent(new CustomEvent('puggy:multiwindow',{detail:{active:$active}}));",
+        null
+      )
+    }
+  }
+
+  private fun makeRoundedCard(bgColor: Int, strokeColor: Int, radiusDp: Int): GradientDrawable =
+    GradientDrawable().apply {
+      setColor(bgColor)
+      setStroke(dp(1), strokeColor)
+      cornerRadius = dp(radiusDp).toFloat()
+    }
+
+  private fun makeHeaderBtn(label: String, bgHex: String = "#302D35", textHex: String = "#F4EFF2"): Button =
+    Button(this).apply {
+      text = label
+      isAllCaps = false
+      setTextColor(Color.parseColor(textHex))
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+      setPadding(dp(8), 0, dp(8), 0)
+      minWidth = 0
+      minimumWidth = 0
+      minHeight = 0
+      minimumHeight = 0
+      background = makeRoundedCard(Color.parseColor(bgHex), Color.parseColor("#4A4452"), 7)
+    }
+
+  private fun updateFloatingPinUi() {
+    floatingPinBtn?.apply {
+      text = if (floatingPinLocked) "Pinned" else "Pin"
+      setTextColor(
+        Color.parseColor(if (floatingPinLocked) "#1E1D21" else "#F4EFF2")
+      )
+      background = makeRoundedCard(
+        Color.parseColor(if (floatingPinLocked) "#E18D9F" else "#302D35"),
+        Color.parseColor(if (floatingPinLocked) "#E18D9F" else "#4A4452"),
+        7
+      )
+    }
+    val vis = if (floatingPinLocked) View.GONE else View.VISIBLE
+    floatingResizeLeftHandle?.visibility = vis
+    floatingResizeRightHandle?.visibility = vis
+  }
+
+  private fun applyFloatingOpacity() {
+    val alphas = floatArrayOf(1.0f, 0.85f, 0.68f)
+    val a = alphas[floatingOpacityStep % alphas.size]
+    floatingOverlayContainer?.alpha = a
+    floatingPillContainer?.alpha = a
+    floatingOpacityBtn?.text = "${(a * 100).roundToInt()}%"
+  }
+
+  private fun clampFloatingViewsToParent(parent: FrameLayout) {
+    val pw = parent.width
+    val ph = parent.height
+    if (pw <= 0 || ph <= 0) return
+    val m = dp(8)
+    floatingOverlayContainer?.let { panel ->
+      val lp = panel.layoutParams as? FrameLayout.LayoutParams
+      if (lp != null) {
+        val w = lp.width.coerceIn(dp(240), (pw - m * 2).coerceAtLeast(dp(240)))
+        val h = lp.height.coerceIn(dp(200), (ph - m * 2).coerceAtLeast(dp(200)))
+        val left = lp.leftMargin.coerceIn(m, (pw - w - m).coerceAtLeast(m))
+        val top = lp.topMargin.coerceIn(dp(44), (ph - h - m).coerceAtLeast(dp(44)))
+        if (lp.width != w || lp.height != h || lp.leftMargin != left || lp.topMargin != top) {
+          lp.width = w
+          lp.height = h
+          lp.leftMargin = left
+          lp.topMargin = top
+          panel.layoutParams = lp
+        }
+      }
+    }
+    floatingPillContainer?.let { pill ->
+      val lp = pill.layoutParams as? FrameLayout.LayoutParams
+      if (lp != null) {
+        val w = pill.measuredWidth.coerceAtLeast(dp(150))
+        val h = pill.measuredHeight.coerceAtLeast(dp(44))
+        val left = lp.leftMargin.coerceIn(m, (pw - w - m).coerceAtLeast(m))
+        val top = lp.topMargin.coerceIn(dp(44), (ph - h - m).coerceAtLeast(dp(44)))
+        if (lp.leftMargin != left || lp.topMargin != top) {
+          lp.leftMargin = left
+          lp.topMargin = top
+          pill.layoutParams = lp
+        }
+      }
+    }
+  }
+
+  @SuppressLint("ClickableViewAccessibility", "SetJavaScriptEnabled")
+  private fun ensureFloatingOverlay(): FrameLayout? {
+    val root = findViewById<ViewGroup>(android.R.id.content) as? FrameLayout ?: return null
+    floatingOverlayContainer?.let { return it }
+
+    val parentW = root.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+    val parentH = root.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+    val defaultW = minOf(dp(420), (parentW * 0.48f).roundToInt()).coerceAtLeast(dp(280))
+    val defaultH = minOf(dp(520), (parentH * 0.62f).roundToInt()).coerceAtLeast(dp(300))
+    val startLeft = (parentW - defaultW - dp(12)).coerceAtLeast(dp(8))
+    val startTop = dp(60)
+
+    val panel = FrameLayout(this).apply {
+      background = makeRoundedCard(Color.parseColor("#1E1D21"), Color.parseColor("#3E3845"), 16)
+      elevation = dp(20).toFloat()
+      clipToOutline = true
+      isClickable = true
+      visibility = View.GONE
+    }
+    val panelLp = FrameLayout.LayoutParams(defaultW, defaultH).apply {
+      gravity = Gravity.TOP or Gravity.START
+      leftMargin = startLeft
+      topMargin = startTop
+    }
+
+    val col = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      layoutParams = FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT,
+        FrameLayout.LayoutParams.MATCH_PARENT
+      )
+    }
+
+    // Header row (draggable)
+    val header = LinearLayout(this).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+      setBackgroundColor(Color.parseColor("#27252B"))
+      setPadding(dp(8), dp(4), dp(8), dp(4))
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        dp(44)
+      )
+    }
+
+    val titleBadge = TextView(this).apply {
+      text = "Float"
+      setTextColor(Color.parseColor("#E18D9F"))
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+      setPadding(dp(2), 0, dp(6), 0)
+    }
+
+    val btnBack = makeHeaderBtn("<").apply {
+      contentDescription = "Floating browser back"
+      setOnClickListener {
+        floatingWebView?.let { if (it.canGoBack()) it.goBack() }
+      }
+    }
+    val btnReload = makeHeaderBtn("R").apply {
+      contentDescription = "Reload floating browser"
+      setOnClickListener { floatingWebView?.reload() }
+    }
+    val btnPin = makeHeaderBtn("Pin").apply {
+      contentDescription = "Pin floating window position"
+      setOnClickListener {
+        floatingPinLocked = !floatingPinLocked
+        updateFloatingPinUi()
+      }
+    }
+    floatingPinBtn = btnPin
+
+    val btnOpacity = makeHeaderBtn("100%").apply {
+      contentDescription = "Cycle floating window opacity"
+      setOnClickListener {
+        floatingOpacityStep = (floatingOpacityStep + 1) % 3
+        applyFloatingOpacity()
+      }
+    }
+    floatingOpacityBtn = btnOpacity
+
+    val btnMin = makeHeaderBtn("_").apply {
+      contentDescription = "Minimize floating browser to pill"
+      setOnClickListener {
+        floatingIsMinimized = true
+        floatingOverlayContainer?.visibility = View.GONE
+        floatingPillContainer?.visibility = View.VISIBLE
+      }
+    }
+    val btnClose = makeHeaderBtn("X", "#3A272D", "#F4B8C4").apply {
+      contentDescription = "Close floating browser"
+      setOnClickListener { closeNativeFloatingBrowser() }
+    }
+
+    val headerSpacer = View(this).apply {
+      layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+    }
+    val gap = { LinearLayout.LayoutParams(dp(4), dp(32)).apply { marginEnd = dp(4) } }
+
+    header.addView(titleBadge)
+    header.addView(btnBack, gap())
+    header.addView(btnReload, gap())
+    header.addView(headerSpacer)
+    header.addView(btnPin, gap())
+    header.addView(btnOpacity, gap())
+    header.addView(btnMin, gap())
+    header.addView(btnClose, LinearLayout.LayoutParams(dp(34), dp(32)))
+
+    // Attach drag gesture to header spacer + title
+    var dragDownRawX = 0f
+    var dragDownRawY = 0f
+    var dragStartLeft = 0
+    var dragStartTop = 0
+    header.setOnTouchListener { _, ev ->
+      if (floatingPinLocked) return@setOnTouchListener false
+      val lp = panel.layoutParams as? FrameLayout.LayoutParams ?: return@setOnTouchListener false
+      when (ev.actionMasked) {
+        MotionEvent.ACTION_DOWN -> {
+          dragDownRawX = ev.rawX
+          dragDownRawY = ev.rawY
+          dragStartLeft = lp.leftMargin
+          dragStartTop = lp.topMargin
+          true
+        }
+        MotionEvent.ACTION_MOVE -> {
+          val m = dp(8)
+          val maxL = (root.width - lp.width - m).coerceAtLeast(m)
+          val maxT = (root.height - lp.height - m).coerceAtLeast(dp(44))
+          lp.leftMargin = (dragStartLeft + (ev.rawX - dragDownRawX).roundToInt()).coerceIn(m, maxL)
+          lp.topMargin = (dragStartTop + (ev.rawY - dragDownRawY).roundToInt()).coerceIn(dp(44), maxT)
+          panel.layoutParams = lp
+          true
+        }
+        else -> false
+      }
+    }
+
+    // URL + quick app bar
+    val urlRow = LinearLayout(this).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+      setBackgroundColor(Color.parseColor("#222026"))
+      setPadding(dp(8), dp(4), dp(8), dp(4))
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        dp(42)
+      )
+    }
+
+    val urlInput = EditText(this).apply {
+      hint = "web.telegram.org or URL..."
+      setHintTextColor(Color.parseColor("#8E8796"))
+      setTextColor(Color.parseColor("#F4EFF2"))
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+      inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+      imeOptions = EditorInfo.IME_ACTION_GO
+      isSingleLine = true
+      setPadding(dp(8), dp(4), dp(8), dp(4))
+      background = makeRoundedCard(Color.parseColor("#161518"), Color.parseColor("#3E3845"), 7)
+      layoutParams = LinearLayout.LayoutParams(0, dp(32), 1f).apply { marginEnd = dp(4) }
+    }
+    floatingUrlEdit = urlInput
+
+    val loadEnteredUrl = {
+      val safe = sanitizeHttpUrl(urlInput.text?.toString().orEmpty())
+      if (safe != null) {
+        floatingWebView?.loadUrl(safe)
+      }
+    }
+    urlInput.setOnEditorActionListener { _, actionId, _ ->
+      if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
+        loadEnteredUrl()
+        true
+      } else {
+        false
+      }
+    }
+
+    val btnTg = makeHeaderBtn("TG").apply {
+      setOnClickListener {
+        val url = "https://web.telegram.org/k/"
+        urlInput.setText(url)
+        floatingWebView?.loadUrl(url)
+      }
+    }
+    val btnYt = makeHeaderBtn("YT").apply {
+      setOnClickListener {
+        val url = "https://m.youtube.com"
+        urlInput.setText(url)
+        floatingWebView?.loadUrl(url)
+      }
+    }
+    val btnGo = makeHeaderBtn("Go", "#E18D9F", "#1E1D21").apply {
+      setOnClickListener { loadEnteredUrl() }
+    }
+
+    urlRow.addView(btnTg, gap())
+    urlRow.addView(btnYt, gap())
+    urlRow.addView(urlInput)
+    urlRow.addView(btnGo, LinearLayout.LayoutParams(dp(38), dp(32)))
+
+    // Sandboxed hardware-accelerated WebView (NO PuggyAndroidBridge attached!)
+    val fWeb = WebView(this).apply {
+      setLayerType(View.LAYER_TYPE_HARDWARE, null)
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        0,
+        1f
+      )
+      settings.javaScriptEnabled = true
+      settings.domStorageEnabled = true
+      @Suppress("DEPRECATION")
+      settings.databaseEnabled = true
+      settings.useWideViewPort = true
+      settings.loadWithOverviewMode = true
+      settings.mediaPlaybackRequiresUserGesture = false
+      settings.setSupportZoom(true)
+      settings.builtInZoomControls = true
+      settings.displayZoomControls = false
+      settings.allowFileAccess = false
+      settings.allowContentAccess = false
+      settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+      settings.userAgentString =
+        "Mozilla/5.0 (Linux; Android 14; Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+      val cookies = CookieManager.getInstance()
+      cookies.setAcceptCookie(true)
+      cookies.setAcceptThirdPartyCookies(this, true)
+
+      webViewClient = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(
+          view: WebView?,
+          request: WebResourceRequest?
+        ): Boolean {
+          val scheme = request?.url?.scheme?.lowercase()
+          return scheme != "http" && scheme != "https"
+        }
+
+        override fun onPageFinished(view: WebView?, url: String?) {
+          super.onPageFinished(view, url)
+          if (!url.isNullOrBlank() && url != "about:blank") {
+            urlInput.setText(url)
+          }
+        }
+      }
+    }
+    floatingWebView = fWeb
+
+    col.addView(header)
+    col.addView(urlRow)
+    col.addView(fWeb)
+    panel.addView(col)
+
+    // Bottom-left and bottom-right resize handles
+    val makeResizeHandle = { isLeftCorner: Boolean ->
+      val grip = View(this).apply {
+        contentDescription = if (isLeftCorner) "Resize bottom left" else "Resize bottom right"
+        background = makeRoundedCard(Color.parseColor("#66E18D9F"), Color.parseColor("#E18D9F"), 6)
+      }
+      var resDownX = 0f
+      var resDownY = 0f
+      var startL = 0
+      var startW = 0
+      var startH = 0
+      grip.setOnTouchListener { _, ev ->
+        if (floatingPinLocked) return@setOnTouchListener false
+        val lp = panel.layoutParams as? FrameLayout.LayoutParams ?: return@setOnTouchListener false
+        when (ev.actionMasked) {
+          MotionEvent.ACTION_DOWN -> {
+            resDownX = ev.rawX
+            resDownY = ev.rawY
+            startL = lp.leftMargin
+            startW = lp.width
+            startH = lp.height
+            true
+          }
+          MotionEvent.ACTION_MOVE -> {
+            val dx = (ev.rawX - resDownX).roundToInt()
+            val dy = (ev.rawY - resDownY).roundToInt()
+            val m = dp(8)
+            val minW = dp(260)
+            val maxW = (root.width * 0.92f).roundToInt().coerceAtLeast(minW)
+            val minH = dp(220)
+            val maxH = (root.height * 0.84f).roundToInt().coerceAtLeast(minH)
+            if (isLeftCorner) {
+              val limitW = minOf(maxW, startL + startW - m).coerceAtLeast(minW)
+              val nextW = (startW - dx).coerceIn(minW, limitW)
+              val nextL = (startL + (startW - nextW)).coerceAtLeast(m)
+              lp.width = nextW
+              lp.leftMargin = nextL
+            } else {
+              val limitW = minOf(maxW, root.width - startL - m).coerceAtLeast(minW)
+              lp.width = (startW + dx).coerceIn(minW, limitW)
+            }
+            val limitH = minOf(maxH, root.height - lp.topMargin - m).coerceAtLeast(minH)
+            lp.height = (startH + dy).coerceIn(minH, limitH)
+            panel.layoutParams = lp
+            true
+          }
+          else -> false
+        }
+      }
+      val hLp = FrameLayout.LayoutParams(dp(24), dp(24)).apply {
+        gravity = Gravity.BOTTOM or (if (isLeftCorner) Gravity.START else Gravity.END)
+        bottomMargin = dp(4)
+        marginStart = if (isLeftCorner) dp(4) else 0
+        marginEnd = if (isLeftCorner) 0 else dp(4)
+      }
+      panel.addView(grip, hLp)
+      grip
+    }
+    floatingResizeLeftHandle = makeResizeHandle(true)
+    floatingResizeRightHandle = makeResizeHandle(false)
+
+    // Draggable minimized pill
+    val pill = LinearLayout(this).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+      background = makeRoundedCard(Color.parseColor("#27252B"), Color.parseColor("#E18D9F"), 22)
+      elevation = dp(18).toFloat()
+      setPadding(dp(12), dp(4), dp(8), dp(4))
+      visibility = View.GONE
+    }
+    val pillText = TextView(this).apply {
+      text = "Floating App"
+      setTextColor(Color.parseColor("#F4EFF2"))
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+      setPadding(0, 0, dp(8), 0)
+    }
+    val pillClose = makeHeaderBtn("X", "#3A272D", "#F4B8C4").apply {
+      setOnClickListener { closeNativeFloatingBrowser() }
+    }
+    pill.addView(pillText)
+    pill.addView(pillClose, LinearLayout.LayoutParams(dp(30), dp(30)))
+    val pillLp = FrameLayout.LayoutParams(
+      FrameLayout.LayoutParams.WRAP_CONTENT,
+      dp(44)
+    ).apply {
+      gravity = Gravity.TOP or Gravity.START
+      leftMargin = (parentW - dp(164)).coerceAtLeast(dp(8))
+      topMargin = dp(64)
+    }
+
+    var pillDownRawX = 0f
+    var pillDownRawY = 0f
+    var pillStartL = 0
+    var pillStartT = 0
+    var pillMoved = false
+    pill.setOnTouchListener { _, ev ->
+      val lp = pill.layoutParams as? FrameLayout.LayoutParams ?: return@setOnTouchListener false
+      when (ev.actionMasked) {
+        MotionEvent.ACTION_DOWN -> {
+          pillDownRawX = ev.rawX
+          pillDownRawY = ev.rawY
+          pillStartL = lp.leftMargin
+          pillStartT = lp.topMargin
+          pillMoved = false
+          true
+        }
+        MotionEvent.ACTION_MOVE -> {
+          val dx = ev.rawX - pillDownRawX
+          val dy = ev.rawY - pillDownRawY
+          if (hypot(dx.toDouble(), dy.toDouble()) > dp(8)) {
+            pillMoved = true
+          }
+          if (pillMoved && !floatingPinLocked) {
+            val m = dp(8)
+            val maxL = (root.width - pill.measuredWidth.coerceAtLeast(dp(140)) - m).coerceAtLeast(m)
+            val maxT = (root.height - dp(44) - m).coerceAtLeast(dp(44))
+            lp.leftMargin = (pillStartL + dx.roundToInt()).coerceIn(m, maxL)
+            lp.topMargin = (pillStartT + dy.roundToInt()).coerceIn(dp(44), maxT)
+            pill.layoutParams = lp
+          }
+          true
+        }
+        MotionEvent.ACTION_UP -> {
+          if (!pillMoved) {
+            floatingIsMinimized = false
+            pill.visibility = View.GONE
+            panel.visibility = View.VISIBLE
+            panel.bringToFront()
+          }
+          true
+        }
+        else -> false
+      }
+    }
+
+    root.addView(panel, panelLp)
+    root.addView(pill, pillLp)
+    root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+      clampFloatingViewsToParent(root)
+    }
+
+    floatingOverlayContainer = panel
+    floatingPillContainer = pill
+    updateFloatingPinUi()
+    applyFloatingOpacity()
+    return panel
+  }
+
+  private fun openNativeFloatingBrowser(url: String) {
+    val panel = ensureFloatingOverlay() ?: return
+    floatingIsOpen = true
+    floatingIsMinimized = false
+    floatingPillContainer?.visibility = View.GONE
+    panel.visibility = View.VISIBLE
+    panel.bringToFront()
+    floatingUrlEdit?.setText(url)
+    floatingWebView?.onResume()
+    floatingWebView?.resumeTimers()
+    floatingWebView?.loadUrl(url)
+  }
+
+  private fun closeNativeFloatingBrowser() {
+    floatingIsOpen = false
+    floatingIsMinimized = false
+    floatingOverlayContainer?.visibility = View.GONE
+    floatingPillContainer?.visibility = View.GONE
+    floatingWebView?.loadUrl("about:blank")
+    floatingWebView?.onPause()
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -217,6 +799,7 @@ class MainActivity : TauriActivity() {
       wv.onResume()
       wv.resumeTimers()
     }
+    notifyMultiWindowChanged(isInMultiWindowMode)
   }
 
   @SuppressLint("JavascriptInterface")
@@ -225,5 +808,20 @@ class MainActivity : TauriActivity() {
     activeWebView = webView
     webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
     webView.addJavascriptInterface(PuggyAndroidBridge(), "PuggyAndroid")
+    notifyMultiWindowChanged(
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInMultiWindowMode
+    )
+  }
+
+  override fun onDestroy() {
+    floatingWebView?.let { wv ->
+      (wv.parent as? ViewGroup)?.removeView(wv)
+      wv.stopLoading()
+      wv.destroy()
+    }
+    floatingWebView = null
+    floatingOverlayContainer = null
+    floatingPillContainer = null
+    super.onDestroy()
   }
 }
