@@ -253,6 +253,7 @@ export function PenNoteEditor({
   const [ocrModalOpen, setOcrModalOpen] = useState<boolean>(false);
   const [ocrLoading, setOcrLoading] = useState<boolean>(false);
   const [ocrProgress, setOcrProgress] = useState<number>(0);
+  const [ocrStatusLabel, setOcrStatusLabel] = useState<string>("Loading OCR engine...");
   const [ocrDraft, setOcrDraft] = useState<string>("");
   const [ocrError, setOcrError] = useState<string | null>(null);
 
@@ -982,21 +983,21 @@ export function PenNoteEditor({
     };
   }, [redrawCommittedLayer, redrawLiveLayer]);
 
-  // Stop Android WebView / browser scrolling on touch while letting PointerEvents drive gestures cleanly
+  // Stop Android WebView / browser scrolling strictly on the canvas (never on floating UI buttons inside stageRef)
   useEffect(() => {
-    const stage = stageRef.current;
-    if (!stage) return;
+    const canvas = liveCanvasRef.current;
+    if (!canvas) return;
 
     const preventTouchDefault = (e: TouchEvent) => {
       e.preventDefault();
     };
 
-    stage.addEventListener("touchstart", preventTouchDefault, { passive: false });
-    stage.addEventListener("touchmove", preventTouchDefault, { passive: false });
+    canvas.addEventListener("touchstart", preventTouchDefault, { passive: false });
+    canvas.addEventListener("touchmove", preventTouchDefault, { passive: false });
 
     return () => {
-      stage.removeEventListener("touchstart", preventTouchDefault);
-      stage.removeEventListener("touchmove", preventTouchDefault);
+      canvas.removeEventListener("touchstart", preventTouchDefault);
+      canvas.removeEventListener("touchmove", preventTouchDefault);
     };
   }, []);
 
@@ -1411,6 +1412,7 @@ export function PenNoteEditor({
     setOcrModalOpen(true);
     setOcrLoading(true);
     setOcrProgress(5);
+    setOcrStatusLabel("Loading OCR engine...");
     setOcrError(null);
     setOcrDraft("");
 
@@ -1420,7 +1422,10 @@ export function PenNoteEditor({
         page.w ?? baseWidth,
         page.h,
         bounds,
-        (pct) => setOcrProgress(pct)
+        (pct, label) => {
+          setOcrProgress(pct);
+          setOcrStatusLabel(label);
+        }
       );
       setOcrDraft(text);
     } catch (err) {
@@ -1562,6 +1567,47 @@ export function PenNoteEditor({
     }
 
     // Samsung Notes-grade silent palm rejection + pointer-driven touch gestures
+    if (
+      activePointerIdRef.current === e.pointerId &&
+      selectionDragRef.current &&
+      selectionRef.current
+    ) {
+      e.preventDefault();
+      const selDrag = selectionDragRef.current;
+      const pt = clientToPagePoint(e.clientX, e.clientY, selDrag.pageIndex);
+      if (!pt) return;
+      const page = pagesRef.current[selDrag.pageIndex];
+      if (!page) return;
+      if (!selDrag.moved && Math.hypot(pt.x - selDrag.startX, pt.y - selDrag.startY) > 2) {
+        pushUndoSnapshot();
+        selDrag.moved = true;
+      }
+      if (!selDrag.moved) return;
+
+      if (selDrag.mode === "move") {
+        const dx = pt.x - selDrag.startX;
+        const dy = pt.y - selDrag.startY;
+        selectionRef.current.indices.forEach((strokeIdx, arrIdx) => {
+          const orig = selDrag.origStrokes[arrIdx];
+          if (orig) page.strokes[strokeIdx] = translateStroke(orig, dx, dy);
+        });
+      } else {
+        const ob = selDrag.origBounds;
+        const origW = Math.max(24, ob.maxX - ob.minX);
+        const origH = Math.max(24, ob.maxY - ob.minY);
+        const curW = Math.max(24, pt.x - ob.minX);
+        const curH = Math.max(24, pt.y - ob.minY);
+        const factor = Math.max(0.35, Math.min(3.5, Math.max(curW / origW, curH / origH)));
+        selectionRef.current.indices.forEach((strokeIdx, arrIdx) => {
+          const orig = selDrag.origStrokes[arrIdx];
+          if (orig) page.strokes[strokeIdx] = scaleStroke(orig, ob.minX, ob.minY, factor, factor);
+        });
+      }
+      redrawCommittedLayer();
+      redrawLiveLayer();
+      return;
+    }
+
     if (e.pointerType === "touch") {
       const palm = isPalmContact(e) || isStylusProtecting(now);
       activeTouchMapRef.current.set(e.pointerId, {
@@ -1631,6 +1677,57 @@ export function PenNoteEditor({
       }
 
       if (penOnly || tool === "hand") {
+        // Allow 1 clean finger to move or resize an active Lasso selection directly inside its box
+        const sel = selectionRef.current;
+        if (tool === "lasso" && sel && sel.indices.length > 0) {
+          const hit = clientToPagePoint(e.clientX, e.clientY);
+          const page = hit ? pagesRef.current[sel.pageIndex] : null;
+          const bounds = page && hit && hit.pageIndex === sel.pageIndex
+            ? getSelectionBounds(page.strokes, sel.indices)
+            : null;
+          if (hit && page && bounds) {
+            const pad = 12;
+            const bx = bounds.minX - pad;
+            const by = bounds.minY - pad;
+            const bw = bounds.maxX - bounds.minX + pad * 2;
+            const bh = bounds.maxY - bounds.minY + pad * 2;
+            const hx = bx + bw;
+            const hy = by + bh;
+            if (Math.hypot(hit.x - hx, hit.y - hy) <= 28) {
+              activePointerIdRef.current = e.pointerId;
+              selectionDragRef.current = {
+                mode: "resize",
+                pageIndex: sel.pageIndex,
+                startX: hit.x,
+                startY: hit.y,
+                origStrokes: sel.indices.map((i) => ({
+                  ...page.strokes[i],
+                  p: page.strokes[i].p.map(([x, y, pr]) => [x, y, pr]),
+                })),
+                origBounds: bounds,
+                moved: false,
+              };
+              return;
+            }
+            if (hit.x >= bx && hit.x <= bx + bw && hit.y >= by && hit.y <= by + bh) {
+              activePointerIdRef.current = e.pointerId;
+              selectionDragRef.current = {
+                mode: "move",
+                pageIndex: sel.pageIndex,
+                startX: hit.x,
+                startY: hit.y,
+                origStrokes: sel.indices.map((i) => ({
+                  ...page.strokes[i],
+                  p: page.strokes[i].p.map(([x, y, pr]) => [x, y, pr]),
+                })),
+                origBounds: bounds,
+                moved: false,
+              };
+              return;
+            }
+          }
+        }
+
         // 1 clean non-palm fingertip scrolls/pans smoothly after 14px deadzone
         gestureRollbackRef.current = {
           zoom: zoomRef.current,
@@ -1803,6 +1900,47 @@ export function PenNoteEditor({
           scrollYRef.current - dy
         );
       }
+      return;
+    }
+
+    if (
+      activePointerIdRef.current === e.pointerId &&
+      selectionDragRef.current &&
+      selectionRef.current
+    ) {
+      e.preventDefault();
+      const selDrag = selectionDragRef.current;
+      const pt = clientToPagePoint(e.clientX, e.clientY, selDrag.pageIndex);
+      if (!pt) return;
+      const page = pagesRef.current[selDrag.pageIndex];
+      if (!page) return;
+      if (!selDrag.moved && Math.hypot(pt.x - selDrag.startX, pt.y - selDrag.startY) > 2) {
+        pushUndoSnapshot();
+        selDrag.moved = true;
+      }
+      if (!selDrag.moved) return;
+
+      if (selDrag.mode === "move") {
+        const dx = pt.x - selDrag.startX;
+        const dy = pt.y - selDrag.startY;
+        selectionRef.current.indices.forEach((strokeIdx, arrIdx) => {
+          const orig = selDrag.origStrokes[arrIdx];
+          if (orig) page.strokes[strokeIdx] = translateStroke(orig, dx, dy);
+        });
+      } else {
+        const ob = selDrag.origBounds;
+        const origW = Math.max(24, ob.maxX - ob.minX);
+        const origH = Math.max(24, ob.maxY - ob.minY);
+        const curW = Math.max(24, pt.x - ob.minX);
+        const curH = Math.max(24, pt.y - ob.minY);
+        const factor = Math.max(0.35, Math.min(3.5, Math.max(curW / origW, curH / origH)));
+        selectionRef.current.indices.forEach((strokeIdx, arrIdx) => {
+          const orig = selDrag.origStrokes[arrIdx];
+          if (orig) page.strokes[strokeIdx] = scaleStroke(orig, ob.minX, ob.minY, factor, factor);
+        });
+      }
+      redrawCommittedLayer();
+      redrawLiveLayer();
       return;
     }
 
@@ -2023,6 +2161,47 @@ export function PenNoteEditor({
     if (e.pointerType === "pen" || (e.pointerType as string) === "eraser") {
       activeStylusIdsRef.current.delete(e.pointerId);
       lastPenSeenAtRef.current = performance.now();
+    }
+
+    if (
+      activePointerIdRef.current === e.pointerId &&
+      selectionDragRef.current &&
+      selectionRef.current
+    ) {
+      e.preventDefault();
+      const selDrag = selectionDragRef.current;
+      const pt = clientToPagePoint(e.clientX, e.clientY, selDrag.pageIndex);
+      if (!pt) return;
+      const page = pagesRef.current[selDrag.pageIndex];
+      if (!page) return;
+      if (!selDrag.moved && Math.hypot(pt.x - selDrag.startX, pt.y - selDrag.startY) > 2) {
+        pushUndoSnapshot();
+        selDrag.moved = true;
+      }
+      if (!selDrag.moved) return;
+
+      if (selDrag.mode === "move") {
+        const dx = pt.x - selDrag.startX;
+        const dy = pt.y - selDrag.startY;
+        selectionRef.current.indices.forEach((strokeIdx, arrIdx) => {
+          const orig = selDrag.origStrokes[arrIdx];
+          if (orig) page.strokes[strokeIdx] = translateStroke(orig, dx, dy);
+        });
+      } else {
+        const ob = selDrag.origBounds;
+        const origW = Math.max(24, ob.maxX - ob.minX);
+        const origH = Math.max(24, ob.maxY - ob.minY);
+        const curW = Math.max(24, pt.x - ob.minX);
+        const curH = Math.max(24, pt.y - ob.minY);
+        const factor = Math.max(0.35, Math.min(3.5, Math.max(curW / origW, curH / origH)));
+        selectionRef.current.indices.forEach((strokeIdx, arrIdx) => {
+          const orig = selDrag.origStrokes[arrIdx];
+          if (orig) page.strokes[strokeIdx] = scaleStroke(orig, ob.minX, ob.minY, factor, factor);
+        });
+      }
+      redrawCommittedLayer();
+      redrawLiveLayer();
+      return;
     }
 
     if (e.pointerType === "touch") {
@@ -3197,6 +3376,8 @@ export function PenNoteEditor({
         {zoom > 1.03 && (
           <button
             type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
             onClick={() => applyViewportTransform(1, 0, scrollYRef.current)}
             className="ui-press absolute right-3 bottom-3 z-30 flex min-h-[38px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold shadow-md"
             style={{
@@ -3215,6 +3396,8 @@ export function PenNoteEditor({
           <div
             role="region"
             aria-label="Lasso selection actions"
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
             className="surface-pop absolute bottom-3 left-1/2 z-30 flex max-w-[calc(100vw-24px)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-2xl border px-2.5 py-2 shadow-2xl"
             style={{
               backgroundColor: "var(--bg-elevated)",
@@ -3296,6 +3479,8 @@ export function PenNoteEditor({
         {nearBottom && !selection && zoom <= 1.03 && (
           <button
             type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
             onClick={handleAddBlankPage}
             className="ui-press absolute bottom-3 left-1/2 z-20 flex min-h-[38px] -translate-x-1/2 items-center gap-1.5 rounded-full border px-3.5 text-[12px] font-medium shadow-sm"
             style={{
@@ -3347,6 +3532,7 @@ export function PenNoteEditor({
         open={ocrModalOpen}
         loading={ocrLoading}
         progress={ocrProgress}
+        statusLabel={ocrStatusLabel}
         initialText={ocrDraft}
         error={ocrError}
         onClose={() => setOcrModalOpen(false)}

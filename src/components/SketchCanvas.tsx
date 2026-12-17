@@ -298,18 +298,18 @@ export function SketchCanvas({
     commitDocument(paperBg, nextH);
   };
 
-  // Keep native touch scrolling disabled inside the canvas so resting palms do not nudge the note
+  // Keep native touch scrolling disabled strictly on the canvas so floating controls still receive taps
   useEffect(() => {
-    const stage = stageRef.current;
-    if (!stage) return;
+    const canvas = liveCanvasRef.current;
+    if (!canvas) return;
     const stopTouchScroll = (e: TouchEvent) => {
       e.preventDefault();
     };
-    stage.addEventListener("touchstart", stopTouchScroll, { passive: false });
-    stage.addEventListener("touchmove", stopTouchScroll, { passive: false });
+    canvas.addEventListener("touchstart", stopTouchScroll, { passive: false });
+    canvas.addEventListener("touchmove", stopTouchScroll, { passive: false });
     return () => {
-      stage.removeEventListener("touchstart", stopTouchScroll);
-      stage.removeEventListener("touchmove", stopTouchScroll);
+      canvas.removeEventListener("touchstart", stopTouchScroll);
+      canvas.removeEventListener("touchmove", stopTouchScroll);
     };
   }, []);
 

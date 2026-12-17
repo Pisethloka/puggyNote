@@ -7,6 +7,7 @@ interface PenOcrModalProps {
   open: boolean;
   loading: boolean;
   progress: number;
+  statusLabel?: string;
   initialText: string;
   error: string | null;
   onClose: () => void;
@@ -18,6 +19,7 @@ export function PenOcrModal({
   open,
   loading,
   progress,
+  statusLabel,
   initialText,
   error,
   onClose,
@@ -99,7 +101,9 @@ export function PenOcrModal({
               borderColor: "var(--border-subtle)",
             }}
           >
-            <p className="text-sm font-medium">Reading handwriting... {progress}%</p>
+            <p className="text-sm font-medium">
+              {statusLabel || "Reading handwriting..."} {progress}%
+            </p>
             <div
               className="mt-3 h-2 w-full max-w-xs overflow-hidden rounded-full"
               style={{ backgroundColor: "var(--bg-elevated)" }}

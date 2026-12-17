@@ -1283,10 +1283,42 @@ async fn upload_attachment(
     }
 }
 
+fn parse_byte_range(raw: &str, total: usize) -> Option<(usize, usize)> {
+    if total == 0 {
+        return None;
+    }
+    let spec = raw.trim().strip_prefix("bytes=")?;
+    let first = spec.split(',').next()?.trim();
+    let (start_s, end_s) = first.split_once('-')?;
+    if start_s.is_empty() {
+        let suffix_len: usize = end_s.parse().ok()?;
+        if suffix_len == 0 {
+            return None;
+        }
+        let start = total.saturating_sub(suffix_len);
+        return Some((start, total - 1));
+    }
+    let start: usize = start_s.parse().ok()?;
+    if start >= total {
+        return None;
+    }
+    let end = if end_s.is_empty() {
+        total - 1
+    } else {
+        let parsed: usize = end_s.parse().ok()?;
+        parsed.min(total - 1)
+    };
+    if end < start {
+        return None;
+    }
+    Some((start, end))
+}
+
 async fn get_attachment(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<AttachmentQuery>,
+    req_headers: HeaderMap,
 ) -> Response {
     let found = match state.db.get_attachment_with_path(&id) {
         Ok(res) => res,
@@ -1303,21 +1335,55 @@ async fn get_attachment(
 
     match std::fs::read(&file_path) {
         Ok(bytes) => {
-            let mut res = Response::new(Body::from(bytes));
-            *res.status_mut() = StatusCode::OK;
-            let headers = res.headers_mut();
-            if let Ok(ct) = HeaderValue::from_str(&att.mime_type) {
-                headers.insert(header::CONTENT_TYPE, ct);
-            }
+            let total_len = bytes.len();
             let force_download = query.download.as_deref() == Some("1");
-            let inline_safe =
-                att.mime_type.starts_with("image/") || att.mime_type == "application/pdf";
+            let inline_safe = att.mime_type.starts_with("image/")
+                || att.mime_type == "application/pdf"
+                || att.mime_type.starts_with("audio/");
             let disp_type = if force_download || !inline_safe {
                 "attachment"
             } else {
                 "inline"
             };
             let clean_name = att.filename.replace(['"', '\\', '\r', '\n'], "_");
+
+            let range_header = req_headers
+                .get(header::RANGE)
+                .and_then(|v| v.to_str().ok());
+
+            let (status, body_bytes, content_range) = if let Some(rh) = range_header {
+                if let Some((start, end)) = parse_byte_range(rh, total_len) {
+                    (
+                        StatusCode::PARTIAL_CONTENT,
+                        bytes[start..=end].to_vec(),
+                        Some(format!("bytes {start}-{end}/{total_len}")),
+                    )
+                } else {
+                    let mut res = Response::new(Body::empty());
+                    *res.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
+                    if let Ok(cr) = HeaderValue::from_str(&format!("bytes */{total_len}")) {
+                        res.headers_mut().insert(header::CONTENT_RANGE, cr);
+                    }
+                    return res;
+                }
+            } else {
+                (StatusCode::OK, bytes, None)
+            };
+
+            let body_len = body_bytes.len();
+            let mut res = Response::new(Body::from(body_bytes));
+            *res.status_mut() = status;
+            let headers = res.headers_mut();
+            if let Ok(ct) = HeaderValue::from_str(&att.mime_type) {
+                headers.insert(header::CONTENT_TYPE, ct);
+            }
+            if let Ok(cl) = HeaderValue::from_str(&body_len.to_string()) {
+                headers.insert(header::CONTENT_LENGTH, cl);
+            }
+            if let Some(cr) = content_range.and_then(|s| HeaderValue::from_str(&s).ok()) {
+                headers.insert(header::CONTENT_RANGE, cr);
+            }
+            headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
             if let Ok(cd) = HeaderValue::from_str(&format!("{disp_type}; filename=\"{clean_name}\"")) {
                 headers.insert(header::CONTENT_DISPOSITION, cd);
             }
@@ -1354,8 +1420,14 @@ async fn delete_attachment(State(state): State<AppState>, Path(id): Path<String>
 async fn static_asset_handler(headers: HeaderMap, uri: Uri) -> Response {
     let raw_path = uri.path().trim_start_matches('/');
     let lookup = if raw_path.is_empty() { "index.html" } else { raw_path };
+    let last_segment = lookup.rsplit('/').next().unwrap_or("");
+    let looks_like_file = last_segment.contains('.');
 
-    let asset = embedded::get_asset(lookup).or_else(|| embedded::get_asset("index.html"));
+    let asset = match embedded::get_asset(lookup) {
+        Some(found) => Some(found),
+        None if !looks_like_file => embedded::get_asset("index.html"),
+        None => None,
+    };
     let Some((mime, bytes, is_gzipped)) = asset else {
         return (StatusCode::NOT_FOUND, "Not found").into_response();
     };
@@ -2720,6 +2792,81 @@ mod tests {
                 "close".to_string(),
             ]
         );
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn audio_attachment_supports_inline_and_byte_range_and_missing_file_returns_404() {
+        let dir = std::env::temp_dir().join(format!("notes_srv_test_{}", Uuid::new_v4()));
+        let db = DbState::open(&dir).expect("open db");
+        let app = build_router(db.clone());
+        let note = db
+            .create_note(Some("Voice Test"), Some(""), None, false, false, None, None)
+            .expect("create note");
+        let audio_bytes = b"WEBM_AUDIO_BYTES_123456".to_vec();
+        let att = db
+            .add_attachment(
+                &note.id,
+                &audio_bytes,
+                "voice-memo.webm",
+                "audio/webm;codecs=opus",
+                None,
+                None,
+            )
+            .expect("add audio");
+
+        let full_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/attachments/{}", att.id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(full_res.status(), StatusCode::OK);
+        assert_eq!(full_res.headers().get(header::ACCEPT_RANGES).unwrap(), "bytes");
+        assert!(
+            full_res
+                .headers()
+                .get(header::CONTENT_DISPOSITION)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("inline;")
+        );
+
+        let range_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/attachments/{}", att.id))
+                    .header(header::RANGE, "bytes=0-3")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(range_res.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            range_res.headers().get(header::CONTENT_RANGE).unwrap(),
+            &format!("bytes 0-3/{}", audio_bytes.len())
+        );
+        let partial_body = to_bytes(range_res.into_body(), 1024).await.unwrap();
+        assert_eq!(&partial_body[..], b"WEBM");
+
+        let missing_asset = app
+            .oneshot(
+                Request::builder()
+                    .uri("/tesseract/does-not-exist.wasm")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(missing_asset.status(), StatusCode::NOT_FOUND);
 
         let _ = std::fs::remove_dir_all(dir);
     }
