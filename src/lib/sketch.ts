@@ -1376,3 +1376,140 @@ export function scaleStroke(
     ]),
   };
 }
+
+/**
+ * Splits or trims a stroke around the circular area eraser at (cx, cy).
+ * Returns null if the stroke was not intersected (zero allocation/mutation),
+ * [] if completely erased, or 1+ fragment strokes with clean circle-boundary caps.
+ */
+export function eraseStrokeArea(
+  stroke: SketchStroke,
+  cx: number,
+  cy: number,
+  radius: number
+): SketchStroke[] | null {
+  const rawPts = stroke.p;
+  if (rawPts.length === 0) return null;
+
+  const effR = Math.max(4, radius + stroke.s * 0.35);
+  const effRSq = effR * effR;
+
+  if (rawPts.length === 1) {
+    const dx = rawPts[0][0] - cx;
+    const dy = rawPts[0][1] - cy;
+    return dx * dx + dy * dy <= effRSq ? [] : null;
+  }
+
+  const sb = getStrokeBounds(stroke);
+  if (
+    cx < sb.minX - effR ||
+    cx > sb.maxX + effR ||
+    cy < sb.minY - effR ||
+    cy > sb.maxY + effR
+  ) {
+    return null;
+  }
+
+  if (!hitTestStroke(cx, cy, stroke, radius)) {
+    return null;
+  }
+
+  // Densify long segments (e.g. snapped lines/rectangles) for crisp cuts
+  const dense: Array<[number, number, number]> = [rawPts[0]];
+  for (let i = 1; i < rawPts.length; i += 1) {
+    const [ax, ay, ap] = rawPts[i - 1];
+    const [bx, by, bp] = rawPts[i];
+    const segLen = Math.hypot(bx - ax, by - ay);
+    if (segLen > 5) {
+      const steps = Math.min(96, Math.ceil(segLen / 4));
+      for (let k = 1; k < steps; k += 1) {
+        const t = k / steps;
+        dense.push([ax + (bx - ax) * t, ay + (by - ay) * t, ap + (bp - ap) * t]);
+      }
+    }
+    dense.push([bx, by, bp]);
+  }
+
+  const isOutside = (x: number, y: number) =>
+    (x - cx) * (x - cx) + (y - cy) * (y - cy) > effRSq;
+
+  const fragments: Array<Array<[number, number, number]>> = [];
+  let current: Array<[number, number, number]> = [];
+  let anyRemoved = false;
+
+  const pushPt = (x: number, y: number, pr: number) => {
+    const rx = round1(x);
+    const ry = round1(y);
+    const rp = Math.min(1, Math.max(0.1, round1(pr)));
+    const prev = current[current.length - 1];
+    if (!prev || Math.hypot(rx - prev[0], ry - prev[1]) >= 0.25) {
+      current.push([rx, ry, rp]);
+    }
+  };
+
+  for (let i = 1; i < dense.length; i += 1) {
+    const [ax, ay, ap] = dense[i - 1];
+    const [bx, by, bp] = dense[i];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const fx = ax - cx;
+    const fy = ay - cy;
+    const aCoeff = dx * dx + dy * dy;
+    const ts: number[] = [0];
+
+    if (aCoeff > 1e-6) {
+      const bCoeff = 2 * (fx * dx + fy * dy);
+      const cCoeff = fx * fx + fy * fy - effRSq;
+      const disc = bCoeff * bCoeff - 4 * aCoeff * cCoeff;
+      if (disc > 0) {
+        const root = Math.sqrt(disc);
+        const t1 = (-bCoeff - root) / (2 * aCoeff);
+        const t2 = (-bCoeff + root) / (2 * aCoeff);
+        if (t1 > 0.001 && t1 < 0.999) ts.push(t1);
+        if (t2 > 0.001 && t2 < 0.999 && Math.abs(t2 - t1) > 0.001) ts.push(t2);
+      }
+    }
+    ts.push(1);
+    ts.sort((m, n) => m - n);
+
+    for (let s = 0; s < ts.length - 1; s += 1) {
+      const t0 = ts[s];
+      const t1 = ts[s + 1];
+      const tm = (t0 + t1) * 0.5;
+      const mx = ax + dx * tm;
+      const my = ay + dy * tm;
+      if (isOutside(mx, my)) {
+        pushPt(ax + dx * t0, ay + dy * t0, ap + (bp - ap) * t0);
+        pushPt(ax + dx * t1, ay + dy * t1, ap + (bp - ap) * t1);
+      } else {
+        anyRemoved = true;
+        if (current.length > 0) {
+          fragments.push(current);
+          current = [];
+        }
+      }
+    }
+  }
+  if (current.length > 0) {
+    fragments.push(current);
+  }
+
+  if (!anyRemoved) {
+    return null;
+  }
+
+  const out: SketchStroke[] = [];
+  for (const frag of fragments) {
+    if (frag.length < 2) continue;
+    let fragLen = 0;
+    for (let i = 1; i < frag.length; i += 1) {
+      fragLen += Math.hypot(frag[i][0] - frag[i - 1][0], frag[i][1] - frag[i - 1][1]);
+    }
+    if (fragLen < 2.5) continue;
+    out.push({
+      ...stroke,
+      p: frag,
+    });
+  }
+  return out;
+}

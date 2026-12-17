@@ -1,6 +1,8 @@
 package com.puggynote.desktop
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -9,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputType
+import android.util.Base64
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -29,9 +32,11 @@ import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import java.io.File
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -187,6 +192,36 @@ class MainActivity : TauriActivity() {
     fun closeFloatingBrowser() {
       runOnUiThread {
         closeNativeFloatingBrowser()
+      }
+    }
+
+    @JavascriptInterface
+    fun shareBase64File(filename: String, mimeType: String, base64Data: String): Boolean {
+      return try {
+        val cleanName = filename.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+          .ifBlank { "puggynote-export.pdf" }
+        val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+        val outDir = File(cacheDir, "exports").apply { mkdirs() }
+        val outFile = File(outDir, cleanName)
+        outFile.writeBytes(bytes)
+        val uri = FileProvider.getUriForFile(
+          this@MainActivity,
+          "${packageName}.fileprovider",
+          outFile
+        )
+        runOnUiThread {
+          val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, cleanName)
+            clipData = ClipData.newRawUri(cleanName, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+          startActivity(Intent.createChooser(sendIntent, "Share note"))
+        }
+        true
+      } catch (_: Exception) {
+        false
       }
     }
   }

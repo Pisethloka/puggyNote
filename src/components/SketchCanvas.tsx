@@ -169,7 +169,14 @@ export function SketchCanvas({
       refreshPalette();
       drawBackground(ctx, cssW, cssH, nextBg);
       for (const stroke of strokesRef.current) {
-        renderStrokeToCanvas(ctx, stroke, resolveSketchColor(stroke.c, paletteCacheRef.current));
+        if (stroke.t === "hl") {
+          renderStrokeToCanvas(ctx, stroke, resolveSketchColor(stroke.c, paletteCacheRef.current));
+        }
+      }
+      for (const stroke of strokesRef.current) {
+        if (stroke.t !== "hl") {
+          renderStrokeToCanvas(ctx, stroke, resolveSketchColor(stroke.c, paletteCacheRef.current));
+        }
       }
     },
     [drawBackground, height, paperBg, refreshPalette]

@@ -19,6 +19,7 @@ import {
   SKETCH_MAX_HEIGHT,
   createEmptyPenPage,
   drawPaperTemplate,
+  eraseStrokeArea,
   getSelectionBounds,
   hitTestStroke,
   isHexColor,
@@ -42,6 +43,11 @@ import {
   type SketchPaperBg,
   type SketchStroke,
 } from "@/lib/sketch";
+import {
+  exportPageToPngBlob,
+  exportPenNoteToPdfBlob,
+  shareOrDownloadExportBlob,
+} from "@/lib/pen-export";
 import { detectAndSnapShape, type DetectedShapeKind } from "@/lib/shape-assist";
 import { renderPdfToSlidePngs } from "@/lib/pdf-slides";
 import { recognizeHandwritingFromStrokes } from "@/lib/handwriting-ocr";
@@ -84,8 +90,13 @@ import {
 } from "@/components/icons/UiGlyphs";
 
 type PenToolMode = "pen" | "hl" | "eraser" | "lasso" | "hand";
+type EraserMode = "area" | "stroke";
 type SaveState = "saved" | "saving" | "unsaved" | "error";
-type OpenPopover = null | "pen" | "hl" | "canvas";
+type OpenPopover = null | "pen" | "hl" | "eraser" | "canvas";
+
+type UndoEntry =
+  | { kind: "page"; pageIndex: number; page: SketchPage }
+  | { kind: "pages"; pages: SketchPage[] };
 
 interface PageLayout {
   index: number;
@@ -173,6 +184,19 @@ const EDITOR_THEMES: Array<{ id: ThemeId; label: string }> = [
   { id: "dark", label: "Dark" },
 ];
 
+function shallowClonePage(pg: SketchPage): SketchPage {
+  return {
+    ...pg,
+    ...(pg.pdfBg ? { pdfBg: { ...pg.pdfBg } } : {}),
+    ...(pg.images ? { images: pg.images.map((im) => ({ ...im })) } : {}),
+    strokes: [...pg.strokes],
+  };
+}
+
+function shallowClonePages(pages: SketchPage[]): SketchPage[] {
+  return pages.map(shallowClonePage);
+}
+
 function clonePages(pages: SketchPage[]): SketchPage[] {
   return pages.map((pg) => ({
     ...pg,
@@ -243,6 +267,9 @@ export function PenNoteEditor({
   const [color, setColor] = useState<SketchColorValue>("ink");
   const [penSize, setPenSize] = useState<number>(3.5);
   const [hlSize, setHlSize] = useState<number>(18);
+  const [eraserMode, setEraserMode] = useState<EraserMode>("area");
+  const [eraserSize, setEraserSize] = useState<number>(22);
+  const [exportingKind, setExportingKind] = useState<null | "pdf" | "png">(null);
   const [shapeAssistEnabled, setShapeAssistEnabled] = useState<boolean>(true);
   const [readOnlyMode, setReadOnlyMode] = useState<boolean>(false);
   const [paperBg, setPaperBg] = useState<SketchPaperBg>(initialDoc.bg);
@@ -325,12 +352,15 @@ export function PenNoteEditor({
   const liveCtxRef = useRef<CanvasRenderingContext2D | null>(null);
   const penBtnRef = useRef<HTMLButtonElement>(null);
   const hlBtnRef = useRef<HTMLButtonElement>(null);
+  const eraserBtnRef = useRef<HTMLButtonElement>(null);
   const canvasMoreBtnRef = useRef<HTMLButtonElement>(null);
   const noteMenuRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const sizeTrackRef = useRef<HTMLDivElement>(null);
   const sizeTrackDragRef = useRef<boolean>(false);
+  const eraserSizeTrackRef = useRef<HTMLDivElement>(null);
+  const eraserSizeDragRef = useRef<boolean>(false);
   const imageFileInputRef = useRef<HTMLInputElement>(null);
 
   const baseWidth = initialDoc.w ?? PEN_NOTE_DEFAULT_WIDTH;
@@ -340,9 +370,10 @@ export function PenNoteEditor({
   const audioMemosRef = useRef<SketchAudioMemo[]>(audioMemos);
   const ocrTextRef = useRef<string>(ocrText);
   const paperBgRef = useRef<SketchPaperBg>(paperBg);
+  const dirtyDocRef = useRef<boolean>(false);
 
-  const undoStackRef = useRef<SketchPage[][]>([]);
-  const redoStackRef = useRef<SketchPage[][]>([]);
+  const undoStackRef = useRef<UndoEntry[]>([]);
+  const redoStackRef = useRef<UndoEntry[]>([]);
 
   const activeStrokeRef = useRef<{
     pageIndex: number;
@@ -377,6 +408,10 @@ export function PenNoteEditor({
   const activePointerIdRef = useRef<number | null>(null);
   const erasingPointerRef = useRef<boolean>(false);
   const erasedDirtyRef = useRef<boolean>(false);
+  const eraserModeRef = useRef<EraserMode>("area");
+  const eraserSizeRef = useRef<number>(22);
+  const eraserCursorRef = useRef<{ pageIndex: number; x: number; y: number } | null>(null);
+  const lastErasePtRef = useRef<{ pageIndex: number; x: number; y: number } | null>(null);
   const handPanPointerRef = useRef<{
     pointerId: number;
     lastX: number;
@@ -560,6 +595,14 @@ export function PenNoteEditor({
   useEffect(() => {
     eyedropperActiveRef.current = eyedropperActive;
   }, [eyedropperActive]);
+
+  useEffect(() => {
+    eraserModeRef.current = eraserMode;
+  }, [eraserMode]);
+
+  useEffect(() => {
+    eraserSizeRef.current = eraserSize;
+  }, [eraserSize]);
 
   useEffect(() => {
     activePageIndexRef.current = activePageIndex;
@@ -818,7 +861,14 @@ export function PenNoteEditor({
 
       const palette = paletteCacheRef.current;
       for (const stroke of page.strokes) {
-        renderStrokeToCanvas(octx, stroke, resolveSketchColor(stroke.c, palette));
+        if (stroke.t === "hl") {
+          renderStrokeToCanvas(octx, stroke, resolveSketchColor(stroke.c, palette));
+        }
+      }
+      for (const stroke of page.strokes) {
+        if (stroke.t !== "hl") {
+          renderStrokeToCanvas(octx, stroke, resolveSketchColor(stroke.c, palette));
+        }
       }
 
       drawImageList(octx, frontImages);
@@ -982,32 +1032,38 @@ export function PenNoteEditor({
 
         drawLayerImages(backImages);
 
-        for (const stroke of page.strokes) {
-          let minY = Infinity;
-          let maxY = -Infinity;
-          for (const pt of stroke.p) {
-            if (pt[1] < minY) minY = pt[1];
-            if (pt[1] > maxY) maxY = pt[1];
+        const drawStrokePass = (isHlPass: boolean) => {
+          for (const stroke of page.strokes) {
+            if ((stroke.t === "hl") !== isHlPass) continue;
+            let minY = Infinity;
+            let maxY = -Infinity;
+            for (const pt of stroke.p) {
+              if (pt[1] < minY) minY = pt[1];
+              if (pt[1] > maxY) maxY = pt[1];
+            }
+            const strokeBottomDoc = layout.top + maxY;
+            const strokeTopDoc = layout.top + minY;
+            if (strokeBottomDoc < viewTopLogical || strokeTopDoc > viewBottomLogical) {
+              continue;
+            }
+            let opacityScale = 1;
+            if (
+              playback.playing &&
+              playback.memoId &&
+              stroke.aid === playback.memoId &&
+              typeof stroke.at === "number" &&
+              stroke.at > playback.currentMs
+            ) {
+              opacityScale = 0.22;
+            }
+            renderStrokeToCanvas(ctx, stroke, resolveSketchColor(stroke.c, palette), {
+              opacityScale,
+            });
           }
-          const strokeBottomDoc = layout.top + maxY;
-          const strokeTopDoc = layout.top + minY;
-          if (strokeBottomDoc < viewTopLogical || strokeTopDoc > viewBottomLogical) {
-            continue;
-          }
-          let opacityScale = 1;
-          if (
-            playback.playing &&
-            playback.memoId &&
-            stroke.aid === playback.memoId &&
-            typeof stroke.at === "number" &&
-            stroke.at > playback.currentMs
-          ) {
-            opacityScale = 0.22;
-          }
-          renderStrokeToCanvas(ctx, stroke, resolveSketchColor(stroke.c, palette), {
-            opacityScale,
-          });
-        }
+        };
+
+        drawStrokePass(true);
+        drawStrokePass(false);
 
         drawLayerImages(frontImages);
       }
@@ -1215,6 +1271,22 @@ export function PenNoteEditor({
         }
       }
 
+      const ec = eraserCursorRef.current;
+      if (ec) {
+        const layout = layouts[ec.pageIndex];
+        if (layout) {
+          ctx.save();
+          ctx.translate(0, layout.top);
+          ctx.strokeStyle = accentCol;
+          ctx.lineWidth = 1.6 / effectiveScale;
+          ctx.setLineDash([4 / effectiveScale, 3 / effectiveScale]);
+          ctx.beginPath();
+          ctx.arc(ec.x, ec.y, Math.max(6, eraserSizeRef.current), 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
       ctx.restore();
     },
     [getScaleAndPan]
@@ -1390,10 +1462,28 @@ export function PenNoteEditor({
     renderStrokeToCanvas(ctx, previewStroke, resolved);
   }, [color, hlSize, lineStyle, openPopover, penBrush, penSize, refreshPalette, theme]);
 
+  const buildCurrentSerializedContent = useCallback((): string => {
+    const serialized = serializePenNoteContent({
+      v: 2,
+      w: baseWidth,
+      h: PEN_NOTE_DEFAULT_HEIGHT,
+      bg: paperBgRef.current,
+      pages: pagesRef.current,
+      ...(ocrTextRef.current ? { ocrText: ocrTextRef.current } : {}),
+      ...(audioMemosRef.current.length > 0 ? { audio: audioMemosRef.current } : {}),
+      favorites: favoritesRef.current,
+    });
+    contentRef.current = serialized;
+    dirtyDocRef.current = false;
+    return serialized;
+  }, [baseWidth]);
+
   const flushSave = useCallback(
     async (overrideTitle?: string, overrideContent?: string) => {
       const nextTitle = (overrideTitle ?? titleRef.current).trim() || "Untitled Pen Note";
-      const nextContent = overrideContent ?? contentRef.current;
+      const nextContent =
+        overrideContent ??
+        (dirtyDocRef.current ? buildCurrentSerializedContent() : contentRef.current);
       if (
         nextTitle === lastSavedRef.current.title &&
         nextContent === lastSavedRef.current.content
@@ -1415,7 +1505,7 @@ export function PenNoteEditor({
         setSaveError(err instanceof Error ? err.message : "Failed to save pen note.");
       }
     },
-    []
+    [buildCurrentSerializedContent]
   );
 
   const scheduleSave = useCallback(() => {
@@ -1431,34 +1521,41 @@ export function PenNoteEditor({
 
   const commitDocument = useCallback(
     (overrides?: Partial<Pick<PenNoteDocument, "ocrText" | "audio" | "favorites" | "bg">>) => {
-      const nextBg = overrides?.bg ?? paperBgRef.current;
-      const nextOcr = overrides?.ocrText ?? ocrTextRef.current;
-      const nextAudio = overrides?.audio ?? audioMemosRef.current;
-      const nextFavs = overrides?.favorites ?? favoritesRef.current;
+      if (overrides?.bg !== undefined) paperBgRef.current = overrides.bg;
+      if (overrides?.ocrText !== undefined) ocrTextRef.current = overrides.ocrText;
+      if (overrides?.audio !== undefined) audioMemosRef.current = overrides.audio;
+      if (overrides?.favorites !== undefined) favoritesRef.current = overrides.favorites;
 
-      const pagesSnapshot = clonePages(pagesRef.current);
-      setPagesState(pagesSnapshot);
-
-      const serialized = serializePenNoteContent({
-        v: 2,
-        w: baseWidth,
-        h: PEN_NOTE_DEFAULT_HEIGHT,
-        bg: nextBg,
-        pages: pagesSnapshot,
-        ...(nextOcr ? { ocrText: nextOcr } : {}),
-        ...(nextAudio.length > 0 ? { audio: nextAudio } : {}),
-        favorites: nextFavs,
-      });
-      contentRef.current = serialized;
+      // Avoid full stroke deep-clone & JSON serialization on every stroke commit
+      setPagesState(pagesRef.current.map((pg) => ({ ...pg })));
+      dirtyDocRef.current = true;
       scheduleSave();
     },
-    [baseWidth, scheduleSave]
+    [scheduleSave]
   );
 
+  const pushPageUndo = useCallback((pageIndex: number) => {
+    const pg = pagesRef.current[pageIndex];
+    if (!pg) return;
+    undoStackRef.current.push({
+      kind: "page",
+      pageIndex,
+      page: shallowClonePage(pg),
+    });
+    if (undoStackRef.current.length > 50) {
+      undoStackRef.current.shift();
+    }
+    redoStackRef.current = [];
+    setUndoCount(undoStackRef.current.length);
+    setRedoCount(0);
+  }, []);
+
   const pushUndoSnapshot = useCallback(() => {
-    const snap = clonePages(pagesRef.current);
-    undoStackRef.current.push(snap);
-    if (undoStackRef.current.length > 40) {
+    undoStackRef.current.push({
+      kind: "pages",
+      pages: shallowClonePages(pagesRef.current),
+    });
+    if (undoStackRef.current.length > 50) {
       undoStackRef.current.shift();
     }
     redoStackRef.current = [];
@@ -1475,7 +1572,9 @@ export function PenNoteEditor({
     }
     const prevId = noteIdRef.current;
     const prevTitle = titleRef.current.trim() || "Untitled Pen Note";
-    const prevContent = contentRef.current;
+    const prevContent = dirtyDocRef.current
+      ? buildCurrentSerializedContent()
+      : contentRef.current;
     if (
       prevTitle !== lastSavedRef.current.title ||
       prevContent !== lastSavedRef.current.content
@@ -1523,12 +1622,14 @@ export function PenNoteEditor({
     setTitle(note.title);
     titleRef.current = note.title;
     contentRef.current = note.content;
+    dirtyDocRef.current = false;
     lastSavedRef.current = { title: note.title, content: note.content };
     setSaveState("saved");
     setSaveError(null);
     refreshPalette();
     commitViewportNow(1, 0, 0);
   }, [
+    buildCurrentSerializedContent,
     cancelInertia,
     commitViewportNow,
     invalidatePageCache,
@@ -1567,7 +1668,9 @@ export function PenNoteEditor({
         window.clearTimeout(shapeHoldTimerRef.current);
       }
       const nextTitle = titleRef.current.trim() || "Untitled Pen Note";
-      const nextContent = contentRef.current;
+      const nextContent = dirtyDocRef.current
+        ? buildCurrentSerializedContent()
+        : contentRef.current;
       if (
         nextTitle !== lastSavedRef.current.title ||
         nextContent !== lastSavedRef.current.content
@@ -1578,7 +1681,7 @@ export function PenNoteEditor({
         });
       }
     };
-  }, []);
+  }, [buildCurrentSerializedContent]);
 
   // Observe stage size and theme attribute changes
   useEffect(() => {
@@ -1672,6 +1775,7 @@ export function PenNoteEditor({
         !popoverRef.current.contains(target) &&
         !penBtnRef.current?.contains(target) &&
         !hlBtnRef.current?.contains(target) &&
+        !eraserBtnRef.current?.contains(target) &&
         !canvasMoreBtnRef.current?.contains(target)
       ) {
         setOpenPopover(null);
@@ -1750,24 +1854,69 @@ export function PenNoteEditor({
   const eraseAtPoint = (pageIndex: number, lx: number, ly: number) => {
     const page = pagesRef.current[pageIndex];
     if (!page || page.strokes.length === 0) return;
-    const hitIdx = page.strokes.findIndex((st) => hitTestStroke(lx, ly, st, 15));
-    if (hitIdx === -1) return;
+
+    const r = eraserSizeRef.current;
+    if (eraserModeRef.current === "stroke") {
+      const hitIdx = page.strokes.findIndex((st) => hitTestStroke(lx, ly, st, r));
+      if (hitIdx === -1) return;
+      if (!erasedDirtyRef.current) {
+        pushPageUndo(pageIndex);
+        erasedDirtyRef.current = true;
+      }
+      page.strokes = page.strokes.filter((_, idx) => idx !== hitIdx);
+      invalidatePageCache(page.id);
+      redrawCommittedLayer();
+      return;
+    }
+
+    let changed = false;
+    const nextStrokes: SketchStroke[] = [];
+    for (const st of page.strokes) {
+      const pieces = eraseStrokeArea(st, lx, ly, r);
+      if (pieces === null) {
+        nextStrokes.push(st);
+      } else {
+        changed = true;
+        nextStrokes.push(...pieces);
+      }
+    }
+    if (!changed) return;
+
     if (!erasedDirtyRef.current) {
-      pushUndoSnapshot();
+      pushPageUndo(pageIndex);
       erasedDirtyRef.current = true;
     }
-    page.strokes = page.strokes.filter((_, idx) => idx !== hitIdx);
+    page.strokes = nextStrokes;
     invalidatePageCache(page.id);
     redrawCommittedLayer();
   };
 
   const handleUndo = () => {
-    const prev = undoStackRef.current.pop();
-    if (!prev) return;
-    redoStackRef.current.push(clonePages(pagesRef.current));
-    pagesRef.current = prev;
-    if (activePageIndexRef.current >= prev.length) {
-      activePageIndexRef.current = Math.max(0, prev.length - 1);
+    const entry = undoStackRef.current.pop();
+    if (!entry) return;
+    if (entry.kind === "page") {
+      const curPg = pagesRef.current[entry.pageIndex];
+      redoStackRef.current.push(
+        curPg
+          ? { kind: "page", pageIndex: entry.pageIndex, page: shallowClonePage(curPg) }
+          : { kind: "pages", pages: shallowClonePages(pagesRef.current) }
+      );
+      if (entry.pageIndex < pagesRef.current.length) {
+        const next = [...pagesRef.current];
+        next[entry.pageIndex] = shallowClonePage(entry.page);
+        pagesRef.current = next;
+        invalidatePageCache(entry.page.id);
+      }
+    } else {
+      redoStackRef.current.push({
+        kind: "pages",
+        pages: shallowClonePages(pagesRef.current),
+      });
+      pagesRef.current = shallowClonePages(entry.pages);
+      invalidatePageCache();
+    }
+    if (activePageIndexRef.current >= pagesRef.current.length) {
+      activePageIndexRef.current = Math.max(0, pagesRef.current.length - 1);
       setActivePageIndex(activePageIndexRef.current);
     }
     setSelection(null);
@@ -1775,26 +1924,91 @@ export function PenNoteEditor({
     selectedImageRef.current = null;
     setUndoCount(undoStackRef.current.length);
     setRedoCount(redoStackRef.current.length);
-    invalidatePageCache();
     redrawCommittedLayer();
     redrawLiveLayer();
     commitDocument();
   };
 
   const handleRedo = () => {
-    const next = redoStackRef.current.pop();
-    if (!next) return;
-    undoStackRef.current.push(clonePages(pagesRef.current));
-    pagesRef.current = next;
+    const entry = redoStackRef.current.pop();
+    if (!entry) return;
+    if (entry.kind === "page") {
+      const curPg = pagesRef.current[entry.pageIndex];
+      undoStackRef.current.push(
+        curPg
+          ? { kind: "page", pageIndex: entry.pageIndex, page: shallowClonePage(curPg) }
+          : { kind: "pages", pages: shallowClonePages(pagesRef.current) }
+      );
+      if (entry.pageIndex < pagesRef.current.length) {
+        const next = [...pagesRef.current];
+        next[entry.pageIndex] = shallowClonePage(entry.page);
+        pagesRef.current = next;
+        invalidatePageCache(entry.page.id);
+      }
+    } else {
+      undoStackRef.current.push({
+        kind: "pages",
+        pages: shallowClonePages(pagesRef.current),
+      });
+      pagesRef.current = shallowClonePages(entry.pages);
+      invalidatePageCache();
+    }
     setSelection(null);
     setSelectedImage(null);
     selectedImageRef.current = null;
     setUndoCount(undoStackRef.current.length);
     setRedoCount(redoStackRef.current.length);
-    invalidatePageCache();
     redrawCommittedLayer();
     redrawLiveLayer();
     commitDocument();
+  };
+
+  const handleExportPenNote = async (kind: "pdf" | "png") => {
+    setNoteMenuOpen(false);
+    if (exportingKind) return;
+    setExportingKind(kind);
+    try {
+      refreshPalette();
+      const tokens = themeTokensRef.current;
+      const baseOpts = {
+        defaultWidth: baseWidth,
+        defaultBg: paperBgRef.current,
+        palette: paletteCacheRef.current,
+        paperCol: tokens.paperCol,
+        borderCol: tokens.borderCol,
+        accentCol: tokens.accentCol,
+        imageCache: pdfImageCacheRef.current,
+      };
+      const cleanName =
+        (titleRef.current.trim() || "Untitled Pen Note")
+          .replace(/[\\/:*?"<>|]/g, "_")
+          .slice(0, 64) || "pen-note";
+
+      if (kind === "pdf") {
+        const blob = await exportPenNoteToPdfBlob(pagesRef.current, baseOpts);
+        const res = await shareOrDownloadExportBlob(blob, `${cleanName}.pdf`, "application/pdf");
+        showToast(res === "shared" ? "Shared PDF" : "Exported PDF");
+      } else {
+        const page = pagesRef.current[activePageIndexRef.current] ?? pagesRef.current[0];
+        if (!page) return;
+        const pageTag =
+          pagesRef.current.length > 1 ? `-p${activePageIndexRef.current + 1}` : "";
+        const blob = await exportPageToPngBlob(page, baseOpts);
+        const res = await shareOrDownloadExportBlob(
+          blob,
+          `${cleanName}${pageTag}.png`,
+          "image/png"
+        );
+        showToast(res === "shared" ? "Shared page PNG" : "Exported page PNG");
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        return;
+      }
+      showToast(err instanceof Error ? err.message : "Could not export pen note.");
+    } finally {
+      setExportingKind(null);
+    }
   };
 
   const handleClearActivePage = () => {
@@ -1802,7 +2016,7 @@ export function PenNoteEditor({
     const page = pagesRef.current[idx];
     setOpenPopover(null);
     if (!page || page.strokes.length === 0) return;
-    pushUndoSnapshot();
+    pushPageUndo(idx);
     page.strokes = [];
     invalidatePageCache(page.id);
     setSelection(null);
@@ -1816,7 +2030,7 @@ export function PenNoteEditor({
     const idx = activePageIndexRef.current;
     const page = pagesRef.current[idx];
     if (!page || page.h >= SKETCH_MAX_HEIGHT) return;
-    pushUndoSnapshot();
+    pushPageUndo(idx);
     page.h = Math.min(SKETCH_MAX_HEIGHT, page.h + PEN_NOTE_STEP_HEIGHT);
     invalidatePageCache(page.id);
     redrawCommittedLayer();
@@ -2094,7 +2308,7 @@ export function PenNoteEditor({
           name: file.name,
         };
 
-        pushUndoSnapshot();
+        pushPageUndo(pageIndex);
         targetPage.images = [...(targetPage.images ?? []), imgItem];
         invalidatePageCache(targetPage.id);
         setSelection(null);
@@ -2118,7 +2332,7 @@ export function PenNoteEditor({
       invalidatePageCache,
       note.id,
       onUploadAttachment,
-      pushUndoSnapshot,
+      pushPageUndo,
       redrawCommittedLayer,
       redrawLiveLayer,
       showToast,
@@ -2172,7 +2386,7 @@ export function PenNoteEditor({
     if (!page || !page.images) return;
     const idx = page.images.findIndex((im) => im.id === selImg.imageId);
     if (idx === -1) return;
-    pushUndoSnapshot();
+    pushPageUndo(selImg.pageIndex);
     const res = fn(page.images[idx], page.w ?? baseWidth, page.h);
     if (res) {
       page.images = page.images.map((im, i) => (i === idx ? res : im));
@@ -2193,7 +2407,7 @@ export function PenNoteEditor({
     const page = pagesRef.current[selImg.pageIndex];
     const src = page?.images?.find((im) => im.id === selImg.imageId);
     if (!page || !src) return;
-    pushUndoSnapshot();
+    pushPageUndo(selImg.pageIndex);
     const pageW = page.w ?? baseWidth;
     const copy: SketchImageItem = {
       ...src,
@@ -2219,7 +2433,7 @@ export function PenNoteEditor({
     if (!sel) return;
     const page = pagesRef.current[sel.pageIndex];
     if (!page) return;
-    pushUndoSnapshot();
+    pushPageUndo(sel.pageIndex);
     const selectedSet = new Set(sel.indices);
     const nextStrokes: SketchStroke[] = [];
     const nextIndices: number[] = [];
@@ -2250,7 +2464,7 @@ export function PenNoteEditor({
     if (!sel) return;
     const page = pagesRef.current[sel.pageIndex];
     if (!page) return;
-    pushUndoSnapshot();
+    pushPageUndo(sel.pageIndex);
     const addedIndices: number[] = [];
     for (const idx of sel.indices) {
       const orig = page.strokes[idx];
@@ -2522,7 +2736,7 @@ export function PenNoteEditor({
       const page = pagesRef.current[selDrag.pageIndex];
       if (!page) return;
       if (!selDrag.moved && Math.hypot(pt.x - selDrag.startX, pt.y - selDrag.startY) > 2) {
-        pushUndoSnapshot();
+        pushPageUndo(selDrag.pageIndex);
         selDrag.moved = true;
       }
       if (!selDrag.moved) return;
@@ -2877,7 +3091,10 @@ export function PenNoteEditor({
     if (activeTool === "eraser" || isHardwareEraser) {
       erasingPointerRef.current = true;
       erasedDirtyRef.current = false;
+      lastErasePtRef.current = { pageIndex: hit.pageIndex, x: hit.x, y: hit.y };
+      eraserCursorRef.current = { pageIndex: hit.pageIndex, x: hit.x, y: hit.y };
       eraseAtPoint(hit.pageIndex, hit.x, hit.y);
+      redrawLiveLayer();
       return;
     }
 
@@ -2965,7 +3182,7 @@ export function PenNoteEditor({
       const page = pagesRef.current[selDrag.pageIndex];
       if (!page) return;
       if (!selDrag.moved && Math.hypot(pt.x - selDrag.startX, pt.y - selDrag.startY) > 2) {
-        pushUndoSnapshot();
+        pushPageUndo(selDrag.pageIndex);
         selDrag.moved = true;
       }
       if (!selDrag.moved) return;
@@ -3119,7 +3336,7 @@ export function PenNoteEditor({
       const dx = pt.x - imgDrag.startX;
       const dy = pt.y - imgDrag.startY;
       if (!imgDrag.moved && Math.hypot(dx, dy) > 2) {
-        pushUndoSnapshot();
+        pushPageUndo(imgDrag.pageIndex);
         imgDrag.moved = true;
       }
       if (!imgDrag.moved) return;
@@ -3184,7 +3401,7 @@ export function PenNoteEditor({
       const page = pagesRef.current[selDrag.pageIndex];
       if (!page) return;
       if (!selDrag.moved && Math.hypot(pt.x - selDrag.startX, pt.y - selDrag.startY) > 2) {
-        pushUndoSnapshot();
+        pushPageUndo(selDrag.pageIndex);
         selDrag.moved = true;
       }
       if (!selDrag.moved) return;
@@ -3223,14 +3440,34 @@ export function PenNoteEditor({
     const events = samples.length > 0 ? samples : [nativeEvent];
 
     if (erasingPointerRef.current) {
+      const step = Math.max(4, eraserSizeRef.current * 0.45);
       for (const sample of events) {
         const hit = clientToPagePoint(
           sample.clientX,
           sample.clientY,
           activePageIndexRef.current
         );
-        if (hit) eraseAtPoint(hit.pageIndex, hit.x, hit.y);
+        if (!hit) continue;
+        const prev = lastErasePtRef.current;
+        if (prev && prev.pageIndex === hit.pageIndex) {
+          const dist = Math.hypot(hit.x - prev.x, hit.y - prev.y);
+          if (dist > step) {
+            const count = Math.min(24, Math.ceil(dist / step));
+            for (let k = 1; k < count; k += 1) {
+              const t = k / count;
+              eraseAtPoint(
+                hit.pageIndex,
+                prev.x + (hit.x - prev.x) * t,
+                prev.y + (hit.y - prev.y) * t
+              );
+            }
+          }
+        }
+        eraseAtPoint(hit.pageIndex, hit.x, hit.y);
+        lastErasePtRef.current = { pageIndex: hit.pageIndex, x: hit.x, y: hit.y };
+        eraserCursorRef.current = { pageIndex: hit.pageIndex, x: hit.x, y: hit.y };
       }
+      redrawLiveLayer();
       return;
     }
 
@@ -3451,6 +3688,9 @@ export function PenNoteEditor({
 
     if (erasingPointerRef.current) {
       erasingPointerRef.current = false;
+      lastErasePtRef.current = null;
+      eraserCursorRef.current = null;
+      redrawLiveLayer();
       if (erasedDirtyRef.current) {
         erasedDirtyRef.current = false;
         commitDocument();
@@ -3502,7 +3742,7 @@ export function PenNoteEditor({
       }
       const targetPage = pagesRef.current[finished.pageIndex];
       if (targetPage) {
-        pushUndoSnapshot();
+        pushPageUndo(finished.pageIndex);
         targetPage.strokes = [...targetPage.strokes, committedStroke];
         invalidatePageCache(targetPage.id);
         redrawCommittedLayer();
@@ -3857,6 +4097,34 @@ export function PenNoteEditor({
                 <button
                   type="button"
                   role="menuitem"
+                  disabled={exportingKind !== null}
+                  aria-label="Export or share pen note as PDF"
+                  onClick={() => void handleExportPenNote("pdf")}
+                  className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-45"
+                >
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-[var(--accent)]" aria-hidden="true">
+                    <path d="M12 3v12" />
+                    <path d="m7 8 5-5 5 5" />
+                    <path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2" />
+                  </svg>
+                  <span>{exportingKind === "pdf" ? "Exporting PDF..." : "Export / Share PDF"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={exportingKind !== null}
+                  aria-label="Export or share active page as PNG"
+                  onClick={() => void handleExportPenNote("png")}
+                  className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-45"
+                >
+                  <ImageGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                  <span>{exportingKind === "png" ? "Exporting PNG..." : "Export / Share Page (PNG)"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
                   onClick={() => {
                     setNoteMenuOpen(false);
                     void onSaveNote(note.id, { isPinned: !note.isPinned });
@@ -4077,14 +4345,19 @@ export function PenNoteEditor({
         </button>
 
         <button
+          ref={eraserBtnRef}
           type="button"
           aria-label="Eraser"
-          title="Eraser"
+          title="Eraser (tap again for Area / Stroke & size)"
           aria-pressed={tool === "eraser"}
           onClick={() => {
-            setTool("eraser");
-            setLastDrawTool("eraser");
-            setOpenPopover(null);
+            if (tool === "eraser") {
+              toggleToolbarPopover("eraser", eraserBtnRef.current);
+            } else {
+              setTool("eraser");
+              setLastDrawTool("eraser");
+              setOpenPopover(null);
+            }
           }}
           className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition-colors"
           style={{
@@ -4808,6 +5081,211 @@ export function PenNoteEditor({
                     </button>
                   ))}
                 </div>
+              </div>
+            </div>
+          )}
+
+          {openPopover === "eraser" && (
+            <div className="space-y-3">
+              <div>
+                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                  Eraser Mode
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: "area", label: "Area" },
+                      { id: "stroke", label: "Stroke" },
+                    ] as const
+                  ).map((m) => {
+                    const active = eraserMode === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setEraserMode(m.id)}
+                        className="min-h-[38px] rounded-lg border text-[12.5px] font-semibold transition-colors"
+                        style={{
+                          borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                          backgroundColor: active ? "var(--surface-selected)" : "transparent",
+                          color: active ? "var(--accent)" : "var(--text-primary)",
+                        }}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+                  {eraserMode === "area"
+                    ? "Erases parts of ink strokes along path"
+                    : "Deletes entire touched stroke at once"}
+                </p>
+              </div>
+
+              {(() => {
+                const min = 8;
+                const max = 60;
+                const step = 2;
+                const frac = Math.max(0, Math.min(1, (eraserSize - min) / (max - min)));
+                const ringPx = Math.round(7 + frac * 11);
+                const applyVal = (nextRaw: number) => {
+                  const snapped =
+                    Math.round(Math.max(min, Math.min(max, nextRaw)) / step) * step;
+                  setEraserSize(Math.round(snapped));
+                };
+                const updateFromClientX = (clientX: number) => {
+                  const el = eraserSizeTrackRef.current;
+                  if (!el) return;
+                  const rect = el.getBoundingClientRect();
+                  const innerPad = 14;
+                  const usable = Math.max(1, rect.width - innerPad * 2);
+                  const ratio = Math.max(
+                    0,
+                    Math.min(1, (clientX - rect.left - innerPad) / usable)
+                  );
+                  applyVal(min + ratio * (max - min));
+                };
+                return (
+                  <div>
+                    <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                      Eraser Size
+                    </p>
+                    <div className="flex items-center gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        aria-label="Decrease eraser size"
+                        onClick={() => applyVal(eraserSize - 4)}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border text-base font-semibold hover:bg-[var(--surface-hover)]"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        -
+                      </button>
+
+                      <div
+                        ref={eraserSizeTrackRef}
+                        role="slider"
+                        tabIndex={0}
+                        aria-label="Eraser size slider"
+                        aria-valuemin={min}
+                        aria-valuemax={max}
+                        aria-valuenow={eraserSize}
+                        onKeyDown={(e) => {
+                          if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+                            e.preventDefault();
+                            applyVal(eraserSize - step);
+                          } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+                            e.preventDefault();
+                            applyVal(eraserSize + step);
+                          }
+                        }}
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          try {
+                            e.currentTarget.setPointerCapture(e.pointerId);
+                          } catch {
+                            // Synthetic or uncapturable pointer
+                          }
+                          eraserSizeDragRef.current = true;
+                          updateFromClientX(e.clientX);
+                        }}
+                        onPointerMove={(e) => {
+                          if (!eraserSizeDragRef.current) return;
+                          updateFromClientX(e.clientX);
+                        }}
+                        onPointerUp={(e) => {
+                          eraserSizeDragRef.current = false;
+                          try {
+                            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                              e.currentTarget.releasePointerCapture(e.pointerId);
+                            }
+                          } catch {
+                            // Ignore release errors
+                          }
+                        }}
+                        onPointerCancel={() => {
+                          eraserSizeDragRef.current = false;
+                        }}
+                        className="relative flex h-8 min-w-0 flex-1 cursor-pointer touch-none items-center rounded-full border px-3.5 select-none"
+                        style={{
+                          backgroundColor: "var(--bg-canvas)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
+                        <div className="pointer-events-none flex w-full items-center justify-between">
+                          {Array.from({ length: 11 }, (_, idx) => {
+                            const barH = 4 + Math.round((idx / 10) * 10);
+                            return (
+                              <span
+                                key={idx}
+                                aria-hidden="true"
+                                className="w-[2px] rounded-full"
+                                style={{
+                                  height: `${barH}px`,
+                                  backgroundColor: "var(--text-secondary)",
+                                  opacity: idx / 10 <= frac ? 0.8 : 0.3,
+                                }}
+                              />
+                            );
+                          })}
+                        </div>
+
+                        <div className="pointer-events-none absolute inset-y-0 right-3.5 left-3.5">
+                          <div
+                            className="absolute top-1/2 flex h-[50px] w-8 -translate-x-1/2 -translate-y-[58%] flex-col items-center justify-between rounded-full border py-1.5 shadow-lg"
+                            style={{
+                              left: `${frac * 100}%`,
+                              backgroundColor: "var(--bg-elevated)",
+                              borderColor: "var(--accent)",
+                            }}
+                          >
+                            <span
+                              className="text-[10.5px] font-bold leading-none tabular-nums"
+                              style={{ color: "var(--text-primary)" }}
+                            >
+                              {eraserSize}
+                            </span>
+                            <span
+                              aria-hidden="true"
+                              className="block rounded-full border-2"
+                              style={{
+                                width: `${ringPx}px`,
+                                height: `${ringPx}px`,
+                                borderColor: "var(--text-primary)",
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        aria-label="Increase eraser size"
+                        onClick={() => applyVal(eraserSize + 4)}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border text-base font-semibold hover:bg-[var(--surface-hover)]"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div
+                className="border-t pt-2"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <button
+                  type="button"
+                  onClick={handleClearActivePage}
+                  className="ui-press flex min-h-[40px] w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium hover:bg-[var(--danger-hover-bg)]"
+                  style={{ color: "var(--danger)" }}
+                >
+                  <TrashGlyph size={14} className="shrink-0" />
+                  <span>Clear Active Page</span>
+                </button>
               </div>
             </div>
           )}
