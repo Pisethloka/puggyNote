@@ -15,7 +15,6 @@ import type {
   CalendarTaskCategory,
   CalendarTaskItem,
   CalendarTaskRecurrence,
-  CoverStampId,
   FolderItem,
   FolderTabColor,
   LayoutMode,
@@ -785,7 +784,6 @@ export function NotesWorkspace() {
         name?: string;
         parentId?: string | null;
         tabColor?: FolderTabColor;
-        coverStamp?: CoverStampId | null;
       }
     ) => {
       setActionError(null);
@@ -803,12 +801,6 @@ export function NotesWorkspace() {
         announce(`Renamed folder to ${payload.name}`);
       } else if (updates.tabColor) {
         announce(`Changed folder tab color to ${updates.tabColor}`);
-      } else if (updates.coverStamp !== undefined) {
-        announce(
-          updates.coverStamp
-            ? `Added ${updates.coverStamp} stamp`
-            : "Cleared folder stamp"
-        );
       } else if (updates.parentId !== undefined) {
         announce("Moved folder");
       }
@@ -921,7 +913,6 @@ export function NotesWorkspace() {
         isPinned?: boolean;
         tags?: string[];
         scheduledDate?: string | null;
-        coverStamp?: CoverStampId | null;
       }
     ) => {
       const res = await fetch(`/api/notes/${noteId}`, {
@@ -939,15 +930,8 @@ export function NotesWorkspace() {
       if (updates.folderId !== undefined) {
         await refreshWorkspaceSilent();
       }
-      if (updates.coverStamp !== undefined) {
-        announce(
-          updates.coverStamp
-            ? `Added ${updates.coverStamp} stamp`
-            : "Cleared note stamp"
-        );
-      }
     },
-    [announce, refreshWorkspaceSilent]
+    [refreshWorkspaceSilent]
   );
 
   const handleCreateCalendarTask = useCallback(
@@ -3808,9 +3792,6 @@ export function NotesWorkspace() {
         onChangeFolderTabColor={(folder, tabColor) =>
           void handleUpdateFolder(folder.id, { tabColor })
         }
-        onChangeFolderCoverStamp={(folder, coverStamp) =>
-          void handleUpdateFolder(folder.id, { coverStamp })
-        }
         onFolderLockAction={handleFolderLockAction}
         onDeleteFolder={(folder) =>
           setDialogState({ kind: "trash-folder", folder })
@@ -3835,13 +3816,6 @@ export function NotesWorkspace() {
         }
         onToggleFavorite={(note) =>
           void handleSaveNote(note.id, { isFavorite: !note.isFavorite })
-        }
-        onChangeNoteCoverStamp={(note, coverStamp) =>
-          void handleSaveNote(note.id, { coverStamp }).catch((err) =>
-            setActionError(
-              err instanceof Error ? err.message : "Could not update note stamp."
-            )
-          )
         }
         onNoteLockAction={handleNoteLockAction}
         onDeleteNote={(note) => setDialogState({ kind: "trash-note", note })}

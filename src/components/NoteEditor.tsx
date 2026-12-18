@@ -2293,7 +2293,6 @@ function NoteEditorInner({
             size={32}
             hasImages={note.attachmentCount > 0}
             isFavorite={note.isFavorite}
-            coverStamp={note.coverStamp}
             className="shrink-0"
           />
           <div className="min-w-0 flex-1">

@@ -1,8 +1,7 @@
 "use client";
 
 import { useId } from "react";
-import type { CoverStampId, FolderTabColor } from "@/types/notes";
-import { CoverStampBadgeSvg } from "@/components/icons/CoverStampGlyph";
+import type { FolderTabColor } from "@/types/notes";
 
 interface FolderIconProps {
   size?: number;
@@ -10,7 +9,6 @@ interface FolderIconProps {
   selected?: boolean;
   dropTarget?: boolean;
   tabColor?: FolderTabColor;
-  coverStamp?: CoverStampId | null;
   className?: string;
 }
 
@@ -20,7 +18,6 @@ export function FolderIcon({
   selected = false,
   dropTarget = false,
   tabColor = "burgundy",
-  coverStamp = null,
   className = "",
 }: FolderIconProps) {
   const uid = useId().replace(/:/g, "");
@@ -143,7 +140,6 @@ export function FolderIcon({
             strokeWidth="0.9"
             strokeLinecap="round"
           />
-          {coverStamp && <CoverStampBadgeSvg stamp={coverStamp} x={34} y={31} />}
         </g>
       </g>
     </svg>

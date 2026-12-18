@@ -59,7 +59,6 @@ import {
 } from "@/components/PenColorPickerPopover";
 import { PenNoteStyleModal, type NoteStyleScope } from "@/components/PenNoteStyleModal";
 import { FloatingReferenceWindow } from "@/components/FloatingReferenceWindow";
-import { CoverStampGlyph } from "@/components/icons/CoverStampGlyph";
 import {
   ArrowLeftGlyph,
   CloseGlyph,
@@ -4710,22 +4709,9 @@ export function PenNoteEditor({
         </button>
 
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          {!compactFocusMode && note.coverStamp ? (
-            <span
-              aria-label={`Cover stamp ${note.coverStamp}`}
-              title={`Stamp: ${note.coverStamp}`}
-              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border"
-              style={{
-                borderColor: "var(--border-subtle)",
-                backgroundColor: "var(--bg-elevated)",
-                color: "var(--accent)",
-              }}
-            >
-              <CoverStampGlyph stamp={note.coverStamp} size={14} />
-            </span>
-          ) : !compactFocusMode ? (
+          {!compactFocusMode && (
             <StylusPenGlyph size={15} className="hidden shrink-0 text-[var(--accent)] sm:inline" />
-          ) : null}
+          )}
           <label htmlFor="pen-note-title" className="sr-only">
             Pen note title
           </label>

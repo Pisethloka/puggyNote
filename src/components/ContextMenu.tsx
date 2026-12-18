@@ -2,7 +2,6 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
-  CoverStampId,
   FolderItem,
   FolderTabColor,
   NoteItem,
@@ -25,10 +24,6 @@ import {
   UnlockGlyph,
   UploadGlyph,
 } from "@/components/icons/UiGlyphs";
-import {
-  COVER_STAMP_OPTIONS,
-  CoverStampGlyph,
-} from "@/components/icons/CoverStampGlyph";
 import { FolderIcon } from "@/components/icons/FolderIcon";
 import { NoteIcon } from "@/components/icons/NoteIcon";
 
@@ -67,7 +62,6 @@ interface ContextMenuProps {
   onNewNoteInFolder: (folder: FolderItem) => void;
   onNewPenNoteInFolder?: (folder: FolderItem) => void;
   onChangeFolderTabColor: (folder: FolderItem, color: FolderTabColor) => void;
-  onChangeFolderCoverStamp: (folder: FolderItem, stamp: CoverStampId | null) => void;
   onFolderLockAction: (folder: FolderItem, action: "set" | "unlock" | "lock-now" | "change" | "remove") => void;
   onDeleteFolder: (folder: FolderItem) => void;
   onOpenNote: (note: NoteItem) => void;
@@ -78,7 +72,6 @@ interface ContextMenuProps {
   onMoveOutNote: (note: NoteItem) => void;
   onTogglePin: (note: NoteItem) => void;
   onToggleFavorite: (note: NoteItem) => void;
-  onChangeNoteCoverStamp: (note: NoteItem, stamp: CoverStampId | null) => void;
   onNoteLockAction: (note: NoteItem, action: "set" | "unlock" | "lock-now" | "change" | "remove") => void;
   onDeleteNote: (note: NoteItem) => void;
   onRestoreTarget: (target: NonNullable<ContextTarget>) => void;
@@ -106,7 +99,6 @@ export function ContextMenu({
   onNewNoteInFolder,
   onNewPenNoteInFolder,
   onChangeFolderTabColor,
-  onChangeFolderCoverStamp,
   onFolderLockAction,
   onDeleteFolder,
   onOpenNote,
@@ -117,7 +109,6 @@ export function ContextMenu({
   onMoveOutNote,
   onTogglePin,
   onToggleFavorite,
-  onChangeNoteCoverStamp,
   onNoteLockAction,
   onDeleteNote,
   onRestoreTarget,
@@ -607,67 +598,6 @@ export function ContextMenu({
             </div>
           </div>
 
-          <div className="px-3 py-1.5">
-            <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--text-secondary)]">
-              Cover Stamp
-            </p>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                role="menuitem"
-                aria-label="Clear folder cover stamp"
-                title="No stamp"
-                onClick={() => {
-                  onChangeFolderCoverStamp(target.folder, null);
-                  onClose();
-                }}
-                className="flex h-7 w-7 items-center justify-center rounded-md border text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)]"
-                style={{
-                  borderColor:
-                    target.folder.coverStamp === null
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                  backgroundColor:
-                    target.folder.coverStamp === null
-                      ? "var(--surface-selected)"
-                      : "transparent",
-                }}
-              >
-                <CloseGlyph size={11} />
-              </button>
-              {COVER_STAMP_OPTIONS.map((opt) => {
-                const active = target.folder.coverStamp === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="menuitem"
-                    aria-label={`Set folder cover stamp to ${opt.label}`}
-                    title={opt.label}
-                    onClick={() => {
-                      onChangeFolderCoverStamp(
-                        target.folder,
-                        active ? null : opt.id
-                      );
-                      onClose();
-                    }}
-                    className="flex h-7 w-7 items-center justify-center rounded-md border transition-transform hover:scale-105"
-                    style={{
-                      borderColor: active
-                        ? "var(--accent)"
-                        : "var(--border-subtle)",
-                      backgroundColor: active
-                        ? "var(--surface-selected)"
-                        : "transparent",
-                    }}
-                  >
-                    <CoverStampGlyph stamp={opt.id} size={15} />
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
           <div
             role="separator"
             className="my-1 border-t"
@@ -895,73 +825,6 @@ export function ContextMenu({
             <PlusGlyph size={15} className="shrink-0 text-[var(--text-secondary)]" />
             <span>New Folder</span>
           </button>
-
-          <div
-            role="separator"
-            className="my-1 border-t"
-            style={{ borderColor: "var(--border-subtle)" }}
-          />
-
-          <div className="px-3 py-1.5">
-            <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--text-secondary)]">
-              Cover Stamp
-            </p>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                role="menuitem"
-                aria-label="Clear note cover stamp"
-                title="No stamp"
-                onClick={() => {
-                  onChangeNoteCoverStamp(target.note, null);
-                  onClose();
-                }}
-                className="flex h-7 w-7 items-center justify-center rounded-md border text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)]"
-                style={{
-                  borderColor:
-                    target.note.coverStamp === null
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                  backgroundColor:
-                    target.note.coverStamp === null
-                      ? "var(--surface-selected)"
-                      : "transparent",
-                }}
-              >
-                <CloseGlyph size={11} />
-              </button>
-              {COVER_STAMP_OPTIONS.map((opt) => {
-                const active = target.note.coverStamp === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="menuitem"
-                    aria-label={`Set note cover stamp to ${opt.label}`}
-                    title={opt.label}
-                    onClick={() => {
-                      onChangeNoteCoverStamp(
-                        target.note,
-                        active ? null : opt.id
-                      );
-                      onClose();
-                    }}
-                    className="flex h-7 w-7 items-center justify-center rounded-md border transition-transform hover:scale-105"
-                    style={{
-                      borderColor: active
-                        ? "var(--accent)"
-                        : "var(--border-subtle)",
-                      backgroundColor: active
-                        ? "var(--surface-selected)"
-                        : "transparent",
-                    }}
-                  >
-                    <CoverStampGlyph stamp={opt.id} size={15} />
-                  </button>
-                );
-              })}
-            </div>
-          </div>
 
           <div
             role="separator"

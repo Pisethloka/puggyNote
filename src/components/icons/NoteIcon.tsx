@@ -1,15 +1,12 @@
 "use client";
 
 import { useId } from "react";
-import type { CoverStampId } from "@/types/notes";
-import { CoverStampBadgeSvg } from "@/components/icons/CoverStampGlyph";
 
 interface NoteIconProps {
   size?: number;
   hasImages?: boolean;
   isFavorite?: boolean;
   selected?: boolean;
-  coverStamp?: CoverStampId | null;
   className?: string;
 }
 
@@ -18,7 +15,6 @@ export function NoteIcon({
   hasImages = false,
   isFavorite = false,
   selected = false,
-  coverStamp = null,
   className = "",
 }: NoteIconProps) {
   const uid = useId().replace(/:/g, "");
@@ -113,8 +109,6 @@ export function NoteIcon({
             strokeLinejoin="round"
           />
         )}
-
-        {coverStamp && <CoverStampBadgeSvg stamp={coverStamp} x={32} y={32} />}
       </g>
     </svg>
   );

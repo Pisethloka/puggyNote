@@ -228,31 +228,31 @@ export function PenNoteStyleModal({
                 activeSection === "cover" ? "var(--accent)" : "var(--border-subtle)",
             }}
           >
-            <div
-              className="relative flex h-[106px] w-full items-center justify-center overflow-hidden rounded-lg border p-1 shadow-md"
-              style={{
-                borderColor: "var(--border-subtle)",
-                backgroundColor: "var(--bg-canvas)",
-              }}
-            >
-              {draftCoverUrl ? (
-                <div className="relative flex h-full w-fit max-w-full items-center justify-center overflow-hidden rounded-md shadow-sm">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={draftCoverUrl}
-                    alt="Selected notebook cover"
-                    className="block h-full w-auto max-w-full object-contain"
-                  />
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0 left-0 w-2"
-                    style={{
-                      background:
-                        "linear-gradient(to right, rgba(0,0,0,0.4), rgba(255,255,255,0.16), transparent)",
-                    }}
-                  />
-                </div>
-              ) : (
+            {draftCoverUrl ? (
+              <div className="relative flex h-[106px] w-fit max-w-full items-center justify-center overflow-hidden rounded-r-md rounded-l-[2px] shadow-md">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={draftCoverUrl}
+                  alt="Selected notebook cover"
+                  className="block h-full w-auto max-w-full object-contain"
+                />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 left-0 w-2"
+                  style={{
+                    background:
+                      "linear-gradient(to right, rgba(0,0,0,0.4), rgba(255,255,255,0.16), transparent)",
+                  }}
+                />
+              </div>
+            ) : (
+              <div
+                className="flex h-[106px] w-[78px] items-center justify-center overflow-hidden rounded-lg border shadow-md"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  backgroundColor: "var(--bg-canvas)",
+                }}
+              >
                 <span
                   className="flex h-9 w-9 items-center justify-center rounded-full border"
                   style={{
@@ -266,8 +266,8 @@ export function PenNoteStyleModal({
                     <path d="M5 12h14" />
                   </svg>
                 </span>
-              )}
-            </div>
+              </div>
+            )}
             <span
               className="text-[12.5px] font-semibold"
               style={{
@@ -357,7 +357,7 @@ export function PenNoteStyleModal({
                   className="group flex flex-col items-center gap-1.5 text-center"
                 >
                   <div
-                    className="flex aspect-[3/4] w-full flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-dashed transition-transform group-active:scale-[0.97]"
+                    className="flex h-[124px] w-[86px] flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-dashed transition-transform group-active:scale-[0.97]"
                     style={{
                       backgroundColor: "var(--bg-canvas)",
                       borderColor: !draftCover ? "var(--accent)" : "var(--border-subtle)",
@@ -386,18 +386,24 @@ export function PenNoteStyleModal({
                     className="group flex flex-col items-center gap-1.5 text-center"
                   >
                     <div
-                      className="relative flex aspect-[3/4] w-full items-center justify-center overflow-hidden rounded-xl border-2 p-1 shadow-sm transition-transform group-active:scale-[0.97]"
+                      className="relative flex h-[124px] w-fit max-w-full items-center justify-center overflow-hidden rounded-r-lg rounded-l-[2px] shadow-sm transition-transform group-active:scale-[0.97]"
                       style={{
-                        backgroundColor: "var(--bg-canvas)",
-                        borderColor: "var(--accent)",
-                        boxShadow: "0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent)",
+                        boxShadow: "0 0 0 2px var(--bg-chrome), 0 0 0 4px var(--accent)",
                       }}
                     >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={draftCoverUrl}
                         alt="Custom uploaded cover"
-                        className="block h-full w-full object-contain"
+                        className="block h-full w-auto max-w-full object-contain"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 left-0 w-1.5"
+                        style={{
+                          background:
+                            "linear-gradient(to right, rgba(0,0,0,0.34), rgba(255,255,255,0.14), transparent)",
+                        }}
                       />
                     </div>
                     <span
@@ -420,32 +426,28 @@ export function PenNoteStyleModal({
                       className="group flex flex-col items-center gap-1.5 text-center"
                     >
                       <div
-                        className="relative flex aspect-[3/4] w-full items-center justify-center overflow-hidden rounded-xl border-2 p-1 shadow-sm transition-transform group-active:scale-[0.97]"
+                        className="relative flex h-[124px] w-fit max-w-full items-center justify-center overflow-hidden rounded-r-lg rounded-l-[2px] shadow-sm transition-transform group-active:scale-[0.97]"
                         style={{
-                          backgroundColor: "var(--bg-canvas)",
-                          borderColor: active ? "var(--accent)" : "var(--border-subtle)",
                           boxShadow: active
-                            ? "0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent)"
+                            ? "0 0 0 2px var(--bg-chrome), 0 0 0 4px var(--accent)"
                             : undefined,
                         }}
                       >
-                        <div className="relative flex h-full w-fit max-w-full items-center justify-center overflow-hidden rounded-md">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={preset.src}
-                            alt={preset.label}
-                            className="block h-full w-auto max-w-full object-contain"
-                            loading="lazy"
-                          />
-                          <span
-                            aria-hidden="true"
-                            className="pointer-events-none absolute inset-y-0 left-0 w-1.5"
-                            style={{
-                              background:
-                                "linear-gradient(to right, rgba(0,0,0,0.34), rgba(255,255,255,0.14), transparent)",
-                            }}
-                          />
-                        </div>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={preset.src}
+                          alt={preset.label}
+                          className="block h-full w-auto max-w-full object-contain"
+                          loading="lazy"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-y-0 left-0 w-1.5"
+                          style={{
+                            background:
+                              "linear-gradient(to right, rgba(0,0,0,0.34), rgba(255,255,255,0.14), transparent)",
+                          }}
+                        />
                       </div>
                       <span
                         className="text-[11.5px] font-medium leading-tight"

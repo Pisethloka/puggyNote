@@ -248,7 +248,6 @@ export function Sidebar({
                     selected={isSelected}
                     dropTarget={isDropTarget}
                     tabColor={folder.tabColor}
-                    coverStamp={folder.coverStamp}
                     className="shrink-0"
                   />
                   <span className="min-w-0 flex-1 truncate">{folder.name}</span>
