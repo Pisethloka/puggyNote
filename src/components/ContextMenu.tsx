@@ -134,15 +134,16 @@ export function ContextMenu({
     const menu = menuRef.current;
     if (!menu) return;
 
-    const rect = menu.getBoundingClientRect();
+    const width = menu.offsetWidth || menu.getBoundingClientRect().width;
+    const height = menu.offsetHeight || menu.getBoundingClientRect().height;
     const pad = 8;
     const left = Math.max(
       pad,
-      Math.min(target.x, window.innerWidth - rect.width - pad)
+      Math.min(target.x, window.innerWidth - width - pad)
     );
     const top = Math.max(
       pad,
-      Math.min(target.y, window.innerHeight - rect.height - pad)
+      Math.min(target.y, window.innerHeight - height - pad)
     );
     setPosition({ left, top });
 
@@ -239,7 +240,7 @@ export function ContextMenu({
         ref={menuRef}
         role="menu"
         aria-label={ariaLabel}
-        className={`context-menu-floating surface-pop smooth-scroll-pane fixed inset-x-3 bottom-3 z-50 max-h-[75dvh] overflow-y-auto rounded-xl border py-2 shadow-2xl sm:inset-auto sm:max-h-none sm:overflow-visible sm:rounded-lg sm:py-1.5 sm:shadow-lg ${
+        className={`context-menu-floating surface-pop smooth-scroll-pane fixed inset-x-3 bottom-3 z-50 max-h-[75dvh] overflow-y-auto rounded-xl border py-2 shadow-2xl sm:inset-auto sm:max-h-[calc(100dvh-20px)] sm:overflow-y-auto sm:rounded-lg sm:py-1.5 sm:shadow-lg ${
           target.type === "workspace" ? "sm:w-[252px]" : "sm:w-[228px]"
         }`}
         style={

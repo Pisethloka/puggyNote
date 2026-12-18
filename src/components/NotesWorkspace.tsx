@@ -939,8 +939,15 @@ export function NotesWorkspace() {
       if (updates.folderId !== undefined) {
         await refreshWorkspaceSilent();
       }
+      if (updates.coverStamp !== undefined) {
+        announce(
+          updates.coverStamp
+            ? `Added ${updates.coverStamp} stamp`
+            : "Cleared note stamp"
+        );
+      }
     },
-    [refreshWorkspaceSilent]
+    [announce, refreshWorkspaceSilent]
   );
 
   const handleCreateCalendarTask = useCallback(
@@ -3830,7 +3837,11 @@ export function NotesWorkspace() {
           void handleSaveNote(note.id, { isFavorite: !note.isFavorite })
         }
         onChangeNoteCoverStamp={(note, coverStamp) =>
-          void handleSaveNote(note.id, { coverStamp })
+          void handleSaveNote(note.id, { coverStamp }).catch((err) =>
+            setActionError(
+              err instanceof Error ? err.message : "Could not update note stamp."
+            )
+          )
         }
         onNoteLockAction={handleNoteLockAction}
         onDeleteNote={(note) => setDialogState({ kind: "trash-note", note })}

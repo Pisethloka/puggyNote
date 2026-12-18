@@ -18,6 +18,7 @@ import {
 } from "@/lib/sketch";
 import { FolderIcon } from "@/components/icons/FolderIcon";
 import { NoteIcon } from "@/components/icons/NoteIcon";
+import { CoverStampGlyph } from "@/components/icons/CoverStampGlyph";
 import {
   AlertGlyph,
   ArrowLeftGlyph,
@@ -747,16 +748,17 @@ function FileGridInner({
                 {listCoverUrl ? (
                   <span
                     aria-hidden="true"
-                    className="relative h-6 w-5 shrink-0 overflow-hidden rounded border shadow-xs"
+                    className="relative flex h-7 w-fit max-w-[26px] shrink-0 items-center justify-center overflow-hidden rounded border shadow-xs"
                     style={{
                       borderColor: isSelected ? "var(--accent)" : "var(--border-subtle)",
+                      backgroundColor: "var(--bg-canvas)",
                     }}
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={listCoverUrl}
                       alt=""
-                      className="h-full w-full object-cover"
+                      className="block h-full w-auto max-w-full object-contain"
                       loading="lazy"
                     />
                   </span>
@@ -785,6 +787,20 @@ function FileGridInner({
                 <span className="truncate text-[13.5px] font-semibold text-[var(--text-primary)]">
                   {note.title}
                 </span>
+                {!showLockShield && isPen && note.coverStamp && (
+                  <span
+                    aria-label={`Cover stamp ${note.coverStamp}`}
+                    title={`Stamp: ${note.coverStamp}`}
+                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      backgroundColor: "var(--bg-chrome)",
+                      color: "var(--accent)",
+                    }}
+                  >
+                    <CoverStampGlyph stamp={note.coverStamp} size={12} />
+                  </span>
+                )}
                 {(note.isLocked || note.inheritedLockFolderId) && (
                   <span
                     className="shrink-0 text-[var(--accent)]"
@@ -1109,7 +1125,21 @@ function FileGridInner({
                     }}
                   >
                     <div className="min-w-0 space-y-1.5">
-                      <div className="flex items-start justify-between gap-1 pr-7">
+                      <div className="flex items-start gap-1.5 pr-7">
+                        {!showLockShield && note.coverStamp && (
+                          <span
+                            aria-label={`Cover stamp ${note.coverStamp}`}
+                            title={`Stamp: ${note.coverStamp}`}
+                            className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border"
+                            style={{
+                              borderColor: "var(--border-subtle)",
+                              backgroundColor: "var(--bg-chrome)",
+                              color: "var(--accent)",
+                            }}
+                          >
+                            <CoverStampGlyph stamp={note.coverStamp} size={13} />
+                          </span>
+                        )}
                         <span className="line-clamp-2 break-words text-[14px] font-semibold leading-[1.3] text-[var(--text-primary)]">
                           {note.title}
                         </span>
@@ -1122,24 +1152,35 @@ function FileGridInner({
                         </div>
                       ) : isPen && penPreview && coverUrl ? (
                         <div
-                          className="relative mt-1 h-[108px] w-full overflow-hidden rounded-lg border shadow-sm"
-                          style={{ borderColor: "var(--border-subtle)" }}
+                          className="relative mt-1.5 flex w-full items-center justify-center rounded-lg border px-2 py-2"
+                          style={{
+                            borderColor: "var(--border-subtle)",
+                            backgroundColor: "var(--bg-canvas)",
+                          }}
                         >
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={coverUrl}
-                            alt=""
-                            className="pointer-events-none h-full w-full object-cover"
-                            loading="lazy"
-                          />
-                          <span
-                            aria-hidden="true"
-                            className="pointer-events-none absolute inset-y-0 left-0 w-3"
+                          <div
+                            className="relative h-[138px] w-fit max-w-full overflow-hidden rounded-md border shadow-md"
                             style={{
-                              background:
-                                "linear-gradient(to right, rgba(0,0,0,0.34) 0%, rgba(0,0,0,0.08) 45%, rgba(255,255,255,0.12) 60%, transparent 100%)",
+                              borderColor:
+                                "color-mix(in srgb, var(--border-subtle) 85%, transparent)",
                             }}
-                          />
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={coverUrl}
+                              alt=""
+                              className="pointer-events-none block h-full w-auto max-w-full object-contain"
+                              loading="lazy"
+                            />
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-y-0 left-0 w-2.5"
+                              style={{
+                                background:
+                                  "linear-gradient(to right, rgba(0,0,0,0.34) 0%, rgba(0,0,0,0.08) 45%, rgba(255,255,255,0.12) 60%, transparent 100%)",
+                              }}
+                            />
+                          </div>
                           {(penPreview.pageCount > 1 || penPreview.audioCount > 0) && (
                             <div className="pointer-events-none absolute right-1.5 bottom-1.5 flex items-center gap-1">
                               {penPreview.audioCount > 0 && (
