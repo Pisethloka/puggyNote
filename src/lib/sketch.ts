@@ -1,3 +1,5 @@
+import { sanitizeNoteCover } from "@/lib/note-covers";
+
 export type SketchColorId =
   | "ink"
   | "burgundy"
@@ -97,6 +99,7 @@ export interface PenNoteDocument {
   w: number;
   h: number;
   bg: SketchPaperBg;
+  cover?: string;
   pages: SketchPage[];
   ocrText?: string;
   audio?: SketchAudioMemo[];
@@ -552,6 +555,7 @@ export function parsePenNoteContent(content: string): PenNoteDocument {
         ? parsed.ocrText
         : undefined;
     const audio = sanitizeAudioList(parsed.audio);
+    const cover = sanitizeNoteCover(parsed.cover);
     const favorites = sanitizeFavorites(parsed.favorites);
 
     return {
@@ -559,6 +563,7 @@ export function parsePenNoteContent(content: string): PenNoteDocument {
       w: defaultW,
       h: defaultH,
       bg: defaultBg,
+      ...(cover ? { cover } : {}),
       pages,
       ...(ocrText ? { ocrText } : {}),
       ...(audio ? { audio } : {}),
@@ -606,11 +611,13 @@ export function serializePenNoteContent(doc: PenNoteDocument): string {
     return out;
   });
 
+  const cover = sanitizeNoteCover(doc.cover);
   const payload: PenNoteDocument = {
     v: 2,
     w: defaultW,
     h: defaultH,
     bg: defaultBg,
+    ...(cover ? { cover } : {}),
     pages,
     ...(doc.ocrText && doc.ocrText.trim() ? { ocrText: doc.ocrText.trim() } : {}),
     ...(doc.audio && doc.audio.length > 0 ? { audio: doc.audio } : {}),
@@ -650,6 +657,7 @@ export function extractPenNoteSvgPreview(
   width: number;
   height: number;
   bg: SketchPaperBg;
+  cover?: string;
   pdfBgAttId?: string;
   pageCount: number;
   audioCount: number;
@@ -703,6 +711,7 @@ export function extractPenNoteSvgPreview(
     width,
     height: previewHeight,
     bg: firstPage?.bg ?? doc.bg,
+    ...(doc.cover ? { cover: doc.cover } : {}),
     pdfBgAttId: firstPage?.pdfBg?.attId,
     pageCount: doc.pages.length,
     audioCount: doc.audio?.length ?? 0,

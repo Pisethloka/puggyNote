@@ -52,7 +52,11 @@ import { spawnClickRipple } from "@/lib/motion";
 import { PenOcrModal } from "@/components/PenOcrModal";
 import { PenPageDrawer } from "@/components/PenPageDrawer";
 import { PenVoiceBar } from "@/components/PenVoiceBar";
-import { PenColorPickerPopover, recordRecentInkColor } from "@/components/PenColorPickerPopover";
+import {
+  PenColorPickerPopover,
+  loadRecentColors,
+  recordRecentInkColor,
+} from "@/components/PenColorPickerPopover";
 import { PenNoteStyleModal, type NoteStyleScope } from "@/components/PenNoteStyleModal";
 import { FloatingReferenceWindow } from "@/components/FloatingReferenceWindow";
 import {
@@ -90,7 +94,7 @@ import {
 type PenToolMode = "pen" | "hl" | "eraser" | "lasso" | "hand";
 type EraserMode = "area" | "stroke";
 type SaveState = "saved" | "saving" | "unsaved" | "error";
-type OpenPopover = null | "pen" | "hl" | "eraser" | "canvas";
+type OpenPopover = null | "pen" | "hl" | "eraser" | "tools";
 
 type UndoEntry =
   | { kind: "page"; pageIndex: number; page: SketchPage }
@@ -155,11 +159,6 @@ const SHAPE_TOAST_LABEL: Record<DetectedShapeKind, string> = {
   arrow: "Snapped to arrow",
 };
 
-const EXTRA_INK_HEXES: Array<{ label: string; hex: `#${string}` }> = [
-  { label: "Crimson", hex: "#e03e3e" },
-  { label: "Sky", hex: "#0ea5e9" },
-];
-
 function cssColorToHex(raw: string): `#${string}` {
   const s = raw.trim();
   if (/^#[0-9a-f]{6}$/i.test(s)) return s.toLowerCase() as `#${string}`;
@@ -174,13 +173,6 @@ function cssColorToHex(raw: string): `#${string}` {
   }
   return "#1c1b1a";
 }
-
-const EDITOR_THEMES: Array<{ id: ThemeId; label: string }> = [
-  { id: "light", label: "Light" },
-  { id: "sepia", label: "Warm Paper" },
-  { id: "slate", label: "Slate" },
-  { id: "dark", label: "Dark" },
-];
 
 function shallowClonePage(pg: SketchPage): SketchPage {
   return {
@@ -336,7 +328,6 @@ export function PenNoteEditor({
   onCreateTextNoteFromOcr,
   sidebarToggle,
   theme,
-  onChangeTheme,
 }: PenNoteEditorProps) {
   const [initialDoc] = useState<PenNoteDocument>(() => parsePenNoteContent(note.content));
 
@@ -358,6 +349,7 @@ export function PenNoteEditor({
   const [shapeAssistEnabled, setShapeAssistEnabled] = useState<boolean>(false);
   const [readOnlyMode, setReadOnlyMode] = useState<boolean>(false);
   const [paperBg, setPaperBg] = useState<SketchPaperBg>(initialDoc.bg);
+  const [noteCover, setNoteCover] = useState<string | undefined>(initialDoc.cover);
 
   const [pagesState, setPagesState] = useState<SketchPage[]>(initialDoc.pages);
   const [activePageIndex, setActivePageIndex] = useState<number>(0);
@@ -366,6 +358,9 @@ export function PenNoteEditor({
   );
   const [hlQuickColors, setHlQuickColors] = useState<SketchColorValue[]>(() =>
     loadQuickColors(HL_QUICK_COLORS_KEY, DEFAULT_HL_QUICK_COLORS)
+  );
+  const [recentColors, setRecentColors] = useState<Array<`#${string}`>>(() =>
+    loadRecentColors()
   );
   const [audioMemos, setAudioMemos] = useState<SketchAudioMemo[]>(
     initialDoc.audio ?? []
@@ -445,7 +440,7 @@ export function PenNoteEditor({
   const penBtnRef = useRef<HTMLButtonElement>(null);
   const hlBtnRef = useRef<HTMLButtonElement>(null);
   const eraserBtnRef = useRef<HTMLButtonElement>(null);
-  const canvasMoreBtnRef = useRef<HTMLButtonElement>(null);
+  const toolsMoreBtnRef = useRef<HTMLButtonElement>(null);
   const noteMenuRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -461,6 +456,7 @@ export function PenNoteEditor({
   const audioMemosRef = useRef<SketchAudioMemo[]>(audioMemos);
   const ocrTextRef = useRef<string>(ocrText);
   const paperBgRef = useRef<SketchPaperBg>(paperBg);
+  const noteCoverRef = useRef<string | undefined>(noteCover);
   const penColorRef = useRef<SketchColorValue>(penColor);
   const hlColorRef = useRef<SketchColorValue>(hlColor);
   const pageDrawerOpenRef = useRef<boolean>(pageDrawerOpen);
@@ -722,6 +718,15 @@ export function PenNoteEditor({
 
   const quickColorKind: "pen" | "hl" =
     tool === "hl" ? "hl" : tool === "pen" ? "pen" : lastWritingTool;
+
+  const recordAndSyncRecentColor = useCallback((val: SketchColorValue) => {
+    const hex = cssColorToHex(
+      isHexColor(val)
+        ? val
+        : paletteCacheRef.current[val] ?? getBrushFallbackHex(val)
+    );
+    setRecentColors(recordRecentInkColor(hex));
+  }, []);
 
   useEffect(() => {
     audioMemosRef.current = audioMemos;
@@ -1692,6 +1697,7 @@ export function PenNoteEditor({
       w: baseWidth,
       h: PEN_NOTE_DEFAULT_HEIGHT,
       bg: paperBgRef.current,
+      ...(noteCoverRef.current ? { cover: noteCoverRef.current } : {}),
       pages: pagesRef.current,
       ...(ocrTextRef.current ? { ocrText: ocrTextRef.current } : {}),
       ...(audioMemosRef.current.length > 0 ? { audio: audioMemosRef.current } : {}),
@@ -1744,10 +1750,15 @@ export function PenNoteEditor({
 
   const commitDocument = useCallback(
     (
-      overrides?: Partial<Pick<PenNoteDocument, "ocrText" | "audio" | "bg">>,
+      overrides?: Partial<Pick<PenNoteDocument, "ocrText" | "audio" | "bg">> & {
+        cover?: string | null;
+      },
       options?: { syncPagesState?: boolean }
     ) => {
       if (overrides?.bg !== undefined) paperBgRef.current = overrides.bg;
+      if (overrides && "cover" in overrides) {
+        noteCoverRef.current = overrides.cover ?? undefined;
+      }
       if (overrides?.ocrText !== undefined) ocrTextRef.current = overrides.ocrText;
       if (overrides?.audio !== undefined) audioMemosRef.current = overrides.audio;
 
@@ -1894,6 +1905,8 @@ export function PenNoteEditor({
     setActivePageIndex(0);
     paperBgRef.current = parsed.bg;
     setPaperBg(parsed.bg);
+    noteCoverRef.current = parsed.cover;
+    setNoteCover(parsed.cover);
     const nextAudio = parsed.audio ?? [];
     audioMemosRef.current = nextAudio;
     setAudioMemos(nextAudio);
@@ -2172,7 +2185,7 @@ export function PenNoteEditor({
         !penBtnRef.current?.contains(target) &&
         !hlBtnRef.current?.contains(target) &&
         !eraserBtnRef.current?.contains(target) &&
-        !canvasMoreBtnRef.current?.contains(target)
+        !toolsMoreBtnRef.current?.contains(target)
       ) {
         setOpenPopover(null);
       }
@@ -2468,9 +2481,19 @@ export function PenNoteEditor({
     showToast("Extended page height");
   };
 
-  const handleApplyNoteStyle = (nextBg: SketchPaperBg, scope: NoteStyleScope) => {
+  const handleApplyNoteStyle = ({
+    bg: nextBg,
+    scope,
+    cover: nextCover,
+  }: {
+    bg: SketchPaperBg;
+    scope: NoteStyleScope;
+    cover?: string;
+  }) => {
     paperBgRef.current = nextBg;
     setPaperBg(nextBg);
+    noteCoverRef.current = nextCover;
+    setNoteCover(nextCover);
     if (scope === "all") {
       pagesRef.current.forEach((pg) => {
         pg.bg = nextBg;
@@ -2484,9 +2507,21 @@ export function PenNoteEditor({
       }
     }
     redrawCommittedLayer();
-    commitDocument({ bg: nextBg }, { syncPagesState: true });
+    commitDocument({ bg: nextBg, cover: nextCover ?? null }, { syncPagesState: true });
     setNoteStyleModalOpen(false);
     setOpenPopover(null);
+    showToast(nextCover ? "Updated note cover & page style" : "Updated note style");
+  };
+
+  const handleUploadCustomCover = async (file: File): Promise<string | null> => {
+    if (!onUploadAttachment) return null;
+    try {
+      const att = await onUploadAttachment(note.id, file);
+      return `att:${att.id}`;
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not upload cover image.");
+      return null;
+    }
   };
 
   // Multi-page drawer actions
@@ -3117,7 +3152,7 @@ export function PenNoteEditor({
               }
               editingQuickSlotRef.current = null;
             }
-            recordRecentInkColor(picked);
+            setRecentColors(recordRecentInkColor(picked));
             showToast(`Picked color ${picked.toUpperCase()}`);
           } catch {
             showToast("Could not sample color at that spot");
@@ -4717,39 +4752,33 @@ export function PenNoteEditor({
           </span>
         )}
 
-        <button
-          type="button"
-          aria-pressed={readOnlyMode}
-          aria-label={readOnlyMode ? "Exit reading mode" : "Reading mode"}
-          title={readOnlyMode ? "Exit Read Mode (tap to write again)" : "Read Mode (scroll safely without drawing)"}
-          onClick={(e) => {
-            spawnClickRipple(e);
-            setOpenPopover(null);
-            const next = !readOnlyMode;
-            setReadOnlyMode(next);
-            if (next) {
-              setSelectedImage(null);
-              selectedImageRef.current = null;
-              setSelection(null);
-              selectionRef.current = null;
-              redrawLiveLayer();
-            }
-            showToast(next ? "Read Mode ON: Swipe safely to read" : "Write Mode ON");
-          }}
-          className={`ui-press ui-ripple-host flex shrink-0 items-center justify-center gap-1 rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)] ${
-            compactFocusMode ? "h-10 w-10" : "h-11 w-11 md:w-auto md:px-2.5"
-          }`}
-          style={{
-            borderColor: readOnlyMode ? "var(--accent)" : "var(--border-subtle)",
-            backgroundColor: readOnlyMode ? "var(--surface-selected)" : undefined,
-          }}
-        >
-          <EyeGlyph
-            size={16}
-            className={readOnlyMode ? "text-[var(--accent)]" : "text-[var(--text-primary)]"}
-          />
-          {!compactFocusMode && <span className="hidden text-[12px] font-medium md:inline">Read</span>}
-        </button>
+        {onToggleCompactFocus && (
+          <button
+            type="button"
+            aria-pressed={compactFocusMode}
+            aria-label={compactFocusMode ? "Exit split focus mode" : "Split focus mode"}
+            title="Split Focus Mode"
+            onClick={(e) => {
+              spawnClickRipple(e);
+              setOpenPopover(null);
+              setNoteMenuOpen(false);
+              onToggleCompactFocus();
+            }}
+            className={`ui-press ui-ripple-host flex shrink-0 items-center justify-center gap-1.5 rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)] ${
+              compactFocusMode ? "h-10 w-10" : "h-11 w-11 md:w-auto md:px-2.5"
+            }`}
+            style={{
+              borderColor: compactFocusMode ? "var(--accent)" : "var(--border-subtle)",
+              backgroundColor: compactFocusMode ? "var(--surface-selected)" : undefined,
+            }}
+          >
+            <SlidersGlyph
+              size={15}
+              className={compactFocusMode ? "text-[var(--accent)]" : "text-[var(--text-primary)]"}
+            />
+            {!compactFocusMode && <span className="hidden text-[12px] font-medium md:inline">Focus</span>}
+          </button>
+        )}
 
         <button
           type="button"
@@ -4966,6 +4995,66 @@ export function PenNoteEditor({
                   role="menuitem"
                   onClick={() => {
                     setNoteMenuOpen(false);
+                    setOpenPopover(null);
+                    void runHandwritingOcr(false);
+                  }}
+                  className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                >
+                  <OcrTextGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                  <span>Convert Handwriting (OCR)</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setNoteMenuOpen(false);
+                    setOpenPopover(null);
+                    handleExtendActivePage();
+                  }}
+                  className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                >
+                  <PagesGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                  <span>Extend Page Height</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={readOnlyMode}
+                  onClick={() => {
+                    setNoteMenuOpen(false);
+                    setOpenPopover(null);
+                    const next = !readOnlyMode;
+                    setReadOnlyMode(next);
+                    if (next) {
+                      setSelectedImage(null);
+                      selectedImageRef.current = null;
+                      setSelection(null);
+                      selectionRef.current = null;
+                      redrawLiveLayer();
+                    }
+                    showToast(next ? "Read Mode ON: Swipe safely to read" : "Write Mode ON");
+                  }}
+                  className="ui-press flex min-h-[42px] w-full items-center justify-between gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <EyeGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                    <span>Read Mode</span>
+                  </span>
+                  <span
+                    className="text-[11px] font-semibold"
+                    style={{ color: readOnlyMode ? "var(--accent)" : "var(--text-secondary)" }}
+                  >
+                    {readOnlyMode ? "On" : "Off"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setNoteMenuOpen(false);
                     void onSaveNote(note.id, { isPinned: !note.isPinned });
                   }}
                   className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
@@ -5027,60 +5116,6 @@ export function PenNoteEditor({
                       <span>Remove Passcode</span>
                     </button>
                   </>
-                )}
-
-                {theme && onChangeTheme && (
-                  <div
-                    className="my-1 border-t px-1 pt-2"
-                    style={{ borderColor: "var(--border-subtle)" }}
-                  >
-                    <p className="mb-1.5 px-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
-                      Theme
-                    </p>
-                    <div className="grid grid-cols-2 gap-1">
-                      {EDITOR_THEMES.map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          aria-pressed={theme === opt.id}
-                          onClick={() => onChangeTheme(opt.id)}
-                          className="min-h-[36px] truncate rounded border px-2 text-[12px] font-medium"
-                          style={{
-                            borderColor:
-                              theme === opt.id ? "var(--accent)" : "var(--border-subtle)",
-                            backgroundColor:
-                              theme === opt.id ? "var(--surface-selected)" : "transparent",
-                            color: theme === opt.id ? "var(--accent)" : "var(--text-primary)",
-                          }}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {onToggleCompactFocus && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setNoteMenuOpen(false);
-                      onToggleCompactFocus();
-                    }}
-                    className="ui-press flex min-h-[42px] w-full items-center justify-between gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <SlidersGlyph size={15} className="shrink-0 text-[var(--accent)]" />
-                      <span>Split Focus Mode</span>
-                    </span>
-                    <span
-                      className="text-[11px] font-semibold"
-                      style={{ color: compactFocusMode ? "var(--accent)" : "var(--text-secondary)" }}
-                    >
-                      {compactFocusMode ? "On" : "Off"}
-                    </span>
-                  </button>
                 )}
 
                 <div
@@ -5345,6 +5380,7 @@ export function PenNoteEditor({
                   switchTool(quickColorKind);
                 }
                 setActiveInkColor(slotColor, quickColorKind);
+                recordAndSyncRecentColor(slotColor);
                 setOpenPopover(null);
               }}
               onDoubleClick={(e) => {
@@ -5420,93 +5456,21 @@ export function PenNoteEditor({
         </button>
 
         <button
-          type="button"
-          onClick={() => {
-            setOpenPopover(null);
-            imageFileInputRef.current?.click();
-          }}
-          aria-label="Insert image onto page"
-          title="Insert image"
-          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-        >
-          <ImageGlyph size={15} />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setOpenPopover(null);
-            setPageDrawerOpen(true);
-          }}
-          aria-label={`Pages and PDF slides (${pagesState.length})`}
-          title="Pages & PDF slides"
-          className="ui-press flex h-10 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] font-semibold"
-          style={{
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-primary)",
-          }}
-        >
-          <PagesGlyph size={14} />
-          <span>{pagesState.length}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setVoiceBarVisible((prev) => !prev)}
-          aria-label="Voice memo and ink sync"
-          aria-pressed={voiceBarVisible}
-          title="Voice Memo + Ink Sync"
-          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition-colors"
-          style={{
-            borderColor: voiceBarVisible ? "var(--accent)" : "transparent",
-            backgroundColor: voiceBarVisible ? "var(--surface-selected)" : "transparent",
-            color: voiceBarVisible ? "var(--accent)" : "var(--text-primary)",
-          }}
-        >
-          <MicGlyph size={15} />
-        </button>
-
-        <button
-          type="button"
-          aria-pressed={penOnly}
-          onClick={() => {
-            const next = !penOnly;
-            setPenOnly(next);
-            manualTouchUnlockRef.current = !next;
-            showToast(
-              next
-                ? "Palm lock ON: Stylus writes, 1 finger scrolls, 2 fingers zoom"
-                : "Touch + Pen enabled"
-            );
-          }}
-          aria-label={penOnly ? "Palm lock active" : "Touch drawing enabled"}
-          title={penOnly ? "Palm Lock ON" : "Touch + Pen"}
-          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition-colors"
-          style={{
-            borderColor: penOnly ? "var(--accent)" : "transparent",
-            backgroundColor: penOnly ? "var(--surface-selected)" : "transparent",
-            color: penOnly ? "var(--accent)" : "var(--text-primary)",
-          }}
-        >
-          <PalmLockGlyph size={15} />
-        </button>
-
-        <button
-          ref={canvasMoreBtnRef}
+          ref={toolsMoreBtnRef}
           type="button"
           aria-haspopup="dialog"
-          aria-expanded={openPopover === "canvas"}
-          onClick={() => toggleToolbarPopover("canvas", canvasMoreBtnRef.current)}
-          aria-label="Paper template, OCR, and canvas options"
-          title="Paper, OCR & Canvas Options"
+          aria-expanded={openPopover === "tools"}
+          onClick={() => toggleToolbarPopover("tools", toolsMoreBtnRef.current)}
+          aria-label="More pen tools"
+          title="Insert image, Pages, Voice memo, Palm lock"
           className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition-colors"
           style={{
-            borderColor: openPopover === "canvas" ? "var(--accent)" : "transparent",
-            backgroundColor: openPopover === "canvas" ? "var(--surface-selected)" : "transparent",
-            color: openPopover === "canvas" ? "var(--accent)" : "var(--text-primary)",
+            borderColor: openPopover === "tools" ? "var(--accent)" : "transparent",
+            backgroundColor: openPopover === "tools" ? "var(--surface-selected)" : "transparent",
+            color: openPopover === "tools" ? "var(--accent)" : "var(--text-primary)",
           }}
         >
-          <SlidersGlyph size={15} />
+          <MoreHorizontalGlyph size={16} />
         </button>
       </div>
 
@@ -5891,107 +5855,124 @@ export function PenNoteEditor({
                 </div>
               )}
 
-              {/* Ink Color Swatches + Custom Color Picker */}
-              <div>
-                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
-                  Color
-                </p>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {SKETCH_COLORS.map((c) => {
-                    const popoverColor = openPopover === "hl" ? hlColor : penColor;
-                    const targetKind = openPopover === "hl" ? "hl" : "pen";
-                    const selected = popoverColor === c.id;
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        aria-label={`Color ${c.label}`}
-                        onClick={() => setActiveInkColor(c.id, targetKind)}
-                        className="flex h-8 w-8 items-center justify-center rounded-full border"
-                        style={{
-                          borderColor: selected ? "var(--accent)" : "var(--border-subtle)",
-                          boxShadow: selected ? "0 0 0 2px var(--accent)" : undefined,
-                        }}
-                      >
-                        <span
-                          className="h-5.5 w-5.5 rounded-full border border-black/15"
-                          style={{ backgroundColor: `var(${c.cssVar}, ${c.fallback})` }}
-                        />
-                      </button>
-                    );
-                  })}
-
-                  {EXTRA_INK_HEXES.map((ex) => {
-                    const popoverColor = openPopover === "hl" ? hlColor : penColor;
-                    const targetKind = openPopover === "hl" ? "hl" : "pen";
-                    const selected = popoverColor === ex.hex;
-                    return (
-                      <button
-                        key={ex.hex}
-                        type="button"
-                        aria-label={`Color ${ex.label}`}
-                        onClick={() => setActiveInkColor(ex.hex, targetKind)}
-                        className="flex h-8 w-8 items-center justify-center rounded-full border"
-                        style={{
-                          borderColor: selected ? "var(--accent)" : "var(--border-subtle)",
-                          boxShadow: selected ? "0 0 0 2px var(--accent)" : undefined,
-                        }}
-                      >
-                        <span
-                          className="h-5.5 w-5.5 rounded-full border border-black/15"
-                          style={{ backgroundColor: ex.hex }}
-                        />
-                      </button>
-                    );
-                  })}
-
-                  <button
-                    type="button"
-                    aria-label="Custom color picker"
-                    title="Swatches & Spectrum color picker"
-                    onClick={() => {
+              {/* Quick Color Swatches + Recent 3 Colors + Custom Picker */}
+              <div className="space-y-2.5">
+                <div>
+                  <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                    Quick Colors
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(openPopover === "hl" ? hlQuickColors : penQuickColors).map((qc, idx) => {
                       const popoverColor = openPopover === "hl" ? hlColor : penColor;
                       const targetKind = openPopover === "hl" ? "hl" : "pen";
-                      refreshPalette();
-                      const initial = cssColorToHex(
-                        isHexColor(popoverColor)
-                          ? popoverColor
-                          : paletteCacheRef.current[popoverColor] ??
-                              getBrushFallbackHex(popoverColor)
+                      const selected = popoverColor === qc;
+                      return (
+                        <button
+                          key={`${targetKind}-pop-${idx}`}
+                          type="button"
+                          aria-label={`Popover quick color ${idx + 1}`}
+                          onClick={() => {
+                            setActiveInkColor(qc, targetKind);
+                            recordAndSyncRecentColor(qc);
+                          }}
+                          className="flex h-8 w-8 items-center justify-center rounded-full border"
+                          style={{
+                            borderColor: selected ? "var(--accent)" : "var(--border-subtle)",
+                            boxShadow: selected ? "0 0 0 2px var(--accent)" : undefined,
+                          }}
+                        >
+                          <span
+                            className="h-5.5 w-5.5 rounded-full border border-black/15"
+                            style={{ backgroundColor: getBrushColorCss(qc) }}
+                          />
+                        </button>
                       );
-                      editingQuickSlotRef.current = null;
-                      setColorPickerTargetKind(targetKind);
-                      setColorPickerInitialHex(initial);
-                      setColorPickerCoords({
-                        top: Math.max(
-                          52,
-                          Math.min(popoverCoords.top, Math.max(52, window.innerHeight - 460))
-                        ),
-                        left: Math.max(
-                          8,
-                          Math.min(popoverCoords.left, Math.max(8, window.innerWidth - 316))
-                        ),
-                      });
-                      setColorPickerKey((k) => k + 1);
-                      setOpenPopover(null);
-                      setColorPickerOpen(true);
-                    }}
-                    className="relative flex h-8 w-8 cursor-pointer items-center justify-center overflow-hidden rounded-full border"
-                    style={{
-                      borderColor: isHexColor(
-                        openPopover === "hl" ? hlColor : penColor
-                      )
-                        ? "var(--accent)"
-                        : "var(--border-subtle)",
-                      boxShadow: isHexColor(
-                        openPopover === "hl" ? hlColor : penColor
-                      )
-                        ? "0 0 0 2px var(--accent)"
-                        : undefined,
-                      background:
-                        "conic-gradient(#ef4444, #f59e0b, #10b981, #3b82f6, #8b5cf6, #ef4444)",
-                    }}
-                  />
+                    })}
+
+                    <button
+                      type="button"
+                      aria-label="Custom color picker"
+                      title="Swatches & Spectrum color picker"
+                      onClick={() => {
+                        const popoverColor = openPopover === "hl" ? hlColor : penColor;
+                        const targetKind = openPopover === "hl" ? "hl" : "pen";
+                        refreshPalette();
+                        const initial = cssColorToHex(
+                          isHexColor(popoverColor)
+                            ? popoverColor
+                            : paletteCacheRef.current[popoverColor] ??
+                                getBrushFallbackHex(popoverColor)
+                        );
+                        editingQuickSlotRef.current = null;
+                        setColorPickerTargetKind(targetKind);
+                        setColorPickerInitialHex(initial);
+                        setColorPickerCoords({
+                          top: Math.max(
+                            52,
+                            Math.min(popoverCoords.top, Math.max(52, window.innerHeight - 460))
+                          ),
+                          left: Math.max(
+                            8,
+                            Math.min(popoverCoords.left, Math.max(8, window.innerWidth - 316))
+                          ),
+                        });
+                        setColorPickerKey((k) => k + 1);
+                        setOpenPopover(null);
+                        setColorPickerOpen(true);
+                      }}
+                      className="relative flex h-8 w-8 cursor-pointer items-center justify-center overflow-hidden rounded-full border"
+                      style={{
+                        borderColor: isHexColor(
+                          openPopover === "hl" ? hlColor : penColor
+                        )
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                        boxShadow: isHexColor(
+                          openPopover === "hl" ? hlColor : penColor
+                        )
+                          ? "0 0 0 2px var(--accent)"
+                          : undefined,
+                        background:
+                          "conic-gradient(#ef4444, #f59e0b, #10b981, #3b82f6, #8b5cf6, #ef4444)",
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                    Recent
+                  </p>
+                  <div className="flex items-center gap-1.5">
+                    {recentColors.slice(0, 3).map((rc, idx) => {
+                      const popoverColor = openPopover === "hl" ? hlColor : penColor;
+                      const targetKind = openPopover === "hl" ? "hl" : "pen";
+                      const selected =
+                        isHexColor(popoverColor) &&
+                        popoverColor.toLowerCase() === rc.toLowerCase();
+                      return (
+                        <button
+                          key={`${rc}-${idx}`}
+                          type="button"
+                          aria-label={`Recent color ${rc}`}
+                          onClick={() => {
+                            setActiveInkColor(rc, targetKind);
+                            recordAndSyncRecentColor(rc);
+                          }}
+                          className="flex h-8 w-8 items-center justify-center rounded-full border"
+                          style={{
+                            borderColor: selected ? "var(--accent)" : "var(--border-subtle)",
+                            boxShadow: selected ? "0 0 0 2px var(--accent)" : undefined,
+                          }}
+                        >
+                          <span
+                            className="h-5.5 w-5.5 rounded-full border border-black/15"
+                            style={{ backgroundColor: rc }}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             </div>
@@ -6202,102 +6183,89 @@ export function PenNoteEditor({
             </div>
           )}
 
-          {openPopover === "canvas" && (
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[12px] font-medium">Page Zoom</span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    aria-label="Zoom out"
-                    onClick={() => stepZoomBy(0.84)}
-                    disabled={zoom <= MIN_ZOOM + 0.01}
-                    className="flex h-8 w-8 items-center justify-center rounded border text-sm font-semibold hover:bg-[var(--surface-hover)] disabled:opacity-35"
-                    style={{ borderColor: "var(--border-subtle)" }}
-                  >
-                    -
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Reset zoom to 100%"
-                    onClick={resetViewportView}
-                    className="min-h-[32px] rounded border px-2 text-[11px] font-semibold tabular-nums hover:bg-[var(--surface-hover)]"
-                    style={{ borderColor: "var(--border-subtle)" }}
-                  >
-                    {Math.round(zoom * 100)}%
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Zoom in"
-                    onClick={() => stepZoomBy(1.18)}
-                    disabled={zoom >= MAX_ZOOM - 0.05}
-                    className="flex h-8 w-8 items-center justify-center rounded border text-sm font-semibold hover:bg-[var(--surface-hover)] disabled:opacity-35"
-                    style={{ borderColor: "var(--border-subtle)" }}
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
+          {openPopover === "tools" && (
+            <div className="space-y-1">
+              <p className="mb-1.5 px-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                More Tools
+              </p>
 
-              <div
-                className="space-y-1 border-t pt-2"
-                style={{ borderColor: "var(--border-subtle)" }}
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenPopover(null);
+                  imageFileInputRef.current?.click();
+                }}
+                className="ui-press flex min-h-[40px] w-full items-center gap-2.5 rounded-md px-2 text-left text-[13px] font-medium hover:bg-[var(--surface-hover)]"
               >
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpenPopover(null);
-                    imageFileInputRef.current?.click();
-                  }}
-                  className="ui-press flex min-h-[40px] w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium hover:bg-[var(--surface-hover)]"
-                >
-                  <ImageGlyph size={14} className="shrink-0 text-[var(--accent)]" />
-                  <span>Insert Image onto Page</span>
-                </button>
+                <ImageGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                <span>Insert Image</span>
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => void runHandwritingOcr(false)}
-                  className="ui-press flex min-h-[40px] w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium hover:bg-[var(--surface-hover)]"
-                >
-                  <OcrTextGlyph size={14} className="shrink-0 text-[var(--accent)]" />
-                  <span>Convert Page Handwriting (OCR)</span>
-                </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenPopover(null);
+                  setPageDrawerOpen(true);
+                }}
+                className="ui-press flex min-h-[40px] w-full items-center justify-between gap-2.5 rounded-md px-2 text-left text-[13px] font-medium hover:bg-[var(--surface-hover)]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <PagesGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                  <span>Pages &amp; PDF Slides</span>
+                </span>
+                <span className="rounded bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--text-secondary)]">
+                  {pagesState.length}
+                </span>
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpenPopover(null);
-                    handleAddBlankPage();
-                  }}
-                  className="ui-press flex min-h-[40px] w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium hover:bg-[var(--surface-hover)]"
+              <button
+                type="button"
+                aria-pressed={voiceBarVisible}
+                onClick={() => {
+                  setOpenPopover(null);
+                  setVoiceBarVisible((prev) => !prev);
+                }}
+                className="ui-press flex min-h-[40px] w-full items-center justify-between gap-2.5 rounded-md px-2 text-left text-[13px] font-medium hover:bg-[var(--surface-hover)]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <MicGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                  <span>Voice Memo + Ink Sync</span>
+                </span>
+                <span
+                  className="text-[11px] font-semibold"
+                  style={{ color: voiceBarVisible ? "var(--accent)" : "var(--text-secondary)" }}
                 >
-                  <PlusGlyph size={14} className="shrink-0 text-[var(--accent)]" />
-                  <span>Add New Page</span>
-                </button>
+                  {voiceBarVisible ? "On" : "Off"}
+                </span>
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpenPopover(null);
-                    handleExtendActivePage();
-                  }}
-                  className="ui-press flex min-h-[40px] w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium hover:bg-[var(--surface-hover)]"
+              <button
+                type="button"
+                aria-pressed={penOnly}
+                onClick={() => {
+                  const next = !penOnly;
+                  setPenOnly(next);
+                  manualTouchUnlockRef.current = !next;
+                  setOpenPopover(null);
+                  showToast(
+                    next
+                      ? "Palm lock ON: Stylus writes, 1 finger scrolls, 2 fingers zoom"
+                      : "Touch + Pen enabled"
+                  );
+                }}
+                className="ui-press flex min-h-[40px] w-full items-center justify-between gap-2.5 rounded-md px-2 text-left text-[13px] font-medium hover:bg-[var(--surface-hover)]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <PalmLockGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                  <span>Palm Lock</span>
+                </span>
+                <span
+                  className="text-[11px] font-semibold"
+                  style={{ color: penOnly ? "var(--accent)" : "var(--text-secondary)" }}
                 >
-                  <PagesGlyph size={14} className="shrink-0 text-[var(--accent)]" />
-                  <span>Extend Page Height</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleClearActivePage}
-                  className="ui-press flex min-h-[40px] w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium hover:bg-[var(--danger-hover-bg)]"
-                  style={{ color: "var(--danger)" }}
-                >
-                  <TrashGlyph size={14} className="shrink-0" />
-                  <span>Clear Active Page</span>
-                </button>
-              </div>
+                  {penOnly ? "On" : "Off"}
+                </span>
+              </button>
             </div>
           )}
           </div>
@@ -6342,6 +6310,7 @@ export function PenNoteEditor({
               switchTool(targetKind);
             }
             setActiveInkColor(hex, targetKind);
+            setRecentColors(loadRecentColors());
             setColorPickerOpen(false);
           }}
           onStartEyedropper={() => {
@@ -6644,14 +6613,14 @@ export function PenNoteEditor({
               borderColor: "var(--accent)",
             }}
           >
-            {SKETCH_COLORS.map((c) => (
+            {penQuickColors.map((qc, idx) => (
               <button
-                key={c.id}
+                key={`lasso-color-${idx}`}
                 type="button"
-                aria-label={`Recolor selection ${c.label}`}
-                onClick={() => mutateSelectionStrokes((st) => ({ ...st, c: c.id }))}
+                aria-label={`Recolor selection color ${idx + 1}`}
+                onClick={() => mutateSelectionStrokes((st) => ({ ...st, c: qc }))}
                 className="h-8 w-8 rounded-full border border-black/15"
-                style={{ backgroundColor: `var(${c.cssVar}, ${c.fallback})` }}
+                style={{ backgroundColor: getBrushColorCss(qc) }}
               />
             ))}
 
@@ -6798,7 +6767,9 @@ export function PenNoteEditor({
         <PenNoteStyleModal
           open
           currentBg={pagesState[activePageIndex]?.bg ?? paperBg}
+          currentCover={noteCover}
           pageCount={pagesState.length}
+          onUploadCover={onUploadAttachment ? handleUploadCustomCover : undefined}
           onCancel={() => setNoteStyleModalOpen(false)}
           onApply={handleApplyNoteStyle}
         />

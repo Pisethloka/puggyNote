@@ -86,7 +86,7 @@ function hslToHex(h: number, sPct: number, lPct: number): `#${string}` {
   return rgbToHex(Math.round(f(0) * 255), Math.round(f(8) * 255), Math.round(f(4) * 255));
 }
 
-function loadRecentColors(): Array<`#${string}`> {
+export function loadRecentColors(): Array<`#${string}`> {
   if (typeof window === "undefined") return DEFAULT_RECENT_COLORS;
   try {
     const raw = window.localStorage.getItem(RECENT_COLORS_KEY);

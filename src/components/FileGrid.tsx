@@ -9,6 +9,7 @@ import type {
   ViewMode,
 } from "@/types/notes";
 import type { DragPayload } from "@/components/Sidebar";
+import { resolveNoteCoverUrl } from "@/lib/note-covers";
 import {
   SKETCH_COLORS,
   extractPenNoteSvgPreview,
@@ -645,7 +646,16 @@ function FileGridInner({
         {notes.map((note) => {
           const isSelected = isSelectedItem("note", note.id);
           const isDraggingSelf = isBeingDragged("note", note.id);
-          const isPen = isPenNoteContent(note.content);
+          const isLocked = Boolean(note.isLocked || note.inheritedLockFolderId);
+          const isUnlocked =
+            unlockedNoteIds.has(note.id) ||
+            (note.inheritedLockFolderId !== null &&
+              unlockedFolderIds.has(note.inheritedLockFolderId));
+          const showLockShield = isLocked && !isUnlocked;
+          const isPen = !showLockShield && isPenNoteContent(note.content);
+          const listCoverUrl = isPen
+            ? resolveNoteCoverUrl(extractPenNoteSvgPreview(note.content, 1)?.cover)
+            : null;
           const detailsParts: string[] = [];
           if (note.isPinned) detailsParts.push("Pinned");
           if (isPen) detailsParts.push("Pen note");
@@ -734,7 +744,23 @@ function FileGridInner({
               }}
             >
               <span className="flex min-w-0 items-center gap-2.5">
-                {isPen ? (
+                {listCoverUrl ? (
+                  <span
+                    aria-hidden="true"
+                    className="relative h-6 w-5 shrink-0 overflow-hidden rounded border shadow-xs"
+                    style={{
+                      borderColor: isSelected ? "var(--accent)" : "var(--border-subtle)",
+                    }}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={listCoverUrl}
+                      alt=""
+                      className="h-full w-full object-cover"
+                      loading="lazy"
+                    />
+                  </span>
+                ) : isPen ? (
                   <span
                     aria-hidden="true"
                     className="flex h-5 w-5 shrink-0 items-center justify-center rounded border"
@@ -1001,6 +1027,9 @@ function FileGridInner({
               const showLockShield = isLocked && !isUnlocked;
               const isPen = !showLockShield && isPenNoteContent(note.content);
               const penPreview = isPen ? extractPenNoteSvgPreview(note.content) : null;
+              const coverUrl = penPreview?.cover
+                ? resolveNoteCoverUrl(penPreview.cover)
+                : null;
               const summary =
                 showLockShield || isPen ? null : extractNotePreview(note.content);
 
@@ -1090,6 +1119,53 @@ function FileGridInner({
                         <div className="flex items-center gap-1.5 pt-2 text-[12px] font-medium text-[var(--text-secondary)]">
                           <LockGlyph size={13} className="shrink-0 text-[var(--accent)]" />
                           <span>Locked note</span>
+                        </div>
+                      ) : isPen && penPreview && coverUrl ? (
+                        <div
+                          className="relative mt-1 h-[108px] w-full overflow-hidden rounded-lg border shadow-sm"
+                          style={{ borderColor: "var(--border-subtle)" }}
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={coverUrl}
+                            alt=""
+                            className="pointer-events-none h-full w-full object-cover"
+                            loading="lazy"
+                          />
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-y-0 left-0 w-3"
+                            style={{
+                              background:
+                                "linear-gradient(to right, rgba(0,0,0,0.34) 0%, rgba(0,0,0,0.08) 45%, rgba(255,255,255,0.12) 60%, transparent 100%)",
+                            }}
+                          />
+                          {(penPreview.pageCount > 1 || penPreview.audioCount > 0) && (
+                            <div className="pointer-events-none absolute right-1.5 bottom-1.5 flex items-center gap-1">
+                              {penPreview.audioCount > 0 && (
+                                <span
+                                  className="inline-flex h-4 items-center gap-0.5 rounded px-1 text-[9.5px] font-semibold"
+                                  style={{
+                                    backgroundColor: "color-mix(in srgb, var(--bg-elevated) 88%, transparent)",
+                                    color: "var(--accent)",
+                                  }}
+                                >
+                                  <MicGlyph size={9} />
+                                </span>
+                              )}
+                              {penPreview.pageCount > 1 && (
+                                <span
+                                  className="rounded px-1.5 text-[9.5px] font-semibold tabular-nums"
+                                  style={{
+                                    backgroundColor: "color-mix(in srgb, var(--bg-elevated) 88%, transparent)",
+                                    color: "var(--text-primary)",
+                                  }}
+                                >
+                                  {penPreview.pageCount}p
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       ) : isPen && penPreview ? (
                         <div
