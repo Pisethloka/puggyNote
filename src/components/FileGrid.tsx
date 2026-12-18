@@ -1098,13 +1098,21 @@ function FileGridInner({
                             borderColor: "var(--border-subtle)",
                             backgroundColor: penPreview.pdfBgAttId ? "#ffffff" : "var(--bg-canvas)",
                             backgroundImage:
-                              !penPreview.pdfBgAttId && penPreview.bg === "ruled"
-                                ? "repeating-linear-gradient(to bottom, transparent 0 13px, color-mix(in srgb, var(--border-subtle) 55%, transparent) 13px 14px)"
-                                : !penPreview.pdfBgAttId && penPreview.bg === "grid"
+                              !penPreview.pdfBgAttId &&
+                              (penPreview.bg === "ruled" || penPreview.bg === "ruled-narrow")
+                                ? penPreview.bg === "ruled-narrow"
+                                  ? "repeating-linear-gradient(to bottom, transparent 0 9px, color-mix(in srgb, var(--border-subtle) 55%, transparent) 9px 10px)"
+                                  : "repeating-linear-gradient(to bottom, transparent 0 13px, color-mix(in srgb, var(--border-subtle) 55%, transparent) 13px 14px)"
+                                : !penPreview.pdfBgAttId &&
+                                    (penPreview.bg === "grid" || penPreview.bg === "grid-small")
                                   ? "linear-gradient(to right, color-mix(in srgb, var(--border-subtle) 45%, transparent) 1px, transparent 1px), linear-gradient(to bottom, color-mix(in srgb, var(--border-subtle) 45%, transparent) 1px, transparent 1px)"
                                   : undefined,
                             backgroundSize:
-                              !penPreview.pdfBgAttId && penPreview.bg === "grid" ? "14px 14px" : undefined,
+                              !penPreview.pdfBgAttId && penPreview.bg === "grid"
+                                ? "14px 14px"
+                                : !penPreview.pdfBgAttId && penPreview.bg === "grid-small"
+                                  ? "9px 9px"
+                                  : undefined,
                           }}
                         >
                           {penPreview.pdfBgAttId && (

@@ -110,11 +110,15 @@ function SitPugSprite({
   hovered,
   reducedMotion,
   mood,
+  width = 44,
+  height = 34,
 }: {
   idleTick: number;
   hovered: boolean;
   reducedMotion: boolean;
   mood: PugMoodState;
+  width?: number;
+  height?: number;
 }) {
   const tick24 = idleTick % 24;
   const napping = mood === "napping";
@@ -149,8 +153,8 @@ function SitPugSprite({
 
   return (
     <svg
-      width="44"
-      height="34"
+      width={width}
+      height={height}
       viewBox="0 0 22 17"
       shapeRendering="crispEdges"
       aria-hidden="true"
@@ -254,9 +258,13 @@ function SitPugSprite({
 function RunPugSprite({
   stride,
   studying,
+  width = 44,
+  height = 34,
 }: {
   stride: StrideIndex;
   studying: boolean;
+  width?: number;
+  height?: number;
 }) {
   const hopY = stride === 1 ? -2 : stride === 2 ? -1 : 0;
   const earX = stride === 0 || stride === 1 ? -1 : 0;
@@ -312,8 +320,8 @@ function RunPugSprite({
 
   return (
     <svg
-      width="44"
-      height="34"
+      width={width}
+      height={height}
       viewBox="0 0 22 17"
       shapeRendering="crispEdges"
       aria-hidden="true"
@@ -418,29 +426,30 @@ function RunPugSprite({
 function PixelSpeechBubble({
   message,
   side,
-  variant = "sidebar",
+  pugWidthPx = 44,
+  pugHeightPx = 34,
+  trackHeight = 92,
 }: {
   message: string;
   side: "left" | "right";
-  variant?: "sidebar" | "banner";
+  pugWidthPx?: number;
+  pugHeightPx?: number;
+  trackHeight?: number;
 }) {
+  const bottomPx = Math.min(
+    Math.max(pugHeightPx + 6, 40),
+    Math.max(40, trackHeight - 32)
+  );
+  const tailOffsetPx = Math.max(12, Math.round(pugWidthPx * 0.42));
   return (
     <div
       key={`${side}:${message}`}
-      className={`pug-pixel-bubble pug-bubble-pop pointer-events-none absolute z-20 flex items-center gap-1.5 px-2.5 py-1.5 ${
-        variant === "banner"
-          ? "top-2 max-w-[240px]"
-          : "bottom-[38px] max-w-[228px]"
-      } ${side === "left" ? "left-2" : "right-2"}`}
+      className="pug-pixel-bubble pug-bubble-pop pointer-events-none absolute z-20 flex max-w-[240px] items-center gap-1.5 px-2.5 py-1.5"
       style={{
-        transformOrigin:
-          variant === "banner"
-            ? side === "left"
-              ? "18px top"
-              : "calc(100% - 18px) top"
-            : side === "left"
-              ? "18px bottom"
-              : "calc(100% - 18px) bottom",
+        bottom: `${bottomPx}px`,
+        ...(side === "left"
+          ? { left: `${TRACK_PADDING_X + 2}px`, transformOrigin: `${tailOffsetPx}px bottom` }
+          : { right: `${TRACK_PADDING_X + 2}px`, transformOrigin: `calc(100% - ${tailOffsetPx}px) bottom` }),
       }}
       role="status"
       aria-live="polite"
@@ -477,9 +486,8 @@ function PixelSpeechBubble({
         viewBox="0 0 10 6"
         shapeRendering="crispEdges"
         aria-hidden="true"
-        className={`absolute -bottom-[6px] block ${
-          side === "left" ? "left-[18px]" : "right-[18px]"
-        }`}
+        className="absolute -bottom-[6px] block"
+        style={side === "left" ? { left: `${tailOffsetPx}px` } : { right: `${tailOffsetPx}px` }}
       >
         {/* Stepped 2px pixel bubble pointer bridging bottom edge */}
         <rect x="2" y="0" width="6" height="2" fill="#f7f1e5" />
@@ -817,7 +825,10 @@ export function SidebarPugRunner({
   variant?: "sidebar" | "banner";
 } = {}) {
   const trackRef = useRef<HTMLDivElement>(null);
-  const [maxX, setMaxX] = useState(160);
+  const [trackSize, setTrackSize] = useState<{ w: number; h: number }>({
+    w: 220,
+    h: variant === "banner" ? 108 : 82,
+  });
   const [phase, setPhase] = useState<PugPhase>("init");
   const [stride, setStride] = useState<StrideIndex>(0);
   const [idleTick, setIdleTick] = useState(0);
@@ -860,15 +871,20 @@ export function SidebarPugRunner({
   useEffect(() => {
     const el = trackRef.current;
     if (!el) return;
-    const updateWidth = () => {
+    const updateSize = () => {
       const w = el.clientWidth;
-      if (w > 0) {
-        setMaxX(Math.max(TRACK_PADDING_X, w - PUG_WIDTH_PX - TRACK_PADDING_X));
+      const h = el.clientHeight;
+      if (w > 0 || h > 0) {
+        setTrackSize((prev) =>
+          prev.w === (w || prev.w) && prev.h === (h || prev.h)
+            ? prev
+            : { w: w || prev.w, h: h || prev.h }
+        );
       }
     };
-    updateWidth();
+    updateSize();
     if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(updateWidth);
+    const ro = new ResizeObserver(updateSize);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -1009,6 +1025,14 @@ export function SidebarPugRunner({
     };
   }, [externalCheer]);
 
+  const pugScale =
+    variant === "banner"
+      ? Math.max(1.35, Math.min(2.15, trackSize.h / 74))
+      : 1;
+  const pugWidthPx = Math.round(PUG_WIDTH_PX * pugScale);
+  const pugHeightPx = Math.round(34 * pugScale);
+  const maxX = Math.max(TRACK_PADDING_X, trackSize.w - pugWidthPx - TRACK_PADDING_X);
+
   const posX =
     reducedMotion || phase === "init" || phase === "run-left" || phase === "rest-left"
       ? TRACK_PADDING_X
@@ -1080,7 +1104,9 @@ export function SidebarPugRunner({
         <PixelSpeechBubble
           message={bubbleMessage}
           side={bubbleSide}
-          variant={variant}
+          pugWidthPx={pugWidthPx}
+          pugHeightPx={pugHeightPx}
+          trackHeight={trackSize.h}
         />
       )}
       <button
@@ -1132,7 +1158,7 @@ export function SidebarPugRunner({
           aria-hidden="true"
           className="pointer-events-none absolute bottom-[1px] left-1/2 h-[3px] -translate-x-1/2 rounded-full transition-all duration-100"
           style={{
-            width: isRunning && stride === 1 ? "24px" : "34px",
+            width: `${Math.round((isRunning && stride === 1 ? 24 : 34) * pugScale)}px`,
             backgroundColor: "rgba(20, 34, 24, 0.42)",
           }}
         />
@@ -1157,13 +1183,20 @@ export function SidebarPugRunner({
             }}
           >
             {isRunning ? (
-              <RunPugSprite stride={stride} studying={pugMood === "studying"} />
+              <RunPugSprite
+                stride={stride}
+                studying={pugMood === "studying"}
+                width={pugWidthPx}
+                height={pugHeightPx}
+              />
             ) : (
               <SitPugSprite
                 idleTick={idleTick}
                 hovered={hovered}
                 reducedMotion={reducedMotion}
                 mood={pugMood}
+                width={pugWidthPx}
+                height={pugHeightPx}
               />
             )}
           </span>

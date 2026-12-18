@@ -11,7 +11,14 @@ export type SketchTool = "pen" | "hl" | "eraser" | "lasso" | "hand";
 export type SketchBrush = "ballpoint" | "fountain" | "pencil" | "brush" | "hl";
 export type PenBrushStyle = "ballpoint" | "fountain" | "pencil" | "brush";
 export type SketchLineStyle = "solid" | "dashed" | "dotted";
-export type SketchPaperBg = "plain" | "ruled" | "grid" | "cornell" | "music";
+export type SketchPaperBg =
+  | "plain"
+  | "ruled"
+  | "ruled-narrow"
+  | "grid"
+  | "grid-small"
+  | "cornell"
+  | "music";
 
 export interface SketchStroke {
   /** 'pen' = opaque ink, 'hl' = translucent highlighter */
@@ -116,9 +123,11 @@ export const SKETCH_COLORS: Array<{
 ];
 
 export const PAPER_BG_OPTIONS: Array<{ id: SketchPaperBg; label: string }> = [
-  { id: "plain", label: "Blank" },
-  { id: "ruled", label: "Ruled" },
+  { id: "plain", label: "Blank page" },
+  { id: "ruled", label: "Lined" },
+  { id: "ruled-narrow", label: "Lined (narrow)" },
   { id: "grid", label: "Grid" },
+  { id: "grid-small", label: "Grid (small)" },
   { id: "cornell", label: "Cornell" },
   { id: "music", label: "Music" },
 ];
@@ -173,7 +182,9 @@ const VALID_COLORS = new Set<SketchColorId>(SKETCH_COLORS.map((c) => c.id));
 const VALID_PAPER_BGS = new Set<SketchPaperBg>([
   "plain",
   "ruled",
+  "ruled-narrow",
   "grid",
+  "grid-small",
   "cornell",
   "music",
 ]);
@@ -713,9 +724,11 @@ export function drawPaperTemplate(
   ctx.strokeStyle = lineColor;
   ctx.lineWidth = 1;
 
-  if (bg === "ruled") {
+  if (bg === "ruled" || bg === "ruled-narrow") {
+    const stepY = bg === "ruled-narrow" ? 24 : 36;
+    const startY = bg === "ruled-narrow" ? 36 : 44;
     ctx.globalAlpha = 0.28;
-    for (let y = 44; y < height; y += 36) {
+    for (let y = startY; y < height; y += stepY) {
       ctx.beginPath();
       ctx.moveTo(0, y + 0.5);
       ctx.lineTo(width, y + 0.5);
@@ -727,15 +740,16 @@ export function drawPaperTemplate(
     ctx.moveTo(74.5, 0);
     ctx.lineTo(74.5, height);
     ctx.stroke();
-  } else if (bg === "grid") {
+  } else if (bg === "grid" || bg === "grid-small") {
+    const step = bg === "grid-small" ? 20 : 32;
     ctx.globalAlpha = 0.24;
-    for (let x = 32; x < width; x += 32) {
+    for (let x = step; x < width; x += step) {
       ctx.beginPath();
       ctx.moveTo(x + 0.5, 0);
       ctx.lineTo(x + 0.5, height);
       ctx.stroke();
     }
-    for (let y = 32; y < height; y += 32) {
+    for (let y = step; y < height; y += step) {
       ctx.beginPath();
       ctx.moveTo(0, y + 0.5);
       ctx.lineTo(width, y + 0.5);
@@ -1216,7 +1230,7 @@ export function renderStrokeSegment(
   ctx.strokeStyle = resolvedColor;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  ctx.globalAlpha = 0.96;
+  ctx.globalAlpha = 1;
 
   for (let i = start; i < pts.length; i += 1) {
     const prev = pts[i - 1];
@@ -1236,6 +1250,9 @@ export function renderStrokeSegment(
     ctx.beginPath();
     ctx.moveTo(p0x, p0y);
     ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
+    if (i === pts.length - 1) {
+      ctx.lineTo(cur[0], cur[1]);
+    }
     ctx.stroke();
   }
   ctx.restore();

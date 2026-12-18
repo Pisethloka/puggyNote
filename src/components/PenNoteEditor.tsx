@@ -3,15 +3,12 @@
 import {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 import type { AttachmentItem, FolderItem, NoteItem, ThemeId } from "@/types/notes";
 import {
-  DEFAULT_FAVORITE_SLOTS,
-  PAPER_BG_OPTIONS,
   PEN_NOTE_DEFAULT_HEIGHT,
   PEN_NOTE_DEFAULT_WIDTH,
   PEN_NOTE_STEP_HEIGHT,
@@ -27,6 +24,7 @@ import {
   renderStrokeSegment,
   renderStrokeToCanvas,
   resolveSketchColor,
+  sanitizeSketchColor,
   scaleStroke,
   serializePenNoteContent,
   strokeIntersectsLasso,
@@ -36,7 +34,6 @@ import {
   type SketchAudioMemo,
   type SketchColorId,
   type SketchColorValue,
-  type SketchFavoriteSlot,
   type SketchImageItem,
   type SketchLineStyle,
   type SketchPage,
@@ -56,6 +53,7 @@ import { PenOcrModal } from "@/components/PenOcrModal";
 import { PenPageDrawer } from "@/components/PenPageDrawer";
 import { PenVoiceBar } from "@/components/PenVoiceBar";
 import { PenColorPickerPopover, recordRecentInkColor } from "@/components/PenColorPickerPopover";
+import { PenNoteStyleModal, type NoteStyleScope } from "@/components/PenNoteStyleModal";
 import { FloatingReferenceWindow } from "@/components/FloatingReferenceWindow";
 import {
   ArrowLeftGlyph,
@@ -217,6 +215,12 @@ function getBrushColorCss(colorVal: SketchColorValue): string {
   return found ? `var(${found.cssVar}, ${found.fallback})` : "#1c1b1a";
 }
 
+function getBrushFallbackHex(colorVal: SketchColorValue): `#${string}` {
+  if (isHexColor(colorVal)) return colorVal;
+  const found = SKETCH_COLORS.find((c) => c.id === colorVal);
+  return (found?.fallback ?? "#1c1b1a") as `#${string}`;
+}
+
 interface AndroidPalmBridge {
   getStylusElapsedMs?: () => number;
   isStylusDown?: () => boolean;
@@ -236,11 +240,65 @@ const GESTURE_ROLLBACK_MS = 450;
 const DOUBLE_TAP_MAX_DELAY_MS = 480;
 const DOUBLE_TAP_MAX_DIST_PX = 46;
 const SINGLE_TAP_MAX_DURATION_MS = 300;
+const PEN_QUICK_COLORS_KEY = "puggynote.penQuickColors";
+const HL_QUICK_COLORS_KEY = "puggynote.hlQuickColors";
+const DEFAULT_PEN_QUICK_COLORS: SketchColorValue[] = [
+  "ink",
+  "#e03e3e",
+  "#2f6b9e",
+  "#2f7a53",
+  "#b26a1b",
+];
+const DEFAULT_HL_QUICK_COLORS: SketchColorValue[] = [
+  "#facc15",
+  "#4ade80",
+  "#60a5fa",
+  "#f472b6",
+  "#c084fc",
+];
+
+function loadQuickColors(
+  storageKey: string,
+  defaults: SketchColorValue[]
+): SketchColorValue[] {
+  if (typeof window === "undefined") return [...defaults];
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return [...defaults];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length < 5) return [...defaults];
+    return defaults.map((fallback, idx) => sanitizeSketchColor(parsed[idx], fallback));
+  } catch {
+    return [...defaults];
+  }
+}
+
+function saveQuickColors(storageKey: string, colors: SketchColorValue[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(storageKey, JSON.stringify(colors.slice(0, 5)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function getMonotonicMs(): number {
+  return performance.now();
+}
+
+function getEpochMs(): number {
+  return Date.now();
+}
+
 const SINGLE_TAP_MAX_MOVE_PX = 20;
 
-function getCanvasDpr(): number {
+function getCanvasDpr(cssW?: number, cssH?: number): number {
   if (typeof window === "undefined") return 2;
-  return Math.min(3, Math.max(2, window.devicePixelRatio || 2));
+  let dpr = Math.min(2.5, Math.max(2, window.devicePixelRatio || 2));
+  if (cssW && cssH) {
+    dpr = Math.min(dpr, 3072 / Math.max(1, cssW), 2304 / Math.max(1, cssH));
+  }
+  return Math.max(1, dpr);
 }
 
 function drawCanvasImageItem(
@@ -280,32 +338,34 @@ export function PenNoteEditor({
   theme,
   onChangeTheme,
 }: PenNoteEditorProps) {
-  const initialDoc = useMemo(
-    () => parsePenNoteContent(note.content),
-    [note.content]
-  );
+  const [initialDoc] = useState<PenNoteDocument>(() => parsePenNoteContent(note.content));
 
   const [title, setTitle] = useState(note.title);
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const [tool, setTool] = useState<PenToolMode>("pen");
+  const [lastWritingTool, setLastWritingTool] = useState<"pen" | "hl">("pen");
   const [penBrush, setPenBrush] = useState<PenBrushStyle>("ballpoint");
   const [lineStyle, setLineStyle] = useState<SketchLineStyle>("solid");
-  const [color, setColor] = useState<SketchColorValue>("ink");
+  const [penColor, setPenColor] = useState<SketchColorValue>("ink");
+  const [hlColor, setHlColor] = useState<SketchColorValue>("#facc15");
   const [penSize, setPenSize] = useState<number>(3.5);
   const [hlSize, setHlSize] = useState<number>(18);
   const [eraserMode, setEraserMode] = useState<EraserMode>("area");
   const [eraserSize, setEraserSize] = useState<number>(22);
-  const [exportingKind, setExportingKind] = useState<null | "pdf" | "png">(null);
+  const [exportingKind, setExportingKind] = useState<null | "pdf" | "png" | "md">(null);
   const [shapeAssistEnabled, setShapeAssistEnabled] = useState<boolean>(false);
   const [readOnlyMode, setReadOnlyMode] = useState<boolean>(false);
   const [paperBg, setPaperBg] = useState<SketchPaperBg>(initialDoc.bg);
 
   const [pagesState, setPagesState] = useState<SketchPage[]>(initialDoc.pages);
   const [activePageIndex, setActivePageIndex] = useState<number>(0);
-  const [favorites, setFavorites] = useState<SketchFavoriteSlot[]>(
-    initialDoc.favorites ?? DEFAULT_FAVORITE_SLOTS
+  const [penQuickColors, setPenQuickColors] = useState<SketchColorValue[]>(() =>
+    loadQuickColors(PEN_QUICK_COLORS_KEY, DEFAULT_PEN_QUICK_COLORS)
+  );
+  const [hlQuickColors, setHlQuickColors] = useState<SketchColorValue[]>(() =>
+    loadQuickColors(HL_QUICK_COLORS_KEY, DEFAULT_HL_QUICK_COLORS)
   );
   const [audioMemos, setAudioMemos] = useState<SketchAudioMemo[]>(
     initialDoc.audio ?? []
@@ -333,11 +393,15 @@ export function PenNoteEditor({
     left: 16,
   });
   const [colorPickerOpen, setColorPickerOpen] = useState<boolean>(false);
+  const [colorPickerKey, setColorPickerKey] = useState<number>(0);
   const [colorPickerInitialHex, setColorPickerInitialHex] = useState<`#${string}`>("#1c1b1a");
+  const [colorPickerTargetKind, setColorPickerTargetKind] = useState<"pen" | "hl">("pen");
   const [colorPickerCoords, setColorPickerCoords] = useState<{ top: number; left: number }>({
     top: 108,
     left: 16,
   });
+  const [noteStyleModalOpen, setNoteStyleModalOpen] = useState<boolean>(false);
+  const [exportModalOpen, setExportModalOpen] = useState<boolean>(false);
   const [eyedropperActive, setEyedropperActive] = useState<boolean>(false);
   const [noteMenuOpen, setNoteMenuOpen] = useState<boolean>(false);
   const [pageDrawerOpen, setPageDrawerOpen] = useState<boolean>(false);
@@ -394,10 +458,20 @@ export function PenNoteEditor({
   const baseWidth = initialDoc.w ?? PEN_NOTE_DEFAULT_WIDTH;
   const pagesRef = useRef<SketchPage[]>(clonePages(initialDoc.pages));
   const activePageIndexRef = useRef<number>(0);
-  const favoritesRef = useRef<SketchFavoriteSlot[]>(favorites);
   const audioMemosRef = useRef<SketchAudioMemo[]>(audioMemos);
   const ocrTextRef = useRef<string>(ocrText);
   const paperBgRef = useRef<SketchPaperBg>(paperBg);
+  const penColorRef = useRef<SketchColorValue>(penColor);
+  const hlColorRef = useRef<SketchColorValue>(hlColor);
+  const pageDrawerOpenRef = useRef<boolean>(pageDrawerOpen);
+  const editingQuickSlotRef = useRef<{ kind: "pen" | "hl"; idx: number } | null>(null);
+  const lastQuickColorTapRef = useRef<{
+    kind: "pen" | "hl";
+    idx: number;
+    at: number;
+    openedAt: number;
+  } | null>(null);
+  const eyedropperTargetKindRef = useRef<"pen" | "hl">("pen");
   const dirtyDocRef = useRef<boolean>(false);
 
   const undoStackRef = useRef<UndoEntry[]>([]);
@@ -612,8 +686,42 @@ export function PenNoteEditor({
   }, [paperBg]);
 
   useEffect(() => {
-    favoritesRef.current = favorites;
-  }, [favorites]);
+    penColorRef.current = penColor;
+  }, [penColor]);
+
+  useEffect(() => {
+    hlColorRef.current = hlColor;
+  }, [hlColor]);
+
+  useEffect(() => {
+    pageDrawerOpenRef.current = pageDrawerOpen;
+  }, [pageDrawerOpen]);
+
+  const setPenColorVal = useCallback((next: SketchColorValue) => {
+    penColorRef.current = next;
+    setPenColor(next);
+  }, []);
+
+  const setHlColorVal = useCallback((next: SketchColorValue) => {
+    hlColorRef.current = next;
+    setHlColor(next);
+  }, []);
+
+  const setActiveInkColor = useCallback(
+    (next: SketchColorValue, targetKind?: "pen" | "hl") => {
+      const effectiveKind =
+        targetKind ?? (toolRef.current === "hl" ? "hl" : "pen");
+      if (effectiveKind === "hl") {
+        setHlColorVal(next);
+      } else {
+        setPenColorVal(next);
+      }
+    },
+    [setHlColorVal, setPenColorVal]
+  );
+
+  const quickColorKind: "pen" | "hl" =
+    tool === "hl" ? "hl" : tool === "pen" ? "pen" : lastWritingTool;
 
   useEffect(() => {
     audioMemosRef.current = audioMemos;
@@ -812,10 +920,10 @@ export function PenNoteEditor({
     ): HTMLCanvasElement | null => {
       const tokens = themeTokensRef.current;
       const version = pageVersionsRef.current.get(page.id) ?? 0;
-      const rasterDpr = Math.min(dpr, 3);
-      const maxScaleW = 3072 / Math.max(1, pageWidth * rasterDpr);
-      const maxScaleH = 4096 / Math.max(1, pageHeight * rasterDpr);
-      const desiredScale = Math.max(1.25, effectiveScale);
+      const rasterDpr = Math.min(dpr, 2.5);
+      const maxScaleW = 2200 / Math.max(1, pageWidth * rasterDpr);
+      const maxScaleH = 3000 / Math.max(1, pageHeight * rasterDpr);
+      const desiredScale = Math.max(1.15, effectiveScale);
       const actualScale = Math.min(desiredScale, maxScaleW, maxScaleH);
       const targetPixelW = Math.max(
         1,
@@ -971,9 +1079,9 @@ export function PenNoteEditor({
     const stage = stageRef.current;
     if (!canvas || !stage) return;
 
-    const dpr = getCanvasDpr();
     const cssW = Math.max(240, stage.clientWidth);
     const cssH = Math.max(200, stage.clientHeight);
+    const dpr = getCanvasDpr(cssW, cssH);
     stageSizeRef.current = { w: cssW, h: cssH };
 
     const targetW = Math.round(cssW * dpr);
@@ -1210,9 +1318,9 @@ export function PenNoteEditor({
       const stage = stageRef.current;
       if (!live || !stage) return;
 
-      const dpr = getCanvasDpr();
       const cssW = Math.max(240, stage.clientWidth);
       const cssH = Math.max(200, stage.clientHeight);
+      const dpr = getCanvasDpr(cssW, cssH);
       const targetW = Math.round(cssW * dpr);
       const targetH = Math.round(cssH * dpr);
       if (live.width !== targetW || live.height !== targetH) {
@@ -1552,7 +1660,9 @@ export function PenNoteEditor({
     ctx.clearRect(0, 0, w, h);
 
     refreshPalette();
-    const resolved = resolveSketchColor(color, paletteCacheRef.current);
+    const previewTool = openPopover === "hl" ? "hl" : "pen";
+    const previewInk = previewTool === "hl" ? hlColor : penColor;
+    const resolved = resolveSketchColor(previewInk, paletteCacheRef.current);
     const samplePts: Array<[number, number, number]> = [];
     const count = 24;
     for (let i = 0; i <= count; i += 1) {
@@ -1564,17 +1674,17 @@ export function PenNoteEditor({
     }
 
     const previewStroke: SketchStroke = {
-      t: openPopover === "hl" ? "hl" : "pen",
-      ...(openPopover === "pen" && penBrush !== "ballpoint" ? { b: penBrush } : {}),
-      ...(openPopover === "pen" && lineStyle !== "solid"
+      t: previewTool,
+      ...(previewTool === "pen" && penBrush !== "ballpoint" ? { b: penBrush } : {}),
+      ...(previewTool === "pen" && lineStyle !== "solid"
         ? { ls: lineStyle === "dashed" ? "d" : "t" }
         : {}),
-      c: color,
-      s: openPopover === "hl" ? Math.min(24, Math.max(8, hlSize * 0.72)) : penSize * 1.15,
+      c: previewInk,
+      s: previewTool === "hl" ? Math.min(24, Math.max(8, hlSize * 0.72)) : penSize * 1.15,
       p: samplePts,
     };
     renderStrokeToCanvas(ctx, previewStroke, resolved);
-  }, [color, hlSize, lineStyle, openPopover, penBrush, penSize, refreshPalette, theme]);
+  }, [hlColor, hlSize, lineStyle, openPopover, penBrush, penColor, penSize, refreshPalette, theme]);
 
   const buildCurrentSerializedContent = useCallback((): string => {
     const serialized = serializePenNoteContent({
@@ -1585,7 +1695,6 @@ export function PenNoteEditor({
       pages: pagesRef.current,
       ...(ocrTextRef.current ? { ocrText: ocrTextRef.current } : {}),
       ...(audioMemosRef.current.length > 0 ? { audio: audioMemosRef.current } : {}),
-      favorites: favoritesRef.current,
     });
     contentRef.current = serialized;
     dirtyDocRef.current = false;
@@ -1623,7 +1732,7 @@ export function PenNoteEditor({
   );
 
   const scheduleSave = useCallback(() => {
-    setSaveState("unsaved");
+    setSaveState((prev) => (prev === "unsaved" ? prev : "unsaved"));
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
     }
@@ -1634,18 +1743,96 @@ export function PenNoteEditor({
   }, [flushSave]);
 
   const commitDocument = useCallback(
-    (overrides?: Partial<Pick<PenNoteDocument, "ocrText" | "audio" | "favorites" | "bg">>) => {
+    (
+      overrides?: Partial<Pick<PenNoteDocument, "ocrText" | "audio" | "bg">>,
+      options?: { syncPagesState?: boolean }
+    ) => {
       if (overrides?.bg !== undefined) paperBgRef.current = overrides.bg;
       if (overrides?.ocrText !== undefined) ocrTextRef.current = overrides.ocrText;
       if (overrides?.audio !== undefined) audioMemosRef.current = overrides.audio;
-      if (overrides?.favorites !== undefined) favoritesRef.current = overrides.favorites;
 
-      // Avoid full stroke deep-clone & JSON serialization on every stroke commit
-      setPagesState(pagesRef.current.map((pg) => ({ ...pg })));
+      if (
+        options?.syncPagesState ||
+        pageDrawerOpenRef.current ||
+        selectedImageRef.current !== null
+      ) {
+        setPagesState(pagesRef.current.map((pg) => ({ ...pg })));
+      }
       dirtyDocRef.current = true;
       scheduleSave();
     },
     [scheduleSave]
+  );
+
+  const resetTransientPointerState = useCallback(
+    (options?: { commitActiveStroke?: boolean }) => {
+      if (rafDrawRef.current !== 0) {
+        cancelAnimationFrame(rafDrawRef.current);
+        rafDrawRef.current = 0;
+      }
+      if (shapeHoldTimerRef.current !== null) {
+        window.clearTimeout(shapeHoldTimerRef.current);
+        shapeHoldTimerRef.current = null;
+      }
+      shapeHoldAnchorRef.current = null;
+      shapeSnappedForStrokeRef.current = false;
+
+      if (options?.commitActiveStroke && activeStrokeRef.current) {
+        const orphaned = activeStrokeRef.current;
+        activeStrokeRef.current = null;
+        if (orphaned.stroke.p.length > 0 && !readOnlyModeRef.current) {
+          const targetPage = pagesRef.current[orphaned.pageIndex];
+          if (targetPage) {
+            targetPage.strokes = [...targetPage.strokes, orphaned.stroke];
+            invalidatePageCache(targetPage.id);
+            redrawCommittedLayer();
+            commitDocument();
+          }
+        }
+      } else {
+        activeStrokeRef.current = null;
+      }
+
+      if (erasingPointerRef.current && erasedDirtyRef.current) {
+        erasedDirtyRef.current = false;
+        redrawCommittedLayer();
+        commitDocument();
+      }
+      erasingPointerRef.current = false;
+      erasedDirtyRef.current = false;
+      eraseNeedsCommittedRedrawRef.current = false;
+      lastErasePtRef.current = null;
+      eraserCursorRef.current = null;
+
+      handPanPointerRef.current = null;
+      imageDragRef.current = null;
+      selectionDragRef.current = null;
+      lassoPolygonRef.current = null;
+      activePointerIdRef.current = null;
+      activeStylusIdsRef.current.clear();
+      activeTouchMapRef.current.clear();
+      touchGestureRef.current = null;
+      multiTapRef.current = null;
+      isFastGestureRef.current = false;
+      pendingResizeRef.current = false;
+      cancelInertia();
+      redrawLiveLayer(false);
+    },
+    [cancelInertia, commitDocument, invalidatePageCache, redrawCommittedLayer, redrawLiveLayer]
+  );
+
+  const switchTool = useCallback(
+    (nextTool: PenToolMode) => {
+      resetTransientPointerState({ commitActiveStroke: true });
+      canvasTapRef.current = null;
+      if (nextTool === "pen" || nextTool === "hl") {
+        setLastWritingTool(nextTool);
+      }
+      toolRef.current = nextTool;
+      setTool(nextTool);
+      setOpenPopover(null);
+    },
+    [resetTransientPointerState]
   );
 
   const pushPageUndo = useCallback((pageIndex: number) => {
@@ -1707,9 +1894,6 @@ export function PenNoteEditor({
     setActivePageIndex(0);
     paperBgRef.current = parsed.bg;
     setPaperBg(parsed.bg);
-    const nextFavs = parsed.favorites ?? DEFAULT_FAVORITE_SLOTS;
-    favoritesRef.current = nextFavs;
-    setFavorites(nextFavs);
     const nextAudio = parsed.audio ?? [];
     audioMemosRef.current = nextAudio;
     setAudioMemos(nextAudio);
@@ -1754,7 +1938,19 @@ export function PenNoteEditor({
   ]);
 
   useEffect(() => {
+    const onBlurOrHide = () => {
+      if (document.hidden) {
+        resetTransientPointerState({ commitActiveStroke: true });
+      }
+    };
+    const onWindowBlur = () => {
+      resetTransientPointerState({ commitActiveStroke: true });
+    };
+    window.addEventListener("blur", onWindowBlur);
+    document.addEventListener("visibilitychange", onBlurOrHide);
     return () => {
+      window.removeEventListener("blur", onWindowBlur);
+      document.removeEventListener("visibilitychange", onBlurOrHide);
       if (inertiaRafRef.current !== 0) {
         cancelAnimationFrame(inertiaRafRef.current);
         inertiaRafRef.current = 0;
@@ -1795,7 +1991,7 @@ export function PenNoteEditor({
         });
       }
     };
-  }, [buildCurrentSerializedContent]);
+  }, [buildCurrentSerializedContent, resetTransientPointerState]);
 
   // Observe stage size and theme attribute changes
   useEffect(() => {
@@ -1905,6 +2101,14 @@ export function PenNoteEditor({
         setNoteMenuOpen(false);
         return true;
       }
+      if (noteStyleModalOpen) {
+        setNoteStyleModalOpen(false);
+        return true;
+      }
+      if (exportModalOpen) {
+        setExportModalOpen(false);
+        return true;
+      }
       if (ocrModalOpen) {
         setOcrModalOpen(false);
         return true;
@@ -1946,9 +2150,11 @@ export function PenNoteEditor({
     };
   }, [
     colorPickerOpen,
+    exportModalOpen,
     floatingRefOpen,
     flushSave,
     noteMenuOpen,
+    noteStyleModalOpen,
     ocrModalOpen,
     openPopover,
     pageDrawerOpen,
@@ -2123,7 +2329,7 @@ export function PenNoteEditor({
     setRedoCount(redoStackRef.current.length);
     redrawCommittedLayer();
     redrawLiveLayer();
-    commitDocument();
+    commitDocument(undefined, { syncPagesState: true });
   };
 
   const handleRedo = () => {
@@ -2157,14 +2363,44 @@ export function PenNoteEditor({
     setRedoCount(redoStackRef.current.length);
     redrawCommittedLayer();
     redrawLiveLayer();
-    commitDocument();
+    commitDocument(undefined, { syncPagesState: true });
   };
 
-  const handleExportPenNote = async (kind: "pdf" | "png") => {
+  const handleExportPenNote = async (kind: "pdf" | "png" | "md") => {
     setNoteMenuOpen(false);
+    setExportModalOpen(false);
     if (exportingKind) return;
     setExportingKind(kind);
     try {
+      const cleanName =
+        (titleRef.current.trim() || "Untitled Pen Note")
+          .replace(/[\\/:*?"<>|]/g, "_")
+          .slice(0, 64) || "pen-note";
+
+      if (kind === "md") {
+        const recognized = ocrTextRef.current.trim();
+        const pageCount = pagesRef.current.length;
+        const lines = [
+          `# ${titleRef.current.trim() || "Untitled Pen Note"}`,
+          "",
+          `Pages: ${pageCount}`,
+        ];
+        if (recognized) {
+          lines.push("", recognized);
+        } else {
+          lines.push(
+            "",
+            "(Handwritten pen note exported from puggyNote. Run OCR from the Canvas menu to include recognized text.)"
+          );
+        }
+        const mdBlob = new Blob([lines.join("\n") + "\n"], {
+          type: "text/markdown;charset=utf-8",
+        });
+        const res = await shareOrDownloadExportBlob(mdBlob, `${cleanName}.md`, "text/markdown");
+        showToast(res === "shared" ? "Shared Markdown" : "Exported Markdown (.md)");
+        return;
+      }
+
       refreshPalette();
       const tokens = themeTokensRef.current;
       const baseOpts = {
@@ -2176,10 +2412,6 @@ export function PenNoteEditor({
         accentCol: tokens.accentCol,
         imageCache: pdfImageCacheRef.current,
       };
-      const cleanName =
-        (titleRef.current.trim() || "Untitled Pen Note")
-          .replace(/[\\/:*?"<>|]/g, "_")
-          .slice(0, 64) || "pen-note";
 
       if (kind === "pdf") {
         const blob = await exportPenNoteToPdfBlob(pagesRef.current, baseOpts);
@@ -2236,43 +2468,25 @@ export function PenNoteEditor({
     showToast("Extended page height");
   };
 
-  const handleSelectPaperBg = (nextBg: SketchPaperBg) => {
+  const handleApplyNoteStyle = (nextBg: SketchPaperBg, scope: NoteStyleScope) => {
     paperBgRef.current = nextBg;
     setPaperBg(nextBg);
-    const activePage = pagesRef.current[activePageIndexRef.current];
-    if (activePage) {
-      activePage.bg = nextBg;
-      invalidatePageCache(activePage.id);
+    if (scope === "all") {
+      pagesRef.current.forEach((pg) => {
+        pg.bg = nextBg;
+        invalidatePageCache(pg.id);
+      });
+    } else {
+      const activePage = pagesRef.current[activePageIndexRef.current];
+      if (activePage) {
+        activePage.bg = nextBg;
+        invalidatePageCache(activePage.id);
+      }
     }
     redrawCommittedLayer();
-    commitDocument({ bg: nextBg });
+    commitDocument({ bg: nextBg }, { syncPagesState: true });
+    setNoteStyleModalOpen(false);
     setOpenPopover(null);
-  };
-
-  const handleApplyFavorite = (slot: SketchFavoriteSlot) => {
-    if (slot.brush === "hl") {
-      setTool("hl");
-      setColor(slot.color);
-      setHlSize(slot.size);
-    } else {
-      setTool("pen");
-      setPenBrush(slot.brush);
-      setColor(slot.color);
-      setPenSize(slot.size);
-    }
-    setOpenPopover(null);
-  };
-
-  const handleSaveFavoriteSlot = (slotIdx: number) => {
-    const nextSlot: SketchFavoriteSlot =
-      tool === "hl"
-        ? { brush: "hl", color, size: hlSize }
-        : { brush: penBrush, color, size: penSize };
-    const updated = favoritesRef.current.map((s, i) => (i === slotIdx ? nextSlot : s));
-    favoritesRef.current = updated;
-    setFavorites(updated);
-    commitDocument({ favorites: updated });
-    showToast(`Saved to Slot ${slotIdx + 1}`);
   };
 
   // Multi-page drawer actions
@@ -2299,7 +2513,7 @@ export function PenNoteEditor({
     const nextIdx = pagesRef.current.length - 1;
     activePageIndexRef.current = nextIdx;
     setActivePageIndex(nextIdx);
-    commitDocument();
+    commitDocument(undefined, { syncPagesState: true });
     commitViewportNow(zoomRef.current, panXRef.current, scrollYRef.current);
     window.setTimeout(() => scrollToPage(nextIdx), 30);
     setPageDrawerOpen(false);
@@ -2317,7 +2531,7 @@ export function PenNoteEditor({
     pagesRef.current = next;
     activePageIndexRef.current = index + 1;
     setActivePageIndex(index + 1);
-    commitDocument();
+    commitDocument(undefined, { syncPagesState: true });
     commitViewportNow(zoomRef.current, panXRef.current, scrollYRef.current);
   };
 
@@ -2333,7 +2547,7 @@ export function PenNoteEditor({
     setSelection(null);
     setSelectedImage(null);
     selectedImageRef.current = null;
-    commitDocument();
+    commitDocument(undefined, { syncPagesState: true });
     commitViewportNow(zoomRef.current, panXRef.current, scrollYRef.current);
   };
 
@@ -2350,7 +2564,7 @@ export function PenNoteEditor({
     setSelection(null);
     setSelectedImage(null);
     selectedImageRef.current = null;
-    commitDocument();
+    commitDocument(undefined, { syncPagesState: true });
     commitViewportNow(zoomRef.current, panXRef.current, scrollYRef.current);
   };
 
@@ -2407,7 +2621,7 @@ export function PenNoteEditor({
       const jumpIdx = shouldReplaceFirst ? 0 : current.length;
       activePageIndexRef.current = jumpIdx;
       setActivePageIndex(jumpIdx);
-      commitDocument();
+      commitDocument(undefined, { syncPagesState: true });
       redrawCommittedLayer();
       setPageDrawerOpen(false);
       window.setTimeout(() => scrollToPage(jumpIdx), 40);
@@ -2513,7 +2727,7 @@ export function PenNoteEditor({
         setSelectedImage(nextSelImg);
         redrawCommittedLayer();
         redrawLiveLayer();
-        commitDocument();
+        commitDocument(undefined, { syncPagesState: true });
         showToast("Inserted image. Drag corners to resize.");
       } catch (err) {
         showToast(err instanceof Error ? err.message : "Could not insert image.");
@@ -2593,7 +2807,7 @@ export function PenNoteEditor({
     invalidatePageCache(page.id);
     redrawCommittedLayer();
     redrawLiveLayer();
-    commitDocument();
+    commitDocument(undefined, { syncPagesState: true });
   };
 
   const handleDuplicateSelectedImage = () => {
@@ -2617,7 +2831,7 @@ export function PenNoteEditor({
     setSelectedImage(next);
     redrawCommittedLayer();
     redrawLiveLayer();
-    commitDocument();
+    commitDocument(undefined, { syncPagesState: true });
   };
 
   // Lasso selection actions
@@ -2850,7 +3064,7 @@ export function PenNoteEditor({
     const isStylus =
       e.pointerType === "pen" || (e.pointerType as string) === "eraser";
     if (isStylus) {
-      notifyStylusActivity(performance.now(), e.pointerId, e.buttons !== 0);
+      notifyStylusActivity(getMonotonicMs(), e.pointerId, e.buttons !== 0);
     }
   };
 
@@ -2884,7 +3098,25 @@ export function PenNoteEditor({
             const pixel = bctx.getImageData(px, py, 1, 1).data;
             const toHex = (n: number) => n.toString(16).padStart(2, "0");
             const picked = `#${toHex(pixel[0])}${toHex(pixel[1])}${toHex(pixel[2])}` as `#${string}`;
-            setColor(picked);
+            const editSlot = editingQuickSlotRef.current;
+            const targetKind = editSlot?.kind ?? eyedropperTargetKindRef.current;
+            setActiveInkColor(picked, targetKind);
+            if (editSlot) {
+              if (editSlot.kind === "hl") {
+                setHlQuickColors((prev) => {
+                  const next = prev.map((v, i) => (i === editSlot.idx ? picked : v));
+                  saveQuickColors(HL_QUICK_COLORS_KEY, next);
+                  return next;
+                });
+              } else {
+                setPenQuickColors((prev) => {
+                  const next = prev.map((v, i) => (i === editSlot.idx ? picked : v));
+                  saveQuickColors(PEN_QUICK_COLORS_KEY, next);
+                  return next;
+                });
+              }
+              editingQuickSlotRef.current = null;
+            }
             recordRecentInkColor(picked);
             showToast(`Picked color ${picked.toUpperCase()}`);
           } catch {
@@ -2897,7 +3129,7 @@ export function PenNoteEditor({
       return;
     }
 
-    const now = performance.now();
+    const now = getMonotonicMs();
     const bridgeStylusDown = Boolean(getAndroidPalmBridge()?.isStylusDown?.());
     const isPen =
       e.pointerType === "pen" || (e.pointerType === "touch" && bridgeStylusDown);
@@ -2907,7 +3139,26 @@ export function PenNoteEditor({
     const cornerHitRadius = Math.max(28, 30 / Math.max(0.45, downScale));
 
     if (isPen || isHardwareEraser) {
+      if (
+        e.isPrimary !== false &&
+        (activePointerIdRef.current !== null ||
+          activeStrokeRef.current !== null ||
+          erasingPointerRef.current ||
+          handPanPointerRef.current !== null ||
+          imageDragRef.current !== null ||
+          selectionDragRef.current !== null ||
+          lassoPolygonRef.current !== null)
+      ) {
+        resetTransientPointerState({ commitActiveStroke: true });
+      }
       notifyStylusActivity(now, e.pointerId, true);
+    } else if (
+      e.pointerType === "mouse" &&
+      (activePointerIdRef.current !== null ||
+        activeStrokeRef.current !== null ||
+        handPanPointerRef.current !== null)
+    ) {
+      resetTransientPointerState({ commitActiveStroke: true });
     }
 
     // Hand tool pan/drag for mouse and stylus (never draws ink!)
@@ -2996,48 +3247,6 @@ export function PenNoteEditor({
         downAt: now,
         moved: false,
       };
-      return;
-    }
-
-    // Samsung Notes-grade silent palm rejection + pointer-driven touch gestures
-    if (
-      activePointerIdRef.current === e.pointerId &&
-      selectionDragRef.current &&
-      selectionRef.current
-    ) {
-      e.preventDefault();
-      const selDrag = selectionDragRef.current;
-      const pt = clientToPagePoint(e.clientX, e.clientY, selDrag.pageIndex);
-      if (!pt) return;
-      const page = pagesRef.current[selDrag.pageIndex];
-      if (!page) return;
-      if (!selDrag.moved && Math.hypot(pt.x - selDrag.startX, pt.y - selDrag.startY) > 2) {
-        pushPageUndo(selDrag.pageIndex);
-        selDrag.moved = true;
-      }
-      if (!selDrag.moved) return;
-
-      if (selDrag.mode === "move") {
-        const dx = pt.x - selDrag.startX;
-        const dy = pt.y - selDrag.startY;
-        selectionRef.current.indices.forEach((strokeIdx, arrIdx) => {
-          const orig = selDrag.origStrokes[arrIdx];
-          if (orig) page.strokes[strokeIdx] = translateStroke(orig, dx, dy);
-        });
-      } else {
-        const ob = selDrag.origBounds;
-        const origW = Math.max(24, ob.maxX - ob.minX);
-        const origH = Math.max(24, ob.maxY - ob.minY);
-        const curW = Math.max(24, pt.x - ob.minX);
-        const curH = Math.max(24, pt.y - ob.minY);
-        const factor = Math.max(0.35, Math.min(3.5, Math.max(curW / origW, curH / origH)));
-        selectionRef.current.indices.forEach((strokeIdx, arrIdx) => {
-          const orig = selDrag.origStrokes[arrIdx];
-          if (orig) page.strokes[strokeIdx] = scaleStroke(orig, ob.minX, ob.minY, factor, factor);
-        });
-      }
-      redrawCommittedLayer();
-      redrawLiveLayer();
       return;
     }
 
@@ -3303,7 +3512,7 @@ export function PenNoteEditor({
     }
     activePointerIdRef.current = e.pointerId;
     activePageIndexRef.current = hit.pageIndex;
-    setActivePageIndex(hit.pageIndex);
+    setActivePageIndex((prev) => (prev === hit.pageIndex ? prev : hit.pageIndex));
     refreshPalette();
 
     if (readOnlyMode) return;
@@ -3447,12 +3656,12 @@ export function PenNoteEditor({
       ...(activeTool === "pen" && lineStyle !== "solid"
         ? { ls: lineStyle === "dashed" ? "d" : "t" }
         : {}),
-      c: color,
+      c: activeTool === "hl" ? hlColorRef.current : penColorRef.current,
       s: activeTool === "hl" ? hlSize : penSize * 1.15,
       p: [[hit.x, hit.y, p]],
       ...(rec.active
         ? {
-            at: Math.max(0, Date.now() - rec.startMs),
+            at: Math.max(0, getEpochMs() - rec.startMs),
             aid: rec.tempTakeId,
           }
         : {}),
@@ -3478,7 +3687,7 @@ export function PenNoteEditor({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const now = performance.now();
+    const now = getMonotonicMs();
     if (e.pointerType === "pen" || (e.pointerType as string) === "eraser") {
       notifyStylusActivity(now, e.pointerId, e.buttons !== 0);
     }
@@ -3804,7 +4013,15 @@ export function PenNoteEditor({
       typeof nativeEvent.getCoalescedEvents === "function"
         ? nativeEvent.getCoalescedEvents()
         : [nativeEvent];
-    const events = samples.length > 0 ? samples : [nativeEvent];
+    const events = samples.length > 0 ? [...samples] : [nativeEvent];
+    const lastSample = events[events.length - 1];
+    if (
+      lastSample &&
+      (Math.abs(lastSample.clientX - nativeEvent.clientX) > 0.05 ||
+        Math.abs(lastSample.clientY - nativeEvent.clientY) > 0.05)
+    ) {
+      events.push(nativeEvent);
+    }
 
     if (erasingPointerRef.current) {
       const step = Math.max(6, eraserSizeRef.current * 0.55);
@@ -3901,7 +4118,7 @@ export function PenNoteEditor({
       const last = active.stroke.p[active.stroke.p.length - 1];
       const dx = hit.x - last[0];
       const dy = hit.y - last[1];
-      if (dx * dx + dy * dy >= 1.1) {
+      if (dx * dx + dy * dy >= 0.2) {
         active.stroke.p.push([hit.x, hit.y, p]);
         lastX = hit.x;
         lastY = hit.y;
@@ -3923,7 +4140,7 @@ export function PenNoteEditor({
   };
 
   const finishPointerStroke = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const now = performance.now();
+    const now = getMonotonicMs();
     const isCancelled = e.type === "pointercancel";
     const isPenEnd =
       e.pointerType === "pen" ||
@@ -4011,7 +4228,7 @@ export function PenNoteEditor({
               setSeekRequest({
                 memoId: tapped.aid,
                 ms: tapped.at,
-                seq: Date.now(),
+                seq: getEpochMs(),
               });
               showToast("Jumped to voice memo timestamp", 1600);
             }
@@ -4069,7 +4286,7 @@ export function PenNoteEditor({
             launchedFling = true;
             isFastGestureRef.current = true;
             cancelInertia();
-            let prevTs = performance.now();
+            let prevTs = getMonotonicMs();
             const stepFling = (ts: number) => {
               const dt = Math.min(32, Math.max(4, ts - prevTs));
               prevTs = ts;
@@ -4157,7 +4374,7 @@ export function PenNoteEditor({
               setSeekRequest({
                 memoId: tapped.aid,
                 ms: tapped.at,
-                seq: Date.now(),
+                seq: getEpochMs(),
               });
               showToast("Jumped to voice memo timestamp", 1600);
             }
@@ -4267,6 +4484,17 @@ export function PenNoteEditor({
     redrawLiveLayer();
 
     if (finished && finished.stroke.p.length > 0) {
+      if (!isCancelled && !shapeSnappedForStrokeRef.current) {
+        const tailHit = clientToPagePoint(e.clientX, e.clientY, finished.pageIndex);
+        if (tailHit) {
+          const last = finished.stroke.p[finished.stroke.p.length - 1];
+          const tdx = tailHit.x - last[0];
+          const tdy = tailHit.y - last[1];
+          if (tdx * tdx + tdy * tdy >= 0.2) {
+            finished.stroke.p.push([tailHit.x, tailHit.y, extractPressure(e.nativeEvent)]);
+          }
+        }
+      }
       const isWritingTool =
         finished.stroke.t === "pen" || finished.stroke.t === "hl";
       const isQuickTap =
@@ -4702,9 +4930,27 @@ export function PenNoteEditor({
                 <button
                   type="button"
                   role="menuitem"
+                  onClick={() => {
+                    setNoteMenuOpen(false);
+                    setOpenPopover(null);
+                    setNoteStyleModalOpen(true);
+                  }}
+                  className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                >
+                  <PagesGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                  <span>Note style</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
                   disabled={exportingKind !== null}
-                  aria-label="Export or share pen note as PDF"
-                  onClick={() => void handleExportPenNote("pdf")}
+                  aria-label="Export note"
+                  onClick={() => {
+                    setNoteMenuOpen(false);
+                    setOpenPopover(null);
+                    setExportModalOpen(true);
+                  }}
                   className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-45"
                 >
                   <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-[var(--accent)]" aria-hidden="true">
@@ -4712,19 +4958,7 @@ export function PenNoteEditor({
                     <path d="m7 8 5-5 5 5" />
                     <path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2" />
                   </svg>
-                  <span>{exportingKind === "pdf" ? "Exporting PDF..." : "Export / Share PDF"}</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={exportingKind !== null}
-                  aria-label="Export or share active page as PNG"
-                  onClick={() => void handleExportPenNote("png")}
-                  className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-45"
-                >
-                  <ImageGlyph size={15} className="shrink-0 text-[var(--accent)]" />
-                  <span>{exportingKind === "png" ? "Exporting PNG..." : "Export / Share Page (PNG)"}</span>
+                  <span>{exportingKind ? "Exporting..." : "Export"}</span>
                 </button>
 
                 <button
@@ -4892,12 +5126,10 @@ export function PenNoteEditor({
           title="Pen (tap again for brush & color)"
           aria-pressed={tool === "pen"}
           onClick={() => {
-            canvasTapRef.current = null;
             if (tool === "pen") {
               toggleToolbarPopover("pen", penBtnRef.current);
             } else {
-              setTool("pen");
-              setOpenPopover(null);
+              switchTool("pen");
             }
           }}
           className="ui-press flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-md border transition-colors"
@@ -4916,7 +5148,7 @@ export function PenNoteEditor({
           )}
           <span
             className="mt-0.5 h-1 w-4 rounded-full"
-            style={{ backgroundColor: getBrushColorCss(color) }}
+            style={{ backgroundColor: getBrushColorCss(penColor) }}
           />
         </button>
 
@@ -4927,12 +5159,10 @@ export function PenNoteEditor({
           title="Highlighter (tap again for color & size)"
           aria-pressed={tool === "hl"}
           onClick={() => {
-            canvasTapRef.current = null;
             if (tool === "hl") {
               toggleToolbarPopover("hl", hlBtnRef.current);
             } else {
-              setTool("hl");
-              setOpenPopover(null);
+              switchTool("hl");
             }
           }}
           className="ui-press flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-md border transition-colors"
@@ -4945,7 +5175,7 @@ export function PenNoteEditor({
           <HighlightGlyph size={15} />
           <span
             className="mt-0.5 h-1 w-4 rounded-full opacity-75"
-            style={{ backgroundColor: getBrushColorCss(color) }}
+            style={{ backgroundColor: getBrushColorCss(hlColor) }}
           />
         </button>
 
@@ -4956,12 +5186,10 @@ export function PenNoteEditor({
           title="Eraser (tap again for Area / Stroke & size)"
           aria-pressed={tool === "eraser"}
           onClick={() => {
-            canvasTapRef.current = null;
             if (tool === "eraser") {
               toggleToolbarPopover("eraser", eraserBtnRef.current);
             } else {
-              setTool("eraser");
-              setOpenPopover(null);
+              switchTool("eraser");
             }
           }}
           className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition-colors"
@@ -4980,9 +5208,7 @@ export function PenNoteEditor({
           title="Lasso Select"
           aria-pressed={tool === "lasso"}
           onClick={() => {
-            canvasTapRef.current = null;
-            setTool("lasso");
-            setOpenPopover(null);
+            switchTool("lasso");
           }}
           className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition-colors"
           style={{
@@ -5000,9 +5226,7 @@ export function PenNoteEditor({
           title="Scroll / Pan"
           aria-pressed={tool === "hand"}
           onClick={() => {
-            canvasTapRef.current = null;
-            setTool("hand");
-            setOpenPopover(null);
+            switchTool("hand");
           }}
           className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition-colors"
           style={{
@@ -5058,31 +5282,97 @@ export function PenNoteEditor({
           style={{ backgroundColor: "var(--border-subtle)" }}
         />
 
-        {/* 3 One-Tap Favorite Pen Color Swatches */}
-        {favorites.map((slot, idx) => {
-          const isMatched =
-            (slot.brush === "hl"
-              ? tool === "hl" && hlSize === slot.size
-              : tool === "pen" && penBrush === slot.brush && penSize === slot.size) &&
-            color === slot.color;
+        {/* 5 Independent Quick Color Circles (double-tap / double-click to customize) */}
+        {(quickColorKind === "hl" ? hlQuickColors : penQuickColors).map((slotColor, idx) => {
+          const activeToolColor = quickColorKind === "hl" ? hlColor : penColor;
+          const isSelected =
+            (tool === "pen" || tool === "hl") && activeToolColor === slotColor;
+          const openQuickSlotPicker = (anchorEl: HTMLButtonElement) => {
+            refreshPalette();
+            const initial = cssColorToHex(
+              isHexColor(slotColor)
+                ? slotColor
+                : paletteCacheRef.current[slotColor] ?? getBrushFallbackHex(slotColor)
+            );
+            const rect = anchorEl.getBoundingClientRect();
+            editingQuickSlotRef.current = { kind: quickColorKind, idx };
+            setColorPickerTargetKind(quickColorKind);
+            setColorPickerInitialHex(initial);
+            setColorPickerCoords({
+              top: Math.max(
+                52,
+                Math.min(Math.round(rect.bottom + 6), Math.max(52, window.innerHeight - 460))
+              ),
+              left: Math.max(
+                8,
+                Math.min(Math.round(rect.left), Math.max(8, window.innerWidth - 316))
+              ),
+            });
+            setColorPickerKey((k) => k + 1);
+            setOpenPopover(null);
+            setNoteMenuOpen(false);
+            setColorPickerOpen(true);
+          };
           return (
             <button
-              key={idx}
+              key={`${quickColorKind}-${idx}`}
               type="button"
-              onClick={() => handleApplyFavorite(slot)}
-              aria-label={`Favorite ink preset ${idx + 1}: ${slot.brush} ${slot.color}`}
-              title={`Preset ${idx + 1}`}
+              onClick={(e) => {
+                const now = performance.now();
+                const prev = lastQuickColorTapRef.current;
+                if (
+                  prev &&
+                  prev.kind === quickColorKind &&
+                  prev.idx === idx &&
+                  now - prev.at <= 420
+                ) {
+                  lastQuickColorTapRef.current = {
+                    kind: quickColorKind,
+                    idx,
+                    at: 0,
+                    openedAt: now,
+                  };
+                  openQuickSlotPicker(e.currentTarget);
+                  return;
+                }
+                lastQuickColorTapRef.current = {
+                  kind: quickColorKind,
+                  idx,
+                  at: now,
+                  openedAt: 0,
+                };
+                if (toolRef.current !== quickColorKind) {
+                  switchTool(quickColorKind);
+                }
+                setActiveInkColor(slotColor, quickColorKind);
+                setOpenPopover(null);
+              }}
+              onDoubleClick={(e) => {
+                const now = performance.now();
+                const prev = lastQuickColorTapRef.current;
+                if (prev && now - prev.openedAt < 180) return;
+                lastQuickColorTapRef.current = {
+                  kind: quickColorKind,
+                  idx,
+                  at: 0,
+                  openedAt: now,
+                };
+                openQuickSlotPicker(e.currentTarget);
+              }}
+              aria-label={`Quick ${quickColorKind === "hl" ? "highlighter" : "pen"} color ${idx + 1} (double-tap to customize)`}
+              title="Tap to select, double-tap to change color"
               className="ui-press flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-transform"
               style={{
-                borderColor: isMatched ? "var(--accent)" : "var(--border-subtle)",
-                backgroundColor: isMatched ? "var(--surface-selected)" : "transparent",
+                borderColor: isSelected ? "var(--accent)" : "var(--border-subtle)",
+                backgroundColor: isSelected ? "var(--surface-selected)" : "transparent",
+                boxShadow: isSelected ? "0 0 0 1.5px var(--accent)" : undefined,
               }}
             >
               <span
                 className="h-6 w-6 rounded-full border border-black/20"
                 style={{
-                  backgroundColor: getBrushColorCss(slot.color),
-                  opacity: slot.brush === "hl" ? 0.65 : 1,
+                  backgroundColor: getBrushColorCss(slotColor),
+                  opacity: quickColorKind === "hl" ? 0.72 : 1,
                 }}
               />
             </button>
@@ -5343,7 +5633,7 @@ export function PenNoteEditor({
                       ] as const
                     ).map((b) => {
                       const active = penBrush === b.id;
-                      const strokeTone = getBrushColorCss(color);
+                      const strokeTone = getBrushColorCss(penColor);
                       return (
                         <button
                           key={b.id}
@@ -5530,7 +5820,9 @@ export function PenNoteEditor({
                               style={{
                                 width: `${thumbDotPx}px`,
                                 height: `${thumbDotPx}px`,
-                                backgroundColor: getBrushColorCss(color),
+                                backgroundColor: getBrushColorCss(
+                                  openPopover === "hl" ? hlColor : penColor
+                                ),
                               }}
                             />
                           </div>
@@ -5606,13 +5898,15 @@ export function PenNoteEditor({
                 </p>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {SKETCH_COLORS.map((c) => {
-                    const selected = color === c.id;
+                    const popoverColor = openPopover === "hl" ? hlColor : penColor;
+                    const targetKind = openPopover === "hl" ? "hl" : "pen";
+                    const selected = popoverColor === c.id;
                     return (
                       <button
                         key={c.id}
                         type="button"
                         aria-label={`Color ${c.label}`}
-                        onClick={() => setColor(c.id)}
+                        onClick={() => setActiveInkColor(c.id, targetKind)}
                         className="flex h-8 w-8 items-center justify-center rounded-full border"
                         style={{
                           borderColor: selected ? "var(--accent)" : "var(--border-subtle)",
@@ -5628,13 +5922,15 @@ export function PenNoteEditor({
                   })}
 
                   {EXTRA_INK_HEXES.map((ex) => {
-                    const selected = color === ex.hex;
+                    const popoverColor = openPopover === "hl" ? hlColor : penColor;
+                    const targetKind = openPopover === "hl" ? "hl" : "pen";
+                    const selected = popoverColor === ex.hex;
                     return (
                       <button
                         key={ex.hex}
                         type="button"
                         aria-label={`Color ${ex.label}`}
-                        onClick={() => setColor(ex.hex)}
+                        onClick={() => setActiveInkColor(ex.hex, targetKind)}
                         className="flex h-8 w-8 items-center justify-center rounded-full border"
                         style={{
                           borderColor: selected ? "var(--accent)" : "var(--border-subtle)",
@@ -5654,14 +5950,17 @@ export function PenNoteEditor({
                     aria-label="Custom color picker"
                     title="Swatches & Spectrum color picker"
                     onClick={() => {
+                      const popoverColor = openPopover === "hl" ? hlColor : penColor;
+                      const targetKind = openPopover === "hl" ? "hl" : "pen";
                       refreshPalette();
                       const initial = cssColorToHex(
-                        isHexColor(color)
-                          ? color
-                          : paletteCacheRef.current[color] ??
-                              SKETCH_COLORS.find((c) => c.id === color)?.fallback ??
-                              "#1c1b1a"
+                        isHexColor(popoverColor)
+                          ? popoverColor
+                          : paletteCacheRef.current[popoverColor] ??
+                              getBrushFallbackHex(popoverColor)
                       );
+                      editingQuickSlotRef.current = null;
+                      setColorPickerTargetKind(targetKind);
                       setColorPickerInitialHex(initial);
                       setColorPickerCoords({
                         top: Math.max(
@@ -5673,39 +5972,26 @@ export function PenNoteEditor({
                           Math.min(popoverCoords.left, Math.max(8, window.innerWidth - 316))
                         ),
                       });
+                      setColorPickerKey((k) => k + 1);
                       setOpenPopover(null);
                       setColorPickerOpen(true);
                     }}
                     className="relative flex h-8 w-8 cursor-pointer items-center justify-center overflow-hidden rounded-full border"
                     style={{
-                      borderColor: isHexColor(color) ? "var(--accent)" : "var(--border-subtle)",
-                      boxShadow: isHexColor(color) ? "0 0 0 2px var(--accent)" : undefined,
+                      borderColor: isHexColor(
+                        openPopover === "hl" ? hlColor : penColor
+                      )
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                      boxShadow: isHexColor(
+                        openPopover === "hl" ? hlColor : penColor
+                      )
+                        ? "0 0 0 2px var(--accent)"
+                        : undefined,
                       background:
                         "conic-gradient(#ef4444, #f59e0b, #10b981, #3b82f6, #8b5cf6, #ef4444)",
                     }}
                   />
-                </div>
-              </div>
-
-              <div
-                className="border-t pt-2"
-                style={{ borderColor: "var(--border-subtle)" }}
-              >
-                <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
-                  Save Current Style to Slot
-                </p>
-                <div className="grid grid-cols-3 gap-1">
-                  {[0, 1, 2].map((slotIdx) => (
-                    <button
-                      key={slotIdx}
-                      type="button"
-                      onClick={() => handleSaveFavoriteSlot(slotIdx)}
-                      className="min-h-[34px] rounded-md border text-[11px] font-medium hover:bg-[var(--surface-hover)]"
-                      style={{ borderColor: "var(--border-subtle)" }}
-                    >
-                      Set Slot {slotIdx + 1}
-                    </button>
-                  ))}
                 </div>
               </div>
             </div>
@@ -5918,36 +6204,7 @@ export function PenNoteEditor({
 
           {openPopover === "canvas" && (
             <div className="space-y-2.5">
-              <div>
-                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
-                  Paper Template
-                </p>
-                <div className="grid grid-cols-3 gap-1">
-                  {PAPER_BG_OPTIONS.map((opt) => {
-                    const active = paperBg === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => handleSelectPaperBg(opt.id)}
-                        className="min-h-[36px] rounded-md border text-[11.5px] font-medium"
-                        style={{
-                          borderColor: active ? "var(--accent)" : "var(--border-subtle)",
-                          backgroundColor: active ? "var(--surface-selected)" : "transparent",
-                          color: active ? "var(--accent)" : "var(--text-primary)",
-                        }}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div
-                className="flex items-center justify-between border-t pt-2"
-                style={{ borderColor: "var(--border-subtle)" }}
-              >
+              <div className="flex items-center justify-between">
                 <span className="text-[12px] font-medium">Page Zoom</span>
                 <div className="flex items-center gap-1">
                   <button
@@ -6050,15 +6307,46 @@ export function PenNoteEditor({
       {/* Samsung-Style Full Color Picker Popover */}
       {colorPickerOpen && (
         <PenColorPickerPopover
+          key={colorPickerKey}
           open
           initialHex={colorPickerInitialHex}
           coords={colorPickerCoords}
-          onCancel={() => setColorPickerOpen(false)}
+          presetColors={(colorPickerTargetKind === "hl"
+            ? hlQuickColors
+            : penQuickColors
+          ).map(getBrushFallbackHex)}
+          onCancel={() => {
+            editingQuickSlotRef.current = null;
+            setColorPickerOpen(false);
+          }}
           onApply={(hex) => {
-            setColor(hex);
+            const editSlot = editingQuickSlotRef.current;
+            const targetKind = editSlot?.kind ?? colorPickerTargetKind;
+            if (editSlot) {
+              if (editSlot.kind === "hl") {
+                setHlQuickColors((prev) => {
+                  const next = prev.map((v, i) => (i === editSlot.idx ? hex : v));
+                  saveQuickColors(HL_QUICK_COLORS_KEY, next);
+                  return next;
+                });
+              } else {
+                setPenQuickColors((prev) => {
+                  const next = prev.map((v, i) => (i === editSlot.idx ? hex : v));
+                  saveQuickColors(PEN_QUICK_COLORS_KEY, next);
+                  return next;
+                });
+              }
+              editingQuickSlotRef.current = null;
+            }
+            if (toolRef.current !== targetKind && (toolRef.current === "pen" || toolRef.current === "hl")) {
+              switchTool(targetKind);
+            }
+            setActiveInkColor(hex, targetKind);
             setColorPickerOpen(false);
           }}
           onStartEyedropper={() => {
+            eyedropperTargetKindRef.current =
+              editingQuickSlotRef.current?.kind ?? colorPickerTargetKind;
             setColorPickerOpen(false);
             setEyedropperActive(true);
             eyedropperActiveRef.current = true;
@@ -6117,6 +6405,7 @@ export function PenNoteEditor({
           onPointerMove={handlePointerMove}
           onPointerUp={finishPointerStroke}
           onPointerCancel={finishPointerStroke}
+          onLostPointerCapture={finishPointerStroke}
           className={`relative z-10 block h-full w-full ${
             tool === "hand" ? "cursor-grab active:cursor-grabbing" : "cursor-crosshair"
           }`}
@@ -6503,6 +6792,116 @@ export function PenNoteEditor({
             : null
         }
       />
+
+      {/* Visual Note Style Picker Modal */}
+      {noteStyleModalOpen && (
+        <PenNoteStyleModal
+          open
+          currentBg={pagesState[activePageIndex]?.bg ?? paperBg}
+          pageCount={pagesState.length}
+          onCancel={() => setNoteStyleModalOpen(false)}
+          onApply={handleApplyNoteStyle}
+        />
+      )}
+
+      {/* Unified Export Format Picker Modal */}
+      {exportModalOpen && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-3 backdrop-blur-[2px]"
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget) setExportModalOpen(false);
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setExportModalOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Export note format"
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            className="surface-pop w-[340px] max-w-[calc(100vw-24px)] rounded-3xl border p-4 shadow-2xl"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-primary)",
+            }}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-[16px] font-semibold">Export note</h2>
+              <button
+                type="button"
+                onClick={() => setExportModalOpen(false)}
+                aria-label="Close export modal"
+                className="flex h-8 w-8 items-center justify-center rounded-full border hover:bg-[var(--surface-hover)]"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <CloseGlyph size={14} />
+              </button>
+            </div>
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={exportingKind !== null}
+                onClick={() => void handleExportPenNote("pdf")}
+                className="ui-press flex min-h-[48px] w-full items-center justify-between rounded-2xl border px-3.5 text-left transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  backgroundColor: "var(--bg-chrome)",
+                }}
+              >
+                <div>
+                  <span className="block text-[13.5px] font-semibold">PDF Document (.pdf)</span>
+                  <span className="block text-[11.5px] text-[var(--text-secondary)]">
+                    All pages as printable vector/image document
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold text-[var(--accent)]">PDF</span>
+              </button>
+              <button
+                type="button"
+                disabled={exportingKind !== null}
+                onClick={() => void handleExportPenNote("png")}
+                className="ui-press flex min-h-[48px] w-full items-center justify-between rounded-2xl border px-3.5 text-left transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  backgroundColor: "var(--bg-chrome)",
+                }}
+              >
+                <div>
+                  <span className="block text-[13.5px] font-semibold">PNG Image (.png)</span>
+                  <span className="block text-[11.5px] text-[var(--text-secondary)]">
+                    Current page as high-resolution image
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold text-[var(--accent)]">PNG</span>
+              </button>
+              <button
+                type="button"
+                disabled={exportingKind !== null}
+                onClick={() => void handleExportPenNote("md")}
+                className="ui-press flex min-h-[48px] w-full items-center justify-between rounded-2xl border px-3.5 text-left transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  backgroundColor: "var(--bg-chrome)",
+                }}
+              >
+                <div>
+                  <span className="block text-[13.5px] font-semibold">Markdown (.md)</span>
+                  <span className="block text-[11.5px] text-[var(--text-secondary)]">
+                    Title and recognized OCR handwriting text
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold text-[var(--accent)]">MD</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Floating Reference Overlay (note / image / PDF) */}
       <FloatingReferenceWindow

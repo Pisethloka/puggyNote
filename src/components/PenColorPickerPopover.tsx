@@ -124,6 +124,7 @@ interface PenColorPickerPopoverProps {
   open: boolean;
   initialHex: `#${string}`;
   coords: { top: number; left: number };
+  presetColors?: Array<`#${string}`>;
   onCancel: () => void;
   onApply: (hex: `#${string}`) => void;
   onStartEyedropper: () => void;
@@ -133,6 +134,7 @@ export function PenColorPickerPopover({
   open,
   initialHex,
   coords,
+  presetColors,
   onCancel,
   onApply,
   onStartEyedropper,
@@ -147,10 +149,10 @@ export function PenColorPickerPopover({
     loadRecentColors()
   );
 
-  const svCanvasRef = useRef<HTMLCanvasElement>(null);
-  const svDragRef = useRef<boolean>(false);
-  const hueDragRef = useRef<boolean>(false);
-  const hueBarRef = useRef<HTMLDivElement>(null);
+  const spectrumCanvasRef = useRef<HTMLCanvasElement>(null);
+  const spectrumDragRef = useRef<boolean>(false);
+  const brightnessDragRef = useRef<boolean>(false);
+  const brightnessBarRef = useRef<HTMLDivElement>(null);
 
   const swatchMatrix = useMemo(() => {
     const grayRows = [100, 91, 80, 68, 56, 44, 32, 20, 10, 0];
@@ -199,27 +201,36 @@ export function PenColorPickerPopover({
 
   useEffect(() => {
     if (!open || tab !== "spectrum") return;
-    const canvas = svCanvasRef.current;
+    const canvas = spectrumCanvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
     const w = canvas.width;
     const h = canvas.height;
-    const [hr, hg, hb] = hsvToRgb(hsv[0], 1, 1);
 
     ctx.clearRect(0, 0, w, h);
-    const satGrad = ctx.createLinearGradient(0, 0, w, 0);
+    const hueGrad = ctx.createLinearGradient(0, 0, w, 0);
+    hueGrad.addColorStop(0, "#ff0000");
+    hueGrad.addColorStop(1 / 6, "#ffff00");
+    hueGrad.addColorStop(2 / 6, "#00ff00");
+    hueGrad.addColorStop(3 / 6, "#00ffff");
+    hueGrad.addColorStop(4 / 6, "#0000ff");
+    hueGrad.addColorStop(5 / 6, "#ff00ff");
+    hueGrad.addColorStop(1, "#ff0000");
+    ctx.fillStyle = hueGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    const satGrad = ctx.createLinearGradient(0, 0, 0, h);
     satGrad.addColorStop(0, "#ffffff");
-    satGrad.addColorStop(1, `rgb(${hr}, ${hg}, ${hb})`);
+    satGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
     ctx.fillStyle = satGrad;
     ctx.fillRect(0, 0, w, h);
 
-    const valGrad = ctx.createLinearGradient(0, 0, 0, h);
-    valGrad.addColorStop(0, "rgba(0, 0, 0, 0)");
-    valGrad.addColorStop(1, "rgba(0, 0, 0, 1)");
-    ctx.fillStyle = valGrad;
-    ctx.fillRect(0, 0, w, h);
+    if (hsv[2] < 0.999) {
+      ctx.fillStyle = `rgba(0, 0, 0, ${Math.max(0, Math.min(1, 1 - hsv[2]))})`;
+      ctx.fillRect(0, 0, w, h);
+    }
   }, [hsv, open, tab]);
 
   useEffect(() => {
@@ -236,22 +247,27 @@ export function PenColorPickerPopover({
 
   if (!open) return null;
 
-  const updateSvFromPointer = (clientX: number, clientY: number) => {
-    const el = svCanvasRef.current;
+  const updateSpectrumFromPointer = (clientX: number, clientY: number) => {
+    const el = spectrumCanvasRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const sx = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-    const vy = Math.max(0, Math.min(1, 1 - (clientY - rect.top) / Math.max(1, rect.height)));
-    syncFromHsv(hsv[0], sx, vy);
+    const hFrac = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    const sFrac = Math.max(0, Math.min(1, (clientY - rect.top) / Math.max(1, rect.height)));
+    syncFromHsv(hFrac * 359.9, sFrac, hsv[2] < 0.05 ? 1 : hsv[2]);
   };
 
-  const updateHueFromPointer = (clientX: number) => {
-    const el = hueBarRef.current;
+  const updateBrightnessFromPointer = (clientX: number) => {
+    const el = brightnessBarRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const frac = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-    syncFromHsv(frac * 359.9, hsv[1], hsv[2]);
+    const vFrac = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    syncFromHsv(hsv[0], hsv[1], vFrac);
   };
+
+  const fullBrightRgb = hsvToRgb(hsv[0], hsv[1], 1);
+  const fullBrightCss = `rgb(${fullBrightRgb[0]}, ${fullBrightRgb[1]}, ${fullBrightRgb[2]})`;
+  const bottomSwatches =
+    presetColors && presetColors.length > 0 ? presetColors.slice(0, 5) : recentColors.slice(0, 5);
 
   const handleConfirm = () => {
     const nextRecent = recordRecentInkColor(draftHex);
@@ -351,7 +367,7 @@ export function PenColorPickerPopover({
         <div className="mb-3 space-y-2.5">
           <div className="relative overflow-hidden rounded-xl border" style={{ borderColor: "var(--border-subtle)" }}>
             <canvas
-              ref={svCanvasRef}
+              ref={spectrumCanvasRef}
               width={276}
               height={176}
               onPointerDown={(e) => {
@@ -361,15 +377,15 @@ export function PenColorPickerPopover({
                 } catch {
                   // Synthetic or uncapturable pointer
                 }
-                svDragRef.current = true;
-                updateSvFromPointer(e.clientX, e.clientY);
+                spectrumDragRef.current = true;
+                updateSpectrumFromPointer(e.clientX, e.clientY);
               }}
               onPointerMove={(e) => {
-                if (!svDragRef.current) return;
-                updateSvFromPointer(e.clientX, e.clientY);
+                if (!spectrumDragRef.current) return;
+                updateSpectrumFromPointer(e.clientX, e.clientY);
               }}
               onPointerUp={(e) => {
-                svDragRef.current = false;
+                spectrumDragRef.current = false;
                 try {
                   if (e.currentTarget.hasPointerCapture(e.pointerId)) {
                     e.currentTarget.releasePointerCapture(e.pointerId);
@@ -379,72 +395,79 @@ export function PenColorPickerPopover({
                 }
               }}
               onPointerCancel={() => {
-                svDragRef.current = false;
+                spectrumDragRef.current = false;
               }}
               className="block h-[176px] w-full cursor-crosshair touch-none"
             />
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow"
+              className="pointer-events-none absolute h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow"
               style={{
-                left: `${hsv[1] * 100}%`,
-                top: `${(1 - hsv[2]) * 100}%`,
-                boxShadow: "0 0 0 1.5px rgba(0,0,0,0.6)",
+                left: `${(hsv[0] / 360) * 100}%`,
+                top: `${hsv[1] * 100}%`,
+                backgroundColor: draftHex,
+                boxShadow: "0 0 0 1.5px rgba(0,0,0,0.55)",
               }}
             />
           </div>
 
-          <div
-            ref={hueBarRef}
-            role="slider"
-            aria-label="Color hue"
-            aria-valuemin={0}
-            aria-valuemax={360}
-            aria-valuenow={Math.round(hsv[0])}
-            tabIndex={0}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              try {
-                e.currentTarget.setPointerCapture(e.pointerId);
-              } catch {
-                // Synthetic or uncapturable pointer
-              }
-              hueDragRef.current = true;
-              updateHueFromPointer(e.clientX);
-            }}
-            onPointerMove={(e) => {
-              if (!hueDragRef.current) return;
-              updateHueFromPointer(e.clientX);
-            }}
-            onPointerUp={(e) => {
-              hueDragRef.current = false;
-              try {
-                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                  e.currentTarget.releasePointerCapture(e.pointerId);
+          <div className="flex items-center gap-2.5">
+            <div
+              ref={brightnessBarRef}
+              role="slider"
+              aria-label="Color brightness"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(hsv[2] * 100)}
+              tabIndex={0}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Synthetic or uncapturable pointer
                 }
-              } catch {
-                // Ignore release errors
-              }
-            }}
-            onPointerCancel={() => {
-              hueDragRef.current = false;
-            }}
-            className="relative h-6 w-full cursor-pointer touch-none rounded-full border"
-            style={{
-              borderColor: "var(--border-subtle)",
-              background:
-                "linear-gradient(to right, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000)",
-            }}
-          >
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow"
-              style={{
-                left: `${(hsv[0] / 360) * 100}%`,
-                backgroundColor: `hsl(${Math.round(hsv[0])}, 100%, 50%)`,
-                boxShadow: "0 0 0 1.5px rgba(0,0,0,0.45)",
+                brightnessDragRef.current = true;
+                updateBrightnessFromPointer(e.clientX);
               }}
-            />
+              onPointerMove={(e) => {
+                if (!brightnessDragRef.current) return;
+                updateBrightnessFromPointer(e.clientX);
+              }}
+              onPointerUp={(e) => {
+                brightnessDragRef.current = false;
+                try {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                } catch {
+                  // Ignore release errors
+                }
+              }}
+              onPointerCancel={() => {
+                brightnessDragRef.current = false;
+              }}
+              className="relative h-5 flex-1 cursor-pointer touch-none rounded-full border"
+              style={{
+                borderColor: "var(--border-subtle)",
+                background: `linear-gradient(to right, #000000, ${fullBrightCss})`,
+              }}
+            >
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow"
+                style={{
+                  left: `${hsv[2] * 100}%`,
+                  boxShadow: "0 0 0 1.5px rgba(0,0,0,0.4)",
+                }}
+              />
+            </div>
+            <span
+              className="w-10 shrink-0 text-right text-[12px] font-semibold tabular-nums"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {Math.round(hsv[2] * 100)}%
+            </span>
           </div>
         </div>
       )}
@@ -521,7 +544,7 @@ export function PenColorPickerPopover({
       {/* 5 Recent Colors + Eyedropper Button */}
       <div className="mb-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          {recentColors.slice(0, 5).map((rc, idx) => {
+          {bottomSwatches.map((rc, idx) => {
             const active = draftHex.toLowerCase() === rc.toLowerCase();
             return (
               <button

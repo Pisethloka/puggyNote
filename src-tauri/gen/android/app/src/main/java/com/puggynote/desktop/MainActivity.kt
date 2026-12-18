@@ -84,6 +84,30 @@ class MainActivity : TauriActivity() {
     }
 
     val action = ev.actionMasked
+    val isHover =
+      action == MotionEvent.ACTION_HOVER_ENTER ||
+      action == MotionEvent.ACTION_HOVER_MOVE ||
+      action == MotionEvent.ACTION_HOVER_EXIT
+    val density = resources.displayMetrics.density.coerceAtLeast(1f)
+    val now = SystemClock.uptimeMillis()
+
+    if (isHover) {
+      var anyStylusHover = false
+      for (i in 0 until ev.pointerCount) {
+        val tool = ev.getToolType(i)
+        if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) {
+          anyStylusHover = true
+          break
+        }
+      }
+      // Hovering above the glass must never lock stylusCurrentlyDown=true
+      stylusCurrentlyDown = false
+      if (anyStylusHover && action != MotionEvent.ACTION_HOVER_EXIT) {
+        lastStylusTimeMs = now
+      }
+      return
+    }
+
     val upIdx = if (
       action == MotionEvent.ACTION_UP ||
       action == MotionEvent.ACTION_POINTER_UP ||
@@ -93,8 +117,6 @@ class MainActivity : TauriActivity() {
     } else {
       -1
     }
-    val density = resources.displayMetrics.density.coerceAtLeast(1f)
-    val now = SystemClock.uptimeMillis()
 
     var sawStylus = false
     var anyStylusDown = false
@@ -859,7 +881,17 @@ class MainActivity : TauriActivity() {
     )
   }
 
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (!hasFocus) {
+      stylusCurrentlyDown = false
+      hardwarePalmActive = false
+    }
+  }
+
   override fun onPause() {
+    stylusCurrentlyDown = false
+    hardwarePalmActive = false
     super.onPause()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInMultiWindowMode) {
       activeWebView?.let { wv ->
