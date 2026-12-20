@@ -81,12 +81,20 @@ export function FloatingReferenceWindow({
   const [opacityIdx, setOpacityIdx] = useState(0);
   const [contentZoom, setContentZoom] = useState(1);
   const [bounds, setBounds] = useState(() => {
-    const w = typeof window !== "undefined" ? Math.min(380, Math.round(window.innerWidth * 0.44)) : 340;
+    if (typeof window === "undefined") {
+      return { x: 24, y: 112, w: 340, h: 300 };
+    }
+    const winW = window.innerWidth;
+    const winH = window.innerHeight;
+    if (winH > winW) {
+      const w = Math.min(540, Math.round(winW * 0.92));
+      const h = Math.max(220, Math.min(340, Math.round(winH * 0.34)));
+      const x = Math.max(8, Math.round((winW - w) / 2));
+      return { x, y: 108, w, h };
+    }
+    const w = Math.min(380, Math.round(winW * 0.44));
     const h = 300;
-    const x =
-      typeof window !== "undefined"
-        ? Math.max(12, window.innerWidth - w - 16)
-        : 24;
+    const x = Math.max(12, winW - w - 16);
     return { x, y: 112, w: Math.max(250, w), h };
   });
 
@@ -108,6 +116,32 @@ export function FloatingReferenceWindow({
   useEffect(() => {
     contentZoomRef.current = contentZoom;
   }, [contentZoom]);
+
+  useEffect(() => {
+    const clampToViewport = () => {
+      const winW = window.innerWidth;
+      const winH = window.innerHeight;
+      setBounds((prev) => {
+        const isPortrait = winH > winW;
+        const maxW = isPortrait
+          ? Math.max(240, Math.round(winW * 0.94))
+          : Math.min(Math.round(winW * 0.9), 720);
+        const maxH = Math.max(180, Math.round(winH * (isPortrait ? 0.48 : 0.78)));
+        const w = Math.max(240, Math.min(prev.w, maxW));
+        const h = Math.max(180, Math.min(prev.h, maxH));
+        const x = Math.max(8, Math.min(winW - w - 8, prev.x));
+        const y = Math.max(56, Math.min(winH - h - 8, prev.y));
+        if (x === prev.x && y === prev.y && w === prev.w && h === prev.h) return prev;
+        return { x, y, w, h };
+      });
+    };
+    window.addEventListener("resize", clampToViewport, { passive: true });
+    window.addEventListener("orientationchange", clampToViewport, { passive: true });
+    return () => {
+      window.removeEventListener("resize", clampToViewport);
+      window.removeEventListener("orientationchange", clampToViewport);
+    };
+  }, []);
 
   useEffect(() => {
     if (!open || collapsed) return;

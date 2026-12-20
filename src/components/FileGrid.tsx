@@ -1240,7 +1240,7 @@ function FileGridInner({
                     ) : (
                       <>
                         <div className="min-w-0 space-y-1.5">
-                          <div className="flex items-start gap-1.5 pr-7">
+                          <div className="flex items-start gap-1.5 pr-10">
                             <span className="line-clamp-2 break-words text-[14px] font-semibold leading-[1.3] text-[var(--text-primary)]">
                               {note.title}
                             </span>

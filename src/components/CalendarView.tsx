@@ -617,7 +617,7 @@ export function CalendarView({
                     void onUpdateTask(droppedId, { dueDate: cell.dateKey });
                   }
                 }}
-                className="calendar-day-cell group relative flex min-h-[124px] flex-col gap-1.5 p-2"
+                className="calendar-day-cell group relative flex min-h-[56px] flex-col gap-1 p-1 sm:min-h-[124px] sm:gap-1.5 sm:p-2"
                 style={{
                   borderRight: col < 6 ? "1px solid var(--border-subtle)" : undefined,
                   borderBottom:
@@ -634,7 +634,7 @@ export function CalendarView({
                       : undefined,
                 }}
               >
-                <div className="flex items-center justify-between gap-1">
+                <div className="flex items-center justify-center gap-1 sm:justify-between">
                   <button
                     type="button"
                     aria-label={`Add task on ${cell.dateKey}`}
@@ -644,7 +644,7 @@ export function CalendarView({
                       spawnClickRipple(e);
                       selectDate(cell.dateKey, true);
                     }}
-                    className="ui-press ui-ripple-host flex h-11 w-11 md:h-7 md:w-7 items-center justify-center rounded border text-[var(--text-secondary)] opacity-60 transition-opacity hover:opacity-100 active:opacity-100 focus-visible:opacity-100 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    className="ui-press ui-ripple-host hidden h-7 w-7 items-center justify-center rounded border text-[var(--text-secondary)] opacity-60 transition-opacity hover:opacity-100 active:opacity-100 focus-visible:opacity-100 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] sm:flex"
                     style={{ borderColor: "var(--border-subtle)" }}
                   >
                     <PlusGlyph size={12} />
@@ -671,7 +671,22 @@ export function CalendarView({
                   </span>
                 </div>
 
-                <div className="flex flex-1 flex-col gap-1">
+                {/* Compact task count badge on portrait phones */}
+                {cellTasks.length > 0 && (
+                  <div className="mt-auto flex justify-center sm:hidden">
+                    <span
+                      className="inline-flex min-w-[20px] items-center justify-center rounded px-1 py-0.5 text-[10px] font-semibold tabular-nums"
+                      style={{
+                        backgroundColor: "var(--surface-selected)",
+                        color: "var(--accent)",
+                      }}
+                    >
+                      {cellTasks.length}
+                    </span>
+                  </div>
+                )}
+
+                <div className="hidden flex-1 flex-col gap-1 sm:flex">
                   {cellTasks.map((task) => {
                     const isDragged = draggedTaskId === task.id;
                     const isCompleted = isTaskCompletedOnDate(task, cell.dateKey);

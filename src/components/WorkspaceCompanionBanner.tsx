@@ -215,7 +215,7 @@ export function WorkspaceCompanionBanner({
         <div
           ref={meadowBoxRef}
           onClick={revealArrowBriefly}
-          className="order-1 relative cursor-pointer border-b md:order-2 md:border-b-0 md:border-l"
+          className="order-1 relative cursor-pointer border-b md:order-2 md:border-b-0 md:border-l [&>div]:h-[78px] sm:[&>div]:h-[92px] md:[&>div]:h-full"
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <SidebarPugRunner

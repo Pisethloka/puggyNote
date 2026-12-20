@@ -152,8 +152,8 @@ interface PenNoteEditorProps {
 }
 
 const PAGE_GAP = 10;
-const MIN_ZOOM = 0.45;
-const MAX_ZOOM = 4;
+const MIN_ZOOM = 0.35;
+const MAX_ZOOM = 5;
 
 const SHAPE_TOAST_LABEL: Record<DetectedShapeKind, string> = {
   line: "Straightened line",
@@ -243,6 +243,27 @@ const PINCH_SCALE_DEADZONE_RATIO = 0.05;
 const STYLUS_PROTECT_MS = 300;
 const MAX_PAGE_BITMAP_CACHE = 4;
 const PEN_ONLY_STORAGE_KEY = "puggynote.penOnly";
+const PEN_DOUBLE_TAP_KEY = "puggynote.penDoubleTapPan";
+
+function readInitialPenDoubleTapPref(): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    const saved = window.localStorage.getItem(PEN_DOUBLE_TAP_KEY);
+    if (saved === "0") return false;
+  } catch {
+    // Ignore storage errors
+  }
+  return true;
+}
+
+function savePenDoubleTapPref(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(PEN_DOUBLE_TAP_KEY, enabled ? "1" : "0");
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function readInitialPenOnlyPref(): { value: boolean; explicit: boolean } {
   if (typeof window === "undefined") return { value: false, explicit: false };
@@ -265,9 +286,10 @@ function savePenOnlyPref(enabled: boolean): void {
   }
 }
 const GESTURE_ROLLBACK_MS = 450;
-const DOUBLE_TAP_MAX_DELAY_MS = 480;
-const DOUBLE_TAP_MAX_DIST_PX = 46;
-const SINGLE_TAP_MAX_DURATION_MS = 300;
+const DOUBLE_TAP_MAX_DELAY_MS = 260;
+const DOUBLE_TAP_MAX_DIST_PX = 16;
+const SINGLE_TAP_MAX_DURATION_MS = 150;
+const SINGLE_TAP_MAX_PATH_LEN = 8;
 const PEN_QUICK_COLORS_KEY = "puggynote.penQuickColors";
 const HL_QUICK_COLORS_KEY = "puggynote.hlQuickColors";
 const DEFAULT_PEN_QUICK_COLORS: SketchColorValue[] = [
@@ -318,13 +340,13 @@ function getEpochMs(): number {
   return Date.now();
 }
 
-const SINGLE_TAP_MAX_MOVE_PX = 20;
+const SINGLE_TAP_MAX_MOVE_PX = 6;
 
 function getCanvasDpr(cssW?: number, cssH?: number): number {
   if (typeof window === "undefined") return 2;
-  let dpr = Math.min(2.5, Math.max(2, window.devicePixelRatio || 2));
+  let dpr = Math.min(3, Math.max(1.5, window.devicePixelRatio || 2));
   if (cssW && cssH) {
-    dpr = Math.min(dpr, 3072 / Math.max(1, cssW), 2304 / Math.max(1, cssH));
+    dpr = Math.min(dpr, 4096 / Math.max(1, cssW), 4096 / Math.max(1, cssH));
   }
   return Math.max(1, dpr);
 }
@@ -411,6 +433,17 @@ export function PenNoteEditor({
   const [ocrText, setOcrText] = useState<string>(initialDoc.ocrText ?? "");
 
   const [penOnly, setPenOnly] = useState<boolean>(() => readInitialPenOnlyPref().value);
+  const [penDoubleTapEnabled, setPenDoubleTapEnabled] = useState<boolean>(() =>
+    readInitialPenDoubleTapPref()
+  );
+  const [viewportOrientation, setViewportOrientation] = useState<{
+    isPortrait: boolean;
+    isNarrow: boolean;
+  }>(() => ({
+    isPortrait:
+      typeof window !== "undefined" ? window.innerHeight > window.innerWidth : false,
+    isNarrow: typeof window !== "undefined" ? window.innerWidth < 640 : false,
+  }));
   const [clearPageConfirmOpen, setClearPageConfirmOpen] = useState<boolean>(false);
   const [toolbarScrollCue, setToolbarScrollCue] = useState<{ left: boolean; right: boolean }>({
     left: false,
@@ -622,6 +655,8 @@ export function PenNoteEditor({
     startZoom: number;
     startPanX: number;
     startScrollY: number;
+    startDocX: number;
+    startDocY: number;
     startMidX: number;
     startMidY: number;
     startDist: number;
@@ -644,6 +679,7 @@ export function PenNoteEditor({
   const manualTouchUnlockRef = useRef<boolean>(false);
   const userExplicitPenOnlyRef = useRef<boolean>(false);
   const penOnlyRef = useRef<boolean>(penOnly);
+  const penDoubleTapEnabledRef = useRef<boolean>(penDoubleTapEnabled);
   const toolbarScrollRef = useRef<HTMLDivElement>(null);
   const rafDrawRef = useRef<number>(0);
   const scrollHideTimerRef = useRef<number | null>(null);
@@ -898,6 +934,10 @@ export function PenNoteEditor({
   }, [penOnly]);
 
   useEffect(() => {
+    penDoubleTapEnabledRef.current = penDoubleTapEnabled;
+  }, [penDoubleTapEnabled]);
+
+  useEffect(() => {
     const pref = readInitialPenOnlyPref();
     userExplicitPenOnlyRef.current = pref.explicit;
     if (pref.explicit && !pref.value) {
@@ -977,6 +1017,10 @@ export function PenNoteEditor({
         0,
         Math.round(totalHeight * effectiveScale - cssH)
       );
+      const offsetY =
+        totalHeight * effectiveScale < cssH
+          ? Math.round((cssH - totalHeight * effectiveScale) / 2)
+          : 0;
       const clampedScrollY = Math.max(0, Math.min(maxScrollYVal, nextScrollY));
 
       return {
@@ -985,6 +1029,7 @@ export function PenNoteEditor({
         centerPanX: pagePixelW <= cssW ? Math.round((cssW - pagePixelW) / 2) : 0,
         effectiveScale,
         panX: clampedPanX,
+        offsetY,
         scrollY: clampedScrollY,
         maxScrollY: maxScrollYVal,
         layouts,
@@ -1033,16 +1078,12 @@ export function PenNoteEditor({
     ): HTMLCanvasElement | null => {
       const tokens = themeTokensRef.current;
       const version = pageVersionsRef.current.get(page.id) ?? 0;
-      const isCompactDevice =
-        stageSizeRef.current.w < 700 ||
-        (typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent));
-      const maxBitmapDpr = isCompactDevice ? 1.75 : 2;
-      const rasterDpr = Math.min(dpr, maxBitmapDpr);
-      const maxPixelW = isCompactDevice ? 1800 : 2200;
-      const maxPixelH = isCompactDevice ? 2400 : 2800;
+      const rasterDpr = Math.min(dpr, 2.25);
+      const maxPixelW = 2400;
+      const maxPixelH = 3200;
       const maxScaleW = maxPixelW / Math.max(1, pageWidth * rasterDpr);
       const maxScaleH = maxPixelH / Math.max(1, pageHeight * rasterDpr);
-      const desiredScale = Math.max(1, Math.min(effectiveScale, 1.85));
+      const desiredScale = Math.max(1, Math.min(effectiveScale, 2));
       const actualScale = Math.min(desiredScale, maxScaleW, maxScaleH);
       const targetPixelW = Math.max(
         1,
@@ -1170,18 +1211,6 @@ export function PenNoteEditor({
         }
       }
 
-      if (page.texts && page.texts.length > 0) {
-        const activeEditId = editingTextRef.current?.textId;
-        for (const item of page.texts) {
-          if (item.id === activeEditId) continue;
-          drawSketchTextItem(
-            octx,
-            item,
-            resolveSketchColor(item.color ?? "ink", palette)
-          );
-        }
-      }
-
       drawImageList(octx, frontImages);
 
       cache.delete(page.id);
@@ -1238,7 +1267,7 @@ export function PenNoteEditor({
     const ctx = baseCtxRef.current;
     if (!ctx) return;
 
-    const { effectiveScale, panX, scrollY: sy, layouts } = getScaleAndPan();
+    const { effectiveScale, panX, offsetY, scrollY: sy, layouts } = getScaleAndPan();
     panXRef.current = panX;
     scrollYRef.current = sy;
     usedBitmapCacheInFrameRef.current = false;
@@ -1251,11 +1280,11 @@ export function PenNoteEditor({
     ctx.clearRect(0, 0, cssW, cssH);
 
     ctx.save();
-    ctx.translate(panX, -sy);
+    ctx.translate(panX, offsetY - sy);
     ctx.scale(effectiveScale, effectiveScale);
 
-    const viewTopLogical = sy / effectiveScale - 80;
-    const viewBottomLogical = (sy + cssH) / effectiveScale + 80;
+    const viewTopLogical = (sy - offsetY) / effectiveScale - 80;
+    const viewBottomLogical = (sy - offsetY + cssH) / effectiveScale + 80;
 
     const playback = playbackStateRef.current;
     const palette = paletteCacheRef.current;
@@ -1273,8 +1302,14 @@ export function PenNoteEditor({
       ctx.save();
       ctx.translate(0, layout.top);
 
+      // Only use offscreen bitmap during active fast pinch/fling on heavy pages.
+      // At rest, reading, or writing, render 100% live native vectors so ink and text stay razor sharp at every zoom.
       let drawnFromCache = false;
-      if (!playback.playing && zoomRef.current <= 1.85) {
+      if (
+        !playback.playing &&
+        isFastGestureRef.current &&
+        page.strokes.length > 200
+      ) {
         const bitmap = getOrRenderPageBitmap(
           page,
           layout.width,
@@ -1404,6 +1439,17 @@ export function PenNoteEditor({
         }
 
         drawLayerImages(frontImages);
+      } else if (page.texts && page.texts.length > 0) {
+        // Always render keyboard text as live native vectors even mid-pinch/fling
+        const activeEditId = editingTextRef.current?.textId;
+        for (const item of page.texts) {
+          if (item.id === activeEditId) continue;
+          drawSketchTextItem(
+            ctx,
+            item,
+            resolveSketchColor(item.color ?? "ink", palette)
+          );
+        }
       }
 
       if (zoomRef.current < 0.99) {
@@ -1444,7 +1490,7 @@ export function PenNoteEditor({
       const targetLayout = layouts[activeEdit.pageIndex];
       if (targetLayout) {
         const leftPx = panX + activeEdit.item.x * effectiveScale;
-        const topPx = (targetLayout.top + activeEdit.item.y) * effectiveScale - sy;
+        const topPx = offsetY + (targetLayout.top + activeEdit.item.y) * effectiveScale - sy;
         const widthPx = Math.max(90, activeEdit.item.w * effectiveScale);
         overlayWrap.style.left = `${leftPx}px`;
         overlayWrap.style.top = `${topPx}px`;
@@ -1465,11 +1511,11 @@ export function PenNoteEditor({
     const overlayWrap = textOverlayWrapRef.current;
     const activeEdit = editingTextRef.current;
     if (!overlayWrap || !activeEdit) return;
-    const { effectiveScale, panX, scrollY: sy, layouts } = getScaleAndPan();
+    const { effectiveScale, panX, offsetY, scrollY: sy, layouts } = getScaleAndPan();
     const targetLayout = layouts[activeEdit.pageIndex];
     if (!targetLayout) return;
     const leftPx = panX + activeEdit.item.x * effectiveScale;
-    const topPx = (targetLayout.top + activeEdit.item.y) * effectiveScale - sy;
+    const topPx = offsetY + (targetLayout.top + activeEdit.item.y) * effectiveScale - sy;
     const widthPx = Math.max(90, activeEdit.item.w * effectiveScale);
     overlayWrap.style.left = `${leftPx}px`;
     overlayWrap.style.top = `${topPx}px`;
@@ -1519,7 +1565,7 @@ export function PenNoteEditor({
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = "high";
 
-      const { effectiveScale, panX, scrollY: sy, layouts } = getScaleAndPan();
+      const { effectiveScale, panX, offsetY, scrollY: sy, layouts } = getScaleAndPan();
       const { accentCol } = themeTokensRef.current;
       const active = activeStrokeRef.current;
       const lasso = lassoPolygonRef.current;
@@ -1541,7 +1587,7 @@ export function PenNoteEditor({
           const fromIdx = Math.max(0, liveDrawnCountRef.current - 1);
           ctx.save();
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx.translate(panX, -sy);
+          ctx.translate(panX, offsetY - sy);
           ctx.scale(effectiveScale, effectiveScale);
           ctx.translate(0, layout.top);
           renderStrokeSegment(
@@ -1560,7 +1606,7 @@ export function PenNoteEditor({
       ctx.clearRect(0, 0, cssW, cssH);
 
       ctx.save();
-      ctx.translate(panX, -sy);
+      ctx.translate(panX, offsetY - sy);
       ctx.scale(effectiveScale, effectiveScale);
 
       if (active) {
@@ -1709,7 +1755,7 @@ export function PenNoteEditor({
       setZoom(zoomRef.current);
       setScrollY(scrollYRef.current);
       setIsTransformActive(Math.abs(zoomRef.current - 1) > 0.03);
-    }, 110);
+    }, 70);
   }, []);
 
   const commitViewportNow = useCallback(
@@ -1809,14 +1855,23 @@ export function PenNoteEditor({
         MIN_ZOOM,
         Math.min(MAX_ZOOM, Math.round(oldZoom * factor * 100) / 100)
       );
-      const { cssW, cssH, panX, scrollY: sy, effectiveScale } = getScaleAndPan(oldZoom);
+      const { cssW, cssH, panX, offsetY, scrollY: sy, effectiveScale, totalHeight } = getScaleAndPan(oldZoom);
       const ax = cssW / 2;
       const ay = cssH / 2;
       const docX = (ax - panX) / effectiveScale;
-      const docY = (ay + sy) / effectiveScale;
+      const docY = (ay - offsetY + sy) / effectiveScale;
       const nextFit = Math.max(0.24, cssW / baseWidth);
       const nextScale = nextFit * nextZoom;
-      applyViewportTransform(nextZoom, ax - docX * nextScale, docY * nextScale - ay, true);
+      const nextOffsetY =
+        totalHeight * nextScale < cssH
+          ? Math.round((cssH - totalHeight * nextScale) / 2)
+          : 0;
+      applyViewportTransform(
+        nextZoom,
+        ax - docX * nextScale,
+        docY * nextScale - (ay - nextOffsetY),
+        true
+      );
     },
     [applyViewportTransform, baseWidth, cancelInertia, getScaleAndPan]
   );
@@ -2483,12 +2538,35 @@ export function PenNoteEditor({
         return;
       }
       pendingResizeRef.current = false;
+      const oldMetrics = getScaleAndPan(zoomRef.current, panXRef.current, scrollYRef.current);
+      const oldH = stageSizeRef.current.h;
+      const anchorDocY = (oldH / 2 - oldMetrics.offsetY + oldMetrics.scrollY) / oldMetrics.effectiveScale;
       const w = Math.max(240, stage.clientWidth);
       const h = Math.max(200, stage.clientHeight);
+      const sizeChanged = w !== stageSizeRef.current.w || h !== stageSizeRef.current.h;
       stageSizeRef.current = { w, h };
       setStageSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      const nextIsPortrait = window.innerHeight > window.innerWidth;
+      const nextIsNarrow = window.innerWidth < 640;
+      setViewportOrientation((prev) => {
+        if (prev.isPortrait !== nextIsPortrait) {
+          setOpenPopover(null);
+          setNoteMenuOpen(false);
+        }
+        return prev.isPortrait === nextIsPortrait && prev.isNarrow === nextIsNarrow
+          ? prev
+          : { isPortrait: nextIsPortrait, isNarrow: nextIsNarrow };
+      });
       refreshPalette();
-      commitViewportNow(zoomRef.current, panXRef.current, scrollYRef.current);
+      if (sizeChanged) {
+        const nextMetrics = getScaleAndPan(zoomRef.current, panXRef.current, scrollYRef.current);
+        const preservedScrollY =
+          anchorDocY * nextMetrics.effectiveScale - (h / 2 - nextMetrics.offsetY);
+        commitViewportNow(zoomRef.current, panXRef.current, preservedScrollY);
+        requestAnimationFrame(updateToolbarScrollCue);
+      } else {
+        commitViewportNow(zoomRef.current, panXRef.current, scrollYRef.current);
+      }
     };
 
     measureAndDraw();
@@ -2516,10 +2594,12 @@ export function PenNoteEditor({
     };
   }, [
     commitViewportNow,
+    getScaleAndPan,
     invalidatePageCache,
     redrawCommittedLayer,
     redrawLiveLayer,
     refreshPalette,
+    updateToolbarScrollCue,
   ]);
 
   const wheelHandlerRef = useRef<(e: WheelEvent) => void>(() => {});
@@ -2704,9 +2784,9 @@ export function PenNoteEditor({
       const stage = stageRef.current;
       if (!stage) return null;
       const rect = stage.getBoundingClientRect();
-      const { effectiveScale, panX, scrollY: sy, layouts } = getScaleAndPan();
+      const { effectiveScale, panX, offsetY, scrollY: sy, layouts } = getScaleAndPan();
       const docX = (clientX - rect.left - panX) / effectiveScale;
-      const docY = (clientY - rect.top + sy) / effectiveScale;
+      const docY = (clientY - rect.top - offsetY + sy) / effectiveScale;
 
       let chosen = layouts[0];
       if (typeof lockedPageIndex === "number" && layouts[lockedPageIndex]) {
@@ -3921,20 +4001,30 @@ export function PenNoteEditor({
             startedAt: now,
           };
         }
+        const stageRect = stageRef.current?.getBoundingClientRect();
+        const startM = getScaleAndPan(zoomRef.current, panXRef.current, scrollYRef.current);
+        const startDocX = stageRect
+          ? (midX - stageRect.left - startM.panX) / startM.effectiveScale
+          : 0;
+        const startDocY = stageRect
+          ? (midY - stageRect.top - startM.offsetY + startM.scrollY) / startM.effectiveScale
+          : 0;
         touchGestureRef.current = {
           mode: "pinch",
           committed: false,
           startZoom: zoomRef.current,
           startPanX: panXRef.current,
           startScrollY: scrollYRef.current,
+          startDocX,
+          startDocY,
           startMidX: midX,
           startMidY: midY,
-          startDist: Math.max(1, dist),
+          startDist: Math.max(12, dist),
           lastX: midX,
           lastY: midY,
           lastMidX: midX,
           lastMidY: midY,
-          lastDist: Math.max(1, dist),
+          lastDist: Math.max(12, dist),
           startedAt: now,
         };
         return;
@@ -4071,6 +4161,8 @@ export function PenNoteEditor({
           startZoom: zoomRef.current,
           startPanX: panXRef.current,
           startScrollY: scrollYRef.current,
+          startDocX: 0,
+          startDocY: 0,
           startMidX: e.clientX,
           startMidY: e.clientY,
           startDist: 1,
@@ -4406,6 +4498,17 @@ export function PenNoteEditor({
               return;
             }
             gesture.committed = true;
+            const stageCommit = stageRef.current?.getBoundingClientRect();
+            const commitM = getScaleAndPan(zoomRef.current, panXRef.current, scrollYRef.current);
+            gesture.startZoom = zoomRef.current;
+            gesture.startDist = Math.max(12, dist);
+            gesture.startMidX = midX;
+            gesture.startMidY = midY;
+            if (stageCommit) {
+              gesture.startDocX = (midX - stageCommit.left - commitM.panX) / commitM.effectiveScale;
+              gesture.startDocY =
+                (midY - stageCommit.top - commitM.offsetY + commitM.scrollY) / commitM.effectiveScale;
+            }
             gesture.lastMidX = midX;
             gesture.lastMidY = midY;
             gesture.lastDist = dist;
@@ -4415,23 +4518,24 @@ export function PenNoteEditor({
           const stage = stageRef.current;
           if (!stage) return;
           const rect = stage.getBoundingClientRect();
-          const oldZoom = zoomRef.current;
-          const ratio =
-            gesture.lastDist > 24 && dist > 24 ? dist / gesture.lastDist : 1;
-          const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, oldZoom * ratio));
-          const dxMid = midX - gesture.lastMidX;
-          const dyMid = midY - gesture.lastMidY;
-
-          const oldMetrics = getScaleAndPan(oldZoom);
-          const anchorStageX = gesture.lastMidX - rect.left;
-          const anchorStageY = gesture.lastMidY - rect.top;
-          const docX = (anchorStageX - oldMetrics.panX) / oldMetrics.effectiveScale;
-          const docY = (anchorStageY + oldMetrics.scrollY) / oldMetrics.effectiveScale;
+          const rawZoom = gesture.startZoom * (dist / Math.max(12, gesture.startDist));
+          let nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, rawZoom));
+          // Gentle magnetic snap back to 100% fit-width
+          if (Math.abs(nextZoom - 1) <= 0.03) {
+            nextZoom = 1;
+          }
 
           const nextFitScale = Math.max(0.24, stageSizeRef.current.w / baseWidth);
           const nextScale = nextFitScale * nextZoom;
-          const nextPanX = midX - rect.left - docX * nextScale + dxMid * 0.2;
-          const nextScrollY = docY * nextScale - (midY - rect.top) - dyMid * 0.2;
+          const { totalHeight } = computePageLayouts(pagesRef.current);
+          const nextOffsetY =
+            totalHeight * nextScale < stageSizeRef.current.h
+              ? Math.round((stageSizeRef.current.h - totalHeight * nextScale) / 2)
+              : 0;
+          const curStageX = midX - rect.left;
+          const curStageY = midY - rect.top;
+          const nextPanX = curStageX - gesture.startDocX * nextScale;
+          const nextScrollY = gesture.startDocY * nextScale - (curStageY - nextOffsetY);
 
           gesture.lastMidX = midX;
           gesture.lastMidY = midY;
@@ -4851,6 +4955,7 @@ export function PenNoteEditor({
           }
 
           if (
+            penDoubleTapEnabledRef.current &&
             !isCancelled &&
             !handledMemo &&
             toolRef.current === "hand" &&
@@ -4861,8 +4966,8 @@ export function PenNoteEditor({
             const prevTap = canvasTapRef.current;
             if (
               prevTap &&
-              (now - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS ||
-                removed.downAt - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS) &&
+              prevTap.pointerType === "touch" &&
+              removed.downAt - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS &&
               Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) <=
                 DOUBLE_TAP_MAX_DIST_PX
             ) {
@@ -5000,16 +5105,19 @@ export function PenNoteEditor({
             }
           }
           if (
+            penDoubleTapEnabledRef.current &&
             !isCancelled &&
             !handledMemo &&
             toolRef.current === "hand" &&
-            now - panInfo.downAt <= SINGLE_TAP_MAX_DURATION_MS
+            now - panInfo.downAt <= SINGLE_TAP_MAX_DURATION_MS &&
+            Math.hypot(e.clientX - panInfo.startX, e.clientY - panInfo.startY) <=
+              SINGLE_TAP_MAX_MOVE_PX
           ) {
             const prevTap = canvasTapRef.current;
             if (
               prevTap &&
-              (now - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS ||
-                panInfo.downAt - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS) &&
+              prevTap.pointerType === e.pointerType &&
+              panInfo.downAt - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS &&
               Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) <=
                 DOUBLE_TAP_MAX_DIST_PX
             ) {
@@ -5115,13 +5223,32 @@ export function PenNoteEditor({
           }
         }
       }
+      let strokePathLen = 0;
+      for (let i = 1; i < finished.stroke.p.length; i += 1) {
+        strokePathLen += Math.hypot(
+          finished.stroke.p[i][0] - finished.stroke.p[i - 1][0],
+          finished.stroke.p[i][1] - finished.stroke.p[i - 1][1]
+        );
+      }
+      const tapPage = pagesRef.current[finished.pageIndex];
+      const lastTapPt = finished.stroke.p[finished.stroke.p.length - 1];
+      const overTextOrImage = Boolean(
+        tapPage &&
+          lastTapPt &&
+          (findTextItemAtPoint(tapPage, lastTapPt[0], lastTapPt[1]) ||
+            findTappedImage(tapPage, lastTapPt[0], lastTapPt[1]))
+      );
       const isWritingTool =
         finished.stroke.t === "pen" || finished.stroke.t === "hl";
       const isQuickTap =
+        penDoubleTapEnabledRef.current &&
         !isCancelled &&
+        !overTextOrImage &&
         isWritingTool &&
         (isPenEnd || e.pointerType === "mouse" || !penOnly) &&
         !readOnlyModeRef.current &&
+        finished.stroke.p.length <= 6 &&
+        strokePathLen <= SINGLE_TAP_MAX_PATH_LEN &&
         now - finished.downAt <= SINGLE_TAP_MAX_DURATION_MS &&
         finished.maxClientMove <= SINGLE_TAP_MAX_MOVE_PX &&
         Math.hypot(
@@ -5133,8 +5260,8 @@ export function PenNoteEditor({
         const prevTap = canvasTapRef.current;
         if (
           prevTap &&
-          (now - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS ||
-            finished.downAt - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS) &&
+          prevTap.pointerType === e.pointerType &&
+          finished.downAt - prevTap.at <= DOUBLE_TAP_MAX_DELAY_MS &&
           Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) <=
             DOUBLE_TAP_MAX_DIST_PX
         ) {
@@ -5218,10 +5345,18 @@ export function PenNoteEditor({
       const ax = e.clientX - rect.left;
       const ay = e.clientY - rect.top;
       const docX = (ax - oldM.panX) / oldM.effectiveScale;
-      const docY = (ay + oldM.scrollY) / oldM.effectiveScale;
+      const docY = (ay - oldM.offsetY + oldM.scrollY) / oldM.effectiveScale;
       const nextFit = Math.max(0.24, stageSizeRef.current.w / baseWidth);
       const nextScale = nextFit * nextZoom;
-      applyViewportTransform(nextZoom, ax - docX * nextScale, docY * nextScale - ay);
+      const nextOffsetY =
+        oldM.totalHeight * nextScale < stageSizeRef.current.h
+          ? Math.round((stageSizeRef.current.h - oldM.totalHeight * nextScale) / 2)
+          : 0;
+      applyViewportTransform(
+        nextZoom,
+        ax - docX * nextScale,
+        docY * nextScale - (ay - nextOffsetY)
+      );
       return;
     }
     applyViewportTransform(
@@ -5350,7 +5485,7 @@ export function PenNoteEditor({
               setNoteMenuOpen(false);
               onToggleCompactFocus();
             }}
-            className={`ui-press ui-ripple-host flex shrink-0 items-center justify-center gap-1.5 rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)] ${
+            className={`ui-press ui-ripple-host hidden shrink-0 items-center justify-center gap-1.5 rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)] sm:flex ${
               compactFocusMode ? "h-10 w-10" : "h-11 w-11 md:w-auto md:px-2.5"
             }`}
             style={{
@@ -5377,7 +5512,7 @@ export function PenNoteEditor({
             setNoteMenuOpen(false);
             setFloatingRefOpen((prev) => !prev);
           }}
-          className={`ui-press ui-ripple-host flex shrink-0 items-center justify-center gap-1.5 rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)] ${
+          className={`ui-press ui-ripple-host hidden shrink-0 items-center justify-center gap-1.5 rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)] sm:flex ${
             compactFocusMode ? "h-10 w-10" : "h-11 w-11 md:w-auto md:px-2.5"
           }`}
           style={{
@@ -5482,6 +5617,54 @@ export function PenNoteEditor({
                     </span>
                   </p>
                 )}
+
+                <div
+                  className="mb-1 border-b pb-1 sm:hidden"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setNoteMenuOpen(false);
+                      setFloatingRefOpen((prev) => !prev);
+                    }}
+                    className="ui-press flex min-h-[44px] w-full items-center justify-between gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium hover:bg-[var(--surface-hover)]"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <FloatWindowGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                      <span>Float Reference Window</span>
+                    </span>
+                    <span
+                      className="text-[11px] font-semibold"
+                      style={{ color: floatingRefOpen ? "var(--accent)" : "var(--text-secondary)" }}
+                    >
+                      {floatingRefOpen ? "On" : "Off"}
+                    </span>
+                  </button>
+                  {onToggleCompactFocus && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setNoteMenuOpen(false);
+                        onToggleCompactFocus();
+                      }}
+                      className="ui-press flex min-h-[44px] w-full items-center justify-between gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium hover:bg-[var(--surface-hover)]"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <SlidersGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                        <span>Split Focus Mode</span>
+                      </span>
+                      <span
+                        className="text-[11px] font-semibold"
+                        style={{ color: compactFocusMode ? "var(--accent)" : "var(--text-secondary)" }}
+                      >
+                        {compactFocusMode ? "On" : "Off"}
+                      </span>
+                    </button>
+                  )}
+                </div>
 
                 <div className="px-2 py-1.5">
                   <div className="mb-1 flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--text-secondary)]">
@@ -5728,14 +5911,17 @@ export function PenNoteEditor({
         </div>
       </header>
 
-      {/* ONE Single Straight-Line Stylus Toolbar with scroll fade hints */}
+      {/* ONE Single Straight-Line Stylus Toolbar: scrollable tools + pinned right actions */}
       <div
-        className="relative z-30 shrink-0 border-b"
+        className={`relative z-30 flex shrink-0 items-center border-b ${
+          compactFocusMode ? "h-11" : "h-[52px]"
+        }`}
         style={{
           backgroundColor: "var(--bg-chrome)",
           borderColor: "var(--border-subtle)",
         }}
       >
+      <div className="relative min-w-0 flex-1">
       <div
         ref={toolbarScrollRef}
         onScroll={updateToolbarScrollCue}
@@ -6035,13 +6221,32 @@ export function PenNoteEditor({
             if (f) void insertImageFileToPage(f);
           }}
         />
-
-        <span
+      </div>
+      {toolbarScrollCue.left && (
+        <div
           aria-hidden="true"
-          className="mx-0.5 h-5 w-px shrink-0"
-          style={{ backgroundColor: "var(--border-subtle)" }}
+          className="pointer-events-none absolute inset-y-0 left-0 w-7"
+          style={{
+            background: "linear-gradient(to right, var(--bg-chrome), transparent)",
+          }}
         />
+      )}
+      {toolbarScrollCue.right && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 w-8"
+          style={{
+            background: "linear-gradient(to left, var(--bg-chrome), transparent)",
+          }}
+        />
+      )}
+      </div>
 
+      {/* Pinned right cluster: always reachable in portrait on phones and tablets */}
+      <div
+        className="flex shrink-0 items-center gap-0.5 border-l pl-1 pr-1 sm:gap-1 sm:pl-1.5 sm:pr-2"
+        style={{ borderColor: "var(--border-subtle)" }}
+      >
         <button
           type="button"
           onClick={handleUndo}
@@ -6082,24 +6287,6 @@ export function PenNoteEditor({
           <MoreHorizontalGlyph size={16} />
         </button>
       </div>
-      {toolbarScrollCue.left && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 left-0 w-7"
-          style={{
-            background: "linear-gradient(to right, var(--bg-chrome), transparent)",
-          }}
-        />
-      )}
-      {toolbarScrollCue.right && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 right-0 w-8"
-          style={{
-            background: "linear-gradient(to left, var(--bg-chrome), transparent)",
-          }}
-        />
-      )}
       </div>
 
       {/* Collapsible Voice Memo + Ink Sync Bar */}
@@ -6164,11 +6351,11 @@ export function PenNoteEditor({
         }}
       />
 
-      {/* Popover Menus */}
+      {/* Popover Menus (bottom sheet in narrow portrait, anchored popover on tablet/landscape) */}
       {openPopover && (
         <>
           <div
-            className="fixed inset-0 z-40"
+            className="fixed inset-0 z-40 bg-black/45 sm:bg-transparent"
             aria-hidden="true"
             onPointerDown={(e) => {
               e.stopPropagation();
@@ -6183,15 +6370,39 @@ export function PenNoteEditor({
             ref={popoverRef}
             role="dialog"
             aria-label="Brush and Canvas Settings"
-            className="surface-pop smooth-scroll-pane fixed z-50 max-h-[calc(100dvh-116px)] w-[294px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-2xl border p-3 shadow-2xl"
+            data-sheet-mode={viewportOrientation.isNarrow ? "bottom-sheet" : "popover"}
+            className="surface-pop smooth-scroll-pane fixed inset-x-2 bottom-2 z-50 max-h-[72dvh] w-auto overflow-y-auto rounded-2xl border p-3 shadow-2xl sm:inset-auto sm:max-h-[calc(100dvh-116px)] sm:w-[294px] sm:max-w-[calc(100vw-16px)]"
             style={{
-              top: `${popoverCoords.top}px`,
-              left: `${popoverCoords.left}px`,
+              ...(viewportOrientation.isNarrow
+                ? {}
+                : { top: `${popoverCoords.top}px`, left: `${popoverCoords.left}px` }),
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-subtle)",
               color: "var(--text-primary)",
             }}
           >
+            <div
+              className="mb-2 flex items-center justify-between border-b pb-1.5 sm:hidden"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <span className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                {openPopover === "pen"
+                  ? "Pen Options"
+                  : openPopover === "hl"
+                    ? "Highlighter Options"
+                    : openPopover === "eraser"
+                      ? "Eraser Options"
+                      : "More Tools"}
+              </span>
+              <button
+                type="button"
+                onClick={() => setOpenPopover(null)}
+                aria-label="Close tool sheet"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)]"
+              >
+                <CloseGlyph size={15} />
+              </button>
+            </div>
           {(openPopover === "pen" || openPopover === "hl") && (
             <div className="space-y-3">
               {/* Live Canvas Stroke Preview (renders actual selected brush physics) */}
@@ -6894,6 +7105,34 @@ export function PenNoteEditor({
                   style={{ color: penOnly ? "var(--accent)" : "var(--text-secondary)" }}
                 >
                   {penOnly ? "On" : "Off"}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={penDoubleTapEnabled}
+                onClick={() => {
+                  const next = !penDoubleTapEnabled;
+                  setPenDoubleTapEnabled(next);
+                  savePenDoubleTapPref(next);
+                  setOpenPopover(null);
+                  showToast(
+                    next
+                      ? "Double-tap to pan enabled (stationary taps only)"
+                      : "Double-tap to pan disabled"
+                  );
+                }}
+                className="ui-press flex min-h-[44px] w-full items-center justify-between gap-2.5 rounded-md px-2 text-left text-[13px] font-medium hover:bg-[var(--surface-hover)]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <HandPanGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                  <span>Double-Tap to Pan</span>
+                </span>
+                <span
+                  className="text-[11px] font-semibold"
+                  style={{ color: penDoubleTapEnabled ? "var(--accent)" : "var(--text-secondary)" }}
+                >
+                  {penDoubleTapEnabled ? "On" : "Off"}
                 </span>
               </button>
             </div>
