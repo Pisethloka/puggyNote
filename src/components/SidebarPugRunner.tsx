@@ -507,6 +507,7 @@ const MeadowBackdrop = memo(function MeadowBackdrop({
   meadowWeather,
   isNightSky,
   reducedMotion,
+  suspended,
   isRunning,
   phase,
   bloomCount,
@@ -515,6 +516,7 @@ const MeadowBackdrop = memo(function MeadowBackdrop({
   meadowWeather: MeadowWeather;
   isNightSky: boolean;
   reducedMotion: boolean;
+  suspended: boolean;
   isRunning: boolean;
   phase: PugPhase;
   bloomCount: number;
@@ -523,6 +525,7 @@ const MeadowBackdrop = memo(function MeadowBackdrop({
     <div
       aria-hidden="true"
       className={`pug-meadow-sky-${meadowMood} pug-meadow-weather-${meadowWeather} pointer-events-none absolute inset-0 z-0 overflow-hidden select-none`}
+      style={suspended ? { animationPlayState: "paused" } : undefined}
     >
       <div
         className="h-full w-full"
@@ -546,7 +549,10 @@ const MeadowBackdrop = memo(function MeadowBackdrop({
           width={512}
           height={286}
           className="pug-meadow-breeze h-full w-full object-cover object-bottom"
-          style={{ imageRendering: "pixelated" }}
+          style={{
+            imageRendering: "pixelated",
+            animationPlayState: suspended ? "paused" : "running",
+          }}
         />
       </div>
 
@@ -815,6 +821,7 @@ export function SidebarPugRunner({
   completedSessions = 0,
   ambientSound = "off",
   variant = "sidebar",
+  paused = false,
 }: {
   externalCheer?: { id: number; message: string } | null;
   theme?: ThemeId;
@@ -823,6 +830,7 @@ export function SidebarPugRunner({
   completedSessions?: number;
   ambientSound?: AmbientSoundId;
   variant?: "sidebar" | "banner";
+  paused?: boolean;
 } = {}) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [trackSize, setTrackSize] = useState<{ w: number; h: number }>({
@@ -835,6 +843,7 @@ export function SidebarPugRunner({
   const [hovered, setHovered] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [pageHidden, setPageHidden] = useState(false);
+  const [isOnScreen, setIsOnScreen] = useState(true);
   const hasGreetedRef = useRef(false);
   const lastEncouragementRef = useRef<string | null>(null);
   const lastCheerIdRef = useRef<number>(0);
@@ -889,30 +898,45 @@ export function SidebarPugRunner({
     return () => ro.disconnect();
   }, []);
 
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) setIsOnScreen(entry.isIntersecting);
+      },
+      { threshold: 0.01 }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  const isSuspended = Boolean(paused) || pageHidden || !isOnScreen;
   const isRunning = !reducedMotion && (phase === "run-right" || phase === "run-left");
 
-  // 4-frame fast gallop cycle while running (paused when hidden)
+  // 4-frame fast gallop cycle while running (paused when hidden/off-screen)
   useEffect(() => {
-    if (!isRunning || pageHidden) return;
+    if (!isRunning || isSuspended) return;
     const id = window.setInterval(() => {
       setStride((s) => ((s + 1) % 4) as StrideIndex);
     }, 85);
     return () => window.clearInterval(id);
-  }, [isRunning, pageHidden]);
+  }, [isRunning, isSuspended]);
 
-  // Expressive idle loop (paused when hidden/minimized)
+  // Expressive idle loop (paused when hidden/minimized/off-screen)
   useEffect(() => {
-    if (reducedMotion || isRunning || pageHidden) return;
+    if (reducedMotion || isRunning || isSuspended) return;
     const intervalMs = hovered ? 180 : 480;
     const id = window.setInterval(() => {
       setIdleTick((t) => t + 1);
     }, intervalMs);
     return () => window.clearInterval(id);
-  }, [hovered, isRunning, pageHidden, reducedMotion]);
+  }, [hovered, isRunning, isSuspended, reducedMotion]);
 
   // Trigger initial sprint after mount so CSS transition animates smoothly from left edge
   useEffect(() => {
-    if (reducedMotion || phase !== "init") return;
+    if (reducedMotion || phase !== "init" || isSuspended) return;
     let raf2 = 0;
     const raf1 = window.requestAnimationFrame(() => {
       raf2 = window.requestAnimationFrame(() => {
@@ -923,11 +947,11 @@ export function SidebarPugRunner({
       window.cancelAnimationFrame(raf1);
       window.cancelAnimationFrame(raf2);
     };
-  }, [phase, reducedMotion]);
+  }, [isSuspended, phase, reducedMotion]);
 
   // Fast run (1.65s) -> sit idle (30s) -> run back (1.65s) -> sit idle (30s) -> repeat
   useEffect(() => {
-    if (reducedMotion || phase === "init" || pageHidden) return;
+    if (reducedMotion || phase === "init" || isSuspended) return;
     const delay = isRunning ? RUN_DURATION_MS : REST_DURATION_MS;
     const timer = window.setTimeout(() => {
       setPhase((prev) => {
@@ -945,7 +969,7 @@ export function SidebarPugRunner({
       });
     }, delay);
     return () => window.clearTimeout(timer);
-  }, [isRunning, pageHidden, phase, reducedMotion]);
+  }, [isRunning, isSuspended, phase, reducedMotion]);
 
   // Manage 2D speech bubble visibility & random non-repeating encouragement messages
   useEffect(() => {
@@ -1095,6 +1119,7 @@ export function SidebarPugRunner({
         meadowWeather={meadowWeather}
         isNightSky={isNightSky}
         reducedMotion={reducedMotion}
+        suspended={isSuspended}
         isRunning={isRunning}
         phase={phase}
         bloomCount={bloomCount}

@@ -172,7 +172,7 @@ export function PenNoteStyleModal({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-3 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-3"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onCancel();
       }}

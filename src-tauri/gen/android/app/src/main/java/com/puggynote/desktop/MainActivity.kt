@@ -138,7 +138,7 @@ class MainActivity : TauriActivity() {
         // MotionEvent.TOOL_TYPE_PALM == 5 (API 33+)
         val majorDp = ev.getTouchMajor(i) / density
         val minorDp = ev.getTouchMinor(i) / density
-        if (tool == 5 || majorDp >= 25f || minorDp >= 20f) {
+        if (tool == 5 || majorDp >= 34f || minorDp >= 28f) {
           palmDetected = true
         }
       }

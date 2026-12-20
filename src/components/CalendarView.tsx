@@ -644,7 +644,7 @@ export function CalendarView({
                       spawnClickRipple(e);
                       selectDate(cell.dateKey, true);
                     }}
-                    className="ui-press ui-ripple-host flex h-6 w-6 items-center justify-center rounded border text-[var(--text-secondary)] opacity-60 transition-opacity hover:opacity-100 active:opacity-100 focus-visible:opacity-100 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    className="ui-press ui-ripple-host flex h-11 w-11 md:h-7 md:w-7 items-center justify-center rounded border text-[var(--text-secondary)] opacity-60 transition-opacity hover:opacity-100 active:opacity-100 focus-visible:opacity-100 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                     style={{ borderColor: "var(--border-subtle)" }}
                   >
                     <PlusGlyph size={12} />
@@ -932,7 +932,7 @@ export function CalendarView({
                       spawnClickRipple(e);
                       handleToggleTaskCompletion(task, selectedDateKey, isCompleted);
                     }}
-                    className="ui-press ui-ripple-host flex h-6 w-6 shrink-0 items-center justify-center rounded border"
+                    className="ui-press ui-ripple-host flex h-11 w-11 md:h-7 md:w-7 shrink-0 items-center justify-center rounded border"
                     style={{
                       borderColor: isCompleted
                         ? "var(--accent)"

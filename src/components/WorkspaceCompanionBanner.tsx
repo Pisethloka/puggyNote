@@ -23,6 +23,7 @@ const COMPANION_EVENT = "puggy-companion-collapse-change";
 
 interface WorkspaceCompanionBannerProps {
   theme: ThemeId;
+  paused?: boolean;
   focusTimer: {
     phase: FocusPhase;
     secondsLeft: number;
@@ -48,6 +49,7 @@ interface WorkspaceCompanionBannerProps {
 
 export function WorkspaceCompanionBanner({
   theme,
+  paused = false,
   focusTimer,
 }: WorkspaceCompanionBannerProps) {
   const collapsed = useSyncExternalStore(
@@ -218,6 +220,7 @@ export function WorkspaceCompanionBanner({
         >
           <SidebarPugRunner
             variant="banner"
+            paused={paused}
             externalCheer={focusTimer.pugCheer}
             theme={theme}
             focusPhase={focusTimer.phase}

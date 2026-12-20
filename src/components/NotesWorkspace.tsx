@@ -29,9 +29,31 @@ import type {
 import { extractTitleFromMarkdown } from "@/lib/markdown";
 import {
   createEmptyPenNoteContent,
+  createEmptyPenNoteDocument,
   extractPenNotePlainText,
   isPenNoteContent,
+  serializePenNoteContent,
 } from "@/lib/sketch";
+
+const PEN_PLAIN_TEXT_CACHE_MAX = 300;
+const PEN_PLAIN_TEXT_CACHE = new Map<string, string>();
+
+function getCachedPenPlainText(note: NoteItem): string {
+  const key = `${note.id}:${note.updatedAt}:${note.content.length}`;
+  const hit = PEN_PLAIN_TEXT_CACHE.get(key);
+  if (hit !== undefined) {
+    PEN_PLAIN_TEXT_CACHE.delete(key);
+    PEN_PLAIN_TEXT_CACHE.set(key, hit);
+    return hit;
+  }
+  const text = extractPenNotePlainText(note.content).toLowerCase();
+  PEN_PLAIN_TEXT_CACHE.set(key, text);
+  if (PEN_PLAIN_TEXT_CACHE.size > PEN_PLAIN_TEXT_CACHE_MAX) {
+    const oldest = PEN_PLAIN_TEXT_CACHE.keys().next().value;
+    if (oldest !== undefined) PEN_PLAIN_TEXT_CACHE.delete(oldest);
+  }
+  return text;
+}
 import { formatShortDateLabel, toLocalDateKey } from "@/lib/calendar";
 import { isTaskCompletedOnDate } from "@/lib/calendar-tasks";
 import { formatTimerClock, useFocusTimer } from "@/lib/useFocusTimer";
@@ -595,8 +617,9 @@ export function NotesWorkspace() {
     const noteMatchesQuery = (n: NoteItem) =>
       n.title.toLowerCase().includes(query) ||
       (isNoteUnlocked(n) &&
-        (n.content.toLowerCase().includes(query) ||
-          extractPenNotePlainText(n.content).toLowerCase().includes(query))) ||
+        (isPenNoteContent(n.content)
+          ? getCachedPenPlainText(n).includes(query)
+          : n.content.toLowerCase().includes(query))) ||
       (rawTagQuery.length > 0 &&
         (n.tags ?? []).some((t) => t.toLowerCase().includes(rawTagQuery)));
 
@@ -3325,18 +3348,31 @@ export function NotesWorkspace() {
                     handleUploadAttachment(noteId, file, dims ?? { width: null, height: null })
                   }
                   onCreateTextNoteFromOcr={async (nextTitle, text) => {
+                    const doc = createEmptyPenNoteDocument("ruled");
+                    doc.ocrText = text;
+                    doc.pages[0].texts = [
+                      {
+                        id: `txt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+                        x: 56,
+                        y: 64,
+                        w: Math.max(320, doc.w - 112),
+                        text,
+                        fontSize: 22,
+                        color: "ink",
+                      },
+                    ];
                     const res = await fetch("/api/notes", {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
                       body: JSON.stringify({
                         title: nextTitle,
-                        content: text,
+                        content: serializePenNoteContent(doc),
                         folderId: activeNote.folderId,
                       }),
                     });
                     if (!res.ok) {
                       const err = await res.json().catch(() => ({}));
-                      throw new Error(err.error || "Could not create text note.");
+                      throw new Error(err.error || "Could not create note.");
                     }
                     await refreshWorkspaceSilent();
                     announce(`Created note "${nextTitle}" from handwriting`);
@@ -3442,6 +3478,7 @@ export function NotesWorkspace() {
               {viewMode !== "trash" && (
                 <WorkspaceCompanionBanner
                   theme={theme}
+                  paused={Boolean(dialogState) || Boolean(activeNote)}
                   focusTimer={{
                     phase: focusTimer.phase,
                     secondsLeft: focusTimer.secondsLeft,

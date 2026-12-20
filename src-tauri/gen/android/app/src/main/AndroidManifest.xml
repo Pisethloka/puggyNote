@@ -22,6 +22,7 @@
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|density|fontScale"
             android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize"
             android:resizeableActivity="true"
             android:label="@string/main_activity_title"
             android:name=".MainActivity"

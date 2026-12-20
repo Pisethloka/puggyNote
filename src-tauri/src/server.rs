@@ -253,10 +253,16 @@ pub fn build_router_with_callbacks(
             axum::routing::patch(update_folder).delete(delete_folder),
         )
         .route("/api/folders/{id}/lock", post(manage_folder_lock_route))
-        .route("/api/notes", post(create_note))
+        .route(
+            "/api/notes",
+            post(create_note).layer(DefaultBodyLimit::max(32 * 1024 * 1024)),
+        )
         .route(
             "/api/notes/{id}",
-            get(get_note).patch(update_note).delete(delete_note),
+            get(get_note)
+                .patch(update_note)
+                .delete(delete_note)
+                .layer(DefaultBodyLimit::max(32 * 1024 * 1024)),
         )
         .route("/api/notes/{id}/lock", post(manage_note_lock_route))
         .route("/api/notes/{id}/export", get(export_note_markdown))

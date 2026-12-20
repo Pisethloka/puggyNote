@@ -6,6 +6,7 @@
   --bg-canvas: #ffffff;
   --bg-chrome: #f6f5f3;
   --bg-elevated: #ffffff;
+  --bg-surface: var(--bg-elevated);
   --surface-hover: #f1efea;
   --surface-selected: #efe6e8;
   --border-subtle: #dfdcd7;

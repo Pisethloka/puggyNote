@@ -931,6 +931,15 @@ export function hitTestStroke(
     const dy = py - pts[0][1];
     return dx * dx + dy * dy <= thresholdSq;
   }
+  const bounds = getStrokeBounds(stroke);
+  if (
+    px < bounds.minX - threshold ||
+    px > bounds.maxX + threshold ||
+    py < bounds.minY - threshold ||
+    py > bounds.maxY + threshold
+  ) {
+    return false;
+  }
   for (let i = 1; i < pts.length; i += 1) {
     const [ax, ay] = pts[i - 1];
     const [bx, by] = pts[i];
@@ -1169,37 +1178,76 @@ export function renderStrokeToCanvas(
       return;
     }
 
-    // 45-degree oblique chisel nib swept along smooth quadratic samples
+    // 45-degree oblique chisel nib swept as a single unified calligraphy ribbon polygon
     const dense = sampleSmoothCurve(pts, 4);
+    const n = dense.length;
+    ctx.globalAlpha = 1 * opacityScale;
+    if (n === 1) {
+      const pr = dense[0][2] > 0 ? dense[0][2] : 0.5;
+      const hw = Math.max(1.2, stroke.s * (0.85 + pr * 0.65) * 0.5);
+      const ht = Math.max(0.55, stroke.s * 0.18 * 0.5);
+      ctx.beginPath();
+      ctx.ellipse(dense[0][0], dense[0][1], hw, ht, -Math.PI / 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
     const cosN = Math.SQRT1_2;
     const sinN = -Math.SQRT1_2;
     const perpX = -sinN;
     const perpY = cosN;
-    ctx.globalAlpha = 1 * opacityScale;
-    for (let i = 1; i < dense.length; i += 1) {
-      const a = dense[i - 1];
-      const b = dense[i];
-      const pr = ((a[2] > 0 ? a[2] : 0.5) + (b[2] > 0 ? b[2] : 0.5)) * 0.5;
+    const leftPts: Array<[number, number]> = new Array(n);
+    const rightPts: Array<[number, number]> = new Array(n);
+
+    for (let i = 0; i < n; i += 1) {
+      const pt = dense[i];
+      const pr = pt[2] > 0 ? pt[2] : 0.5;
       const hw = Math.max(1.2, stroke.s * (0.85 + pr * 0.65) * 0.5);
       const ht = Math.max(0.55, stroke.s * 0.18 * 0.5);
-      const dxN = cosN * hw;
-      const dyN = sinN * hw;
-      const dxT = perpX * ht;
-      const dyT = perpY * ht;
+      const hx = cosN * hw;
+      const hy = sinN * hw;
+      const tx = perpX * ht;
+      const ty = perpY * ht;
 
-      ctx.beginPath();
-      ctx.moveTo(a[0] - dxN - dxT, a[1] - dyN - dyT);
-      ctx.lineTo(a[0] + dxN + dxT, a[1] + dyN + dyT);
-      ctx.lineTo(b[0] + dxN + dxT, b[1] + dyN + dyT);
-      ctx.lineTo(b[0] - dxN - dxT, b[1] - dyN - dyT);
-      ctx.closePath();
-      ctx.fill();
-
-      // Seal oblique nib join corners with rotated nib cap
-      ctx.beginPath();
-      ctx.ellipse(b[0], b[1], hw, Math.max(0.55, ht * 1.15), -Math.PI / 4, 0, Math.PI * 2);
-      ctx.fill();
+      // Orient nib left/right relative to local tangent so the ribbon never self-twists
+      const prev = dense[i > 0 ? i - 1 : 0];
+      const next = dense[i < n - 1 ? i + 1 : n - 1];
+      const cross = (next[0] - prev[0]) * hy - (next[1] - prev[1]) * hx;
+      if (cross >= 0) {
+        leftPts[i] = [pt[0] - hx - tx, pt[1] - hy - ty];
+        rightPts[i] = [pt[0] + hx + tx, pt[1] + hy + ty];
+      } else {
+        leftPts[i] = [pt[0] + hx - tx, pt[1] + hy - ty];
+        rightPts[i] = [pt[0] - hx + tx, pt[1] - hy + ty];
+      }
     }
+
+    ctx.beginPath();
+    ctx.moveTo(leftPts[0][0], leftPts[0][1]);
+    for (let i = 1; i < n; i += 1) {
+      ctx.lineTo(leftPts[i][0], leftPts[i][1]);
+    }
+    for (let i = n - 1; i >= 0; i -= 1) {
+      ctx.lineTo(rightPts[i][0], rightPts[i][1]);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // Small nib caps at start/end preserve the oblique chisel terminals
+    const p0 = dense[0];
+    const pr0 = p0[2] > 0 ? p0[2] : 0.5;
+    const hw0 = Math.max(1.2, stroke.s * (0.85 + pr0 * 0.65) * 0.5);
+    const ht0 = Math.max(0.55, stroke.s * 0.18 * 0.5);
+    ctx.beginPath();
+    ctx.ellipse(p0[0], p0[1], hw0, ht0, -Math.PI / 4, 0, Math.PI * 2);
+    const pEnd = dense[n - 1];
+    const prEnd = pEnd[2] > 0 ? pEnd[2] : 0.5;
+    const hwEnd = Math.max(1.2, stroke.s * (0.85 + prEnd * 0.65) * 0.5);
+    const htEnd = Math.max(0.55, stroke.s * 0.18 * 0.5);
+    ctx.moveTo(pEnd[0] + hwEnd * cosN, pEnd[1] + hwEnd * sinN);
+    ctx.ellipse(pEnd[0], pEnd[1], hwEnd, htEnd, -Math.PI / 4, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
     return;
   }
@@ -1290,29 +1338,61 @@ export function renderStrokeToCanvas(
     return;
   }
 
-  // Ballpoint: crisp, clean, uniform ink line
+  // Ballpoint: crisp, clean ink line batched into 1 path for uniform pressure or quantized width chunks
+  ctx.globalAlpha = 1 * opacityScale;
+  let minP = 1;
+  let maxP = 0;
+  for (let i = 0; i < pts.length; i += 1) {
+    const pr = pts[i][2] > 0 ? pts[i][2] : 0.5;
+    if (pr < minP) minP = pr;
+    if (pr > maxP) maxP = pr;
+  }
+
+  if (maxP - minP < 0.08) {
+    const avgP = (minP + maxP) * 0.5;
+    ctx.lineWidth = Math.max(1, stroke.s * (0.9 + avgP * 0.22));
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i += 1) {
+      const prev = pts[i - 1];
+      const cur = pts[i];
+      const midX = (prev[0] + cur[0]) / 2;
+      const midY = (prev[1] + cur[1]) / 2;
+      ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
+    }
+    const tail = pts[pts.length - 1];
+    ctx.lineTo(tail[0], tail[1]);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
   let prevMidX = pts[0][0];
   let prevMidY = pts[0][1];
-  ctx.globalAlpha = 1 * opacityScale;
+  let bucketWidth = Math.max(1, Math.round(stroke.s * (0.9 + (pts[1][2] > 0 ? pts[1][2] : 0.5) * 0.22) * 5) / 5);
+  ctx.beginPath();
+  ctx.moveTo(prevMidX, prevMidY);
   for (let i = 1; i < pts.length; i += 1) {
     const prev = pts[i - 1];
     const cur = pts[i];
     const midX = (prev[0] + cur[0]) / 2;
     const midY = (prev[1] + cur[1]) / 2;
     const pressure = cur[2] > 0 ? cur[2] : 0.5;
-    ctx.lineWidth = Math.max(1, stroke.s * (0.9 + pressure * 0.22));
-    ctx.beginPath();
-    ctx.moveTo(prevMidX, prevMidY);
+    const qWidth = Math.max(1, Math.round(stroke.s * (0.9 + pressure * 0.22) * 5) / 5);
+    if (Math.abs(qWidth - bucketWidth) >= 0.15) {
+      ctx.lineWidth = bucketWidth;
+      ctx.stroke();
+      bucketWidth = qWidth;
+      ctx.beginPath();
+      ctx.moveTo(prevMidX, prevMidY);
+    }
     ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
-    ctx.stroke();
     prevMidX = midX;
     prevMidY = midY;
   }
   const tail = pts[pts.length - 1];
-  ctx.lineWidth = Math.max(1, stroke.s * (0.9 + (tail[2] > 0 ? tail[2] : 0.5) * 0.22));
-  ctx.beginPath();
-  ctx.moveTo(prevMidX, prevMidY);
   ctx.lineTo(tail[0], tail[1]);
+  ctx.lineWidth = bucketWidth;
   ctx.stroke();
   ctx.restore();
 }

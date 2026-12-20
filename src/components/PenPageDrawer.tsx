@@ -63,7 +63,7 @@ export function PenPageDrawer({
       <aside
         className="flex h-full w-[min(340px,90vw)] flex-col border-l shadow-2xl"
         style={{
-          backgroundColor: "var(--bg-surface)",
+          backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-subtle)",
           color: "var(--text-primary)",
         }}
@@ -187,7 +187,7 @@ export function PenPageDrawer({
                     className="min-h-[36px] rounded-lg border px-2 text-[11px] font-medium disabled:opacity-35"
                     style={{
                       borderColor: "var(--border-subtle)",
-                      backgroundColor: "var(--bg-surface)",
+                      backgroundColor: "var(--bg-elevated)",
                     }}
                   >
                     Up
@@ -199,7 +199,7 @@ export function PenPageDrawer({
                     className="min-h-[36px] rounded-lg border px-2 text-[11px] font-medium disabled:opacity-35"
                     style={{
                       borderColor: "var(--border-subtle)",
-                      backgroundColor: "var(--bg-surface)",
+                      backgroundColor: "var(--bg-elevated)",
                     }}
                   >
                     Down
@@ -211,7 +211,7 @@ export function PenPageDrawer({
                     className="flex min-h-[36px] items-center gap-1 rounded-lg border px-2 text-[11px] font-medium"
                     style={{
                       borderColor: "var(--border-subtle)",
-                      backgroundColor: "var(--bg-surface)",
+                      backgroundColor: "var(--bg-elevated)",
                     }}
                   >
                     <CopyGlyph size={12} />
@@ -225,7 +225,7 @@ export function PenPageDrawer({
                       className="flex min-h-[36px] items-center justify-center rounded-lg border px-2 text-[11px]"
                       style={{
                         borderColor: "var(--border-subtle)",
-                        backgroundColor: "var(--bg-surface)",
+                        backgroundColor: "var(--bg-elevated)",
                         color: "var(--danger)",
                       }}
                     >

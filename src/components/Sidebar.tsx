@@ -217,7 +217,7 @@ export function Sidebar({
                     aria-label={isExpanded ? `Collapse ${folder.name}` : `Expand ${folder.name}`}
                     aria-expanded={isExpanded}
                     onClick={() => toggleExpand(folder.id)}
-                    className="flex h-11 w-6 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    className="flex h-11 w-10 md:w-7 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   >
                     <ChevronRightGlyph
                       size={13}
@@ -225,7 +225,7 @@ export function Sidebar({
                     />
                   </button>
                 ) : (
-                  <span className="w-6 shrink-0" aria-hidden="true" />
+                  <span className="w-10 md:w-7 shrink-0" aria-hidden="true" />
                 )}
 
                 <button
@@ -586,7 +586,7 @@ export function Sidebar({
                         onSelectTag(tag);
                         onCloseMobile();
                       }}
-                      className="ui-press ui-ripple-host inline-flex min-h-[30px] items-center gap-1 rounded-full border px-2.5 text-[12px] font-medium transition-colors hover:bg-[var(--surface-hover)]"
+                      className="ui-press ui-ripple-host inline-flex min-h-[44px] md:min-h-[32px] items-center gap-1 rounded-full border px-3 md:px-2.5 text-[12px] font-medium transition-colors hover:bg-[var(--surface-hover)]"
                       style={{
                         borderColor: selected
                           ? "var(--accent)"

@@ -195,7 +195,7 @@ export function SyncDialog({ onMerged, onClose }: SyncDialogProps) {
       <div
         className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl border p-4 shadow-2xl"
         style={{
-          backgroundColor: "var(--bg-surface)",
+          backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-subtle)",
           color: "var(--text-primary)",
         }}

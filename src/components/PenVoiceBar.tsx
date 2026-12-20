@@ -191,7 +191,7 @@ export function PenVoiceBar({
     <div
       className="flex flex-wrap items-center gap-2 border-b px-3 py-1.5 text-xs"
       style={{
-        backgroundColor: "var(--bg-surface)",
+        backgroundColor: "var(--bg-elevated)",
         borderColor: "var(--border-subtle)",
         color: "var(--text-primary)",
       }}

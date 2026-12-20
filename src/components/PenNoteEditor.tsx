@@ -32,6 +32,7 @@ import {
   serializePenNoteContent,
   strokeIntersectsLasso,
   translateStroke,
+  wrapSketchTextLines,
   type PenBrushStyle,
   type PenNoteDocument,
   type SketchAudioMemo,
@@ -239,7 +240,30 @@ function getAndroidPalmBridge(): AndroidPalmBridge | null {
 const TOUCH_SCROLL_DEADZONE_PX = 14;
 const PINCH_PAN_DEADZONE_PX = 10;
 const PINCH_SCALE_DEADZONE_RATIO = 0.05;
-const STYLUS_PROTECT_MS = 1000;
+const STYLUS_PROTECT_MS = 300;
+const MAX_PAGE_BITMAP_CACHE = 4;
+const PEN_ONLY_STORAGE_KEY = "puggynote.penOnly";
+
+function readInitialPenOnlyPref(): { value: boolean; explicit: boolean } {
+  if (typeof window === "undefined") return { value: false, explicit: false };
+  try {
+    const saved = window.localStorage.getItem(PEN_ONLY_STORAGE_KEY);
+    if (saved === "1") return { value: true, explicit: true };
+    if (saved === "0") return { value: false, explicit: true };
+  } catch {
+    // Ignore storage errors
+  }
+  return { value: false, explicit: false };
+}
+
+function savePenOnlyPref(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(PEN_ONLY_STORAGE_KEY, enabled ? "1" : "0");
+  } catch {
+    // Ignore storage errors
+  }
+}
 const GESTURE_ROLLBACK_MS = 450;
 const DOUBLE_TAP_MAX_DELAY_MS = 480;
 const DOUBLE_TAP_MAX_DIST_PX = 46;
@@ -386,9 +410,12 @@ export function PenNoteEditor({
   );
   const [ocrText, setOcrText] = useState<string>(initialDoc.ocrText ?? "");
 
-  const [penOnly, setPenOnly] = useState<boolean>(() =>
-    typeof window !== "undefined" ? window.innerWidth >= 600 : true
-  );
+  const [penOnly, setPenOnly] = useState<boolean>(() => readInitialPenOnlyPref().value);
+  const [clearPageConfirmOpen, setClearPageConfirmOpen] = useState<boolean>(false);
+  const [toolbarScrollCue, setToolbarScrollCue] = useState<{ left: boolean; right: boolean }>({
+    left: false,
+    right: false,
+  });
   const [undoCount, setUndoCount] = useState<number>(0);
   const [redoCount, setRedoCount] = useState<number>(0);
 
@@ -615,6 +642,9 @@ export function PenNoteEditor({
   const touchStrokeStartedAtRef = useRef<number>(0);
   const lastPenSeenAtRef = useRef<number>(0);
   const manualTouchUnlockRef = useRef<boolean>(false);
+  const userExplicitPenOnlyRef = useRef<boolean>(false);
+  const penOnlyRef = useRef<boolean>(penOnly);
+  const toolbarScrollRef = useRef<HTMLDivElement>(null);
   const rafDrawRef = useRef<number>(0);
   const scrollHideTimerRef = useRef<number | null>(null);
   const viewportSyncTimerRef = useRef<number | null>(null);
@@ -863,15 +893,57 @@ export function PenNoteEditor({
     [baseWidth]
   );
 
+  useEffect(() => {
+    penOnlyRef.current = penOnly;
+  }, [penOnly]);
+
+  useEffect(() => {
+    const pref = readInitialPenOnlyPref();
+    userExplicitPenOnlyRef.current = pref.explicit;
+    if (pref.explicit && !pref.value) {
+      manualTouchUnlockRef.current = true;
+    }
+  }, []);
+
+  const updateToolbarScrollCue = useCallback(() => {
+    const el = toolbarScrollRef.current;
+    if (!el) return;
+    const left = el.scrollLeft > 4;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+    setToolbarScrollCue((prev) =>
+      prev.left === left && prev.right === right ? prev : { left, right }
+    );
+  }, []);
+
+  useEffect(() => {
+    const el = toolbarScrollRef.current;
+    if (!el) return;
+    updateToolbarScrollCue();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(updateToolbarScrollCue);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [updateToolbarScrollCue]);
+
   const invalidatePageCache = useCallback((pageId?: string) => {
+    const cache = pageBitmapCacheRef.current;
     if (!pageId) {
-      pageBitmapCacheRef.current.clear();
+      for (const entry of cache.values()) {
+        entry.canvas.width = 0;
+        entry.canvas.height = 0;
+      }
+      cache.clear();
       pageVersionsRef.current.clear();
       return;
     }
     const nextVer = (pageVersionsRef.current.get(pageId) ?? 0) + 1;
     pageVersionsRef.current.set(pageId, nextVer);
-    pageBitmapCacheRef.current.delete(pageId);
+    const existing = cache.get(pageId);
+    if (existing) {
+      existing.canvas.width = 0;
+      existing.canvas.height = 0;
+      cache.delete(pageId);
+    }
   }, []);
 
   const getScaleAndPan = useCallback(
@@ -961,10 +1033,16 @@ export function PenNoteEditor({
     ): HTMLCanvasElement | null => {
       const tokens = themeTokensRef.current;
       const version = pageVersionsRef.current.get(page.id) ?? 0;
-      const rasterDpr = Math.min(dpr, 2.5);
-      const maxScaleW = 2200 / Math.max(1, pageWidth * rasterDpr);
-      const maxScaleH = 3000 / Math.max(1, pageHeight * rasterDpr);
-      const desiredScale = Math.max(1.15, effectiveScale);
+      const isCompactDevice =
+        stageSizeRef.current.w < 700 ||
+        (typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent));
+      const maxBitmapDpr = isCompactDevice ? 1.75 : 2;
+      const rasterDpr = Math.min(dpr, maxBitmapDpr);
+      const maxPixelW = isCompactDevice ? 1800 : 2200;
+      const maxPixelH = isCompactDevice ? 2400 : 2800;
+      const maxScaleW = maxPixelW / Math.max(1, pageWidth * rasterDpr);
+      const maxScaleH = maxPixelH / Math.max(1, pageHeight * rasterDpr);
+      const desiredScale = Math.max(1, Math.min(effectiveScale, 1.85));
       const actualScale = Math.min(desiredScale, maxScaleW, maxScaleH);
       const targetPixelW = Math.max(
         1,
@@ -975,16 +1053,20 @@ export function PenNoteEditor({
         Math.round(pageHeight * actualScale * rasterDpr)
       );
 
-      const existing = pageBitmapCacheRef.current.get(page.id);
+      const cache = pageBitmapCacheRef.current;
+      const existing = cache.get(page.id);
       if (
         existing &&
         existing.version === version &&
         existing.themeKey === tokens.themeKey &&
         existing.rasterDpr === rasterDpr &&
-        existing.rasterScale >= actualScale * 0.96 &&
-        existing.rasterScale <= actualScale * 1.15
+        existing.rasterScale >= actualScale * 0.94 &&
+        existing.rasterScale <= actualScale * 1.18
       ) {
         existing.lastUsed = performance.now();
+        // Refresh LRU order
+        cache.delete(page.id);
+        cache.set(page.id, existing);
         return existing.canvas;
       }
 
@@ -1102,7 +1184,7 @@ export function PenNoteEditor({
 
       drawImageList(octx, frontImages);
 
-      const cache = pageBitmapCacheRef.current;
+      cache.delete(page.id);
       cache.set(page.id, {
         canvas: offscreen,
         version,
@@ -1111,16 +1193,15 @@ export function PenNoteEditor({
         rasterDpr,
         lastUsed: performance.now(),
       });
-      if (cache.size > 10) {
-        let oldestKey: string | null = null;
-        let oldestTime = Infinity;
-        for (const [k, entry] of cache.entries()) {
-          if (entry.lastUsed < oldestTime) {
-            oldestTime = entry.lastUsed;
-            oldestKey = k;
-          }
+      while (cache.size > MAX_PAGE_BITMAP_CACHE) {
+        const oldestKey = cache.keys().next().value;
+        if (oldestKey === undefined) break;
+        const oldestEntry = cache.get(oldestKey);
+        if (oldestEntry) {
+          oldestEntry.canvas.width = 0;
+          oldestEntry.canvas.height = 0;
         }
-        if (oldestKey) cache.delete(oldestKey);
+        cache.delete(oldestKey);
       }
       return offscreen;
     },
@@ -1193,11 +1274,7 @@ export function PenNoteEditor({
       ctx.translate(0, layout.top);
 
       let drawnFromCache = false;
-      if (
-        !playback.playing &&
-        isFastGestureRef.current &&
-        page.strokes.length > 450
-      ) {
+      if (!playback.playing && zoomRef.current <= 1.85) {
         const bitmap = getOrRenderPageBitmap(
           page,
           layout.width,
@@ -1309,17 +1386,6 @@ export function PenNoteEditor({
               opacityScale,
             });
           }
-          if (
-            isHlPass &&
-            activeStrokeRef.current?.stroke.t === "hl" &&
-            activeStrokeRef.current.pageIndex === layout.index
-          ) {
-            renderStrokeToCanvas(
-              ctx,
-              activeStrokeRef.current.stroke,
-              resolveSketchColor(activeStrokeRef.current.stroke.c, palette)
-            );
-          }
         };
 
         drawStrokePass(true);
@@ -1395,15 +1461,38 @@ export function PenNoteEditor({
     }
   }, [getOrRenderPageBitmap, getScaleAndPan, invalidatePageCache]);
 
+  const syncTextOverlayPosition = useCallback(() => {
+    const overlayWrap = textOverlayWrapRef.current;
+    const activeEdit = editingTextRef.current;
+    if (!overlayWrap || !activeEdit) return;
+    const { effectiveScale, panX, scrollY: sy, layouts } = getScaleAndPan();
+    const targetLayout = layouts[activeEdit.pageIndex];
+    if (!targetLayout) return;
+    const leftPx = panX + activeEdit.item.x * effectiveScale;
+    const topPx = (targetLayout.top + activeEdit.item.y) * effectiveScale - sy;
+    const widthPx = Math.max(90, activeEdit.item.w * effectiveScale);
+    overlayWrap.style.left = `${leftPx}px`;
+    overlayWrap.style.top = `${topPx}px`;
+    overlayWrap.style.width = `${widthPx}px`;
+    const ta = textAreaRef.current;
+    if (ta) {
+      const fs = Math.max(10, (activeEdit.item.fontSize ?? 22) * effectiveScale);
+      ta.style.fontSize = `${fs}px`;
+      ta.style.lineHeight = "1.42";
+      ta.style.height = "auto";
+      ta.style.height = `${Math.max(Math.round(fs * 1.6), ta.scrollHeight)}px`;
+    }
+  }, [getScaleAndPan]);
+
   useEffect(() => {
     redrawCommittedRef.current = redrawCommittedLayer;
   }, [redrawCommittedLayer]);
 
   useEffect(() => {
     if (editingText) {
-      redrawCommittedLayer();
+      syncTextOverlayPosition();
     }
-  }, [editingText, redrawCommittedLayer]);
+  }, [editingText, syncTextOverlayPosition]);
 
   const redrawLiveLayer = useCallback(
     (incrementalOnly = false) => {
@@ -1474,10 +1563,7 @@ export function PenNoteEditor({
       ctx.translate(panX, -sy);
       ctx.scale(effectiveScale, effectiveScale);
 
-      if (
-        active &&
-        (active.stroke.t !== "hl" || usedBitmapCacheInFrameRef.current)
-      ) {
+      if (active) {
         const layout = layouts[active.pageIndex];
         if (layout) {
           ctx.save();
@@ -2029,10 +2115,10 @@ export function PenNoteEditor({
         isNew: cur.isNew,
       });
       requestAnimationFrame(() => {
-        redrawCommittedLayer();
+        syncTextOverlayPosition();
       });
     },
-    [commitDocument, pushPageUndo, redrawCommittedLayer]
+    [commitDocument, pushPageUndo, syncTextOverlayPosition]
   );
 
   const handleDeleteEditingText = useCallback(() => {
@@ -2103,6 +2189,66 @@ export function PenNoteEditor({
       return null;
     },
     []
+  );
+
+  const toggleCheckboxAtPoint = useCallback(
+    (pageIndex: number, x: number, y: number): boolean => {
+      const page = pagesRef.current[pageIndex];
+      if (!page?.texts || page.texts.length === 0) return false;
+      const probeCtx = baseCanvasRef.current?.getContext("2d");
+      if (!probeCtx) return false;
+
+      for (let i = page.texts.length - 1; i >= 0; i -= 1) {
+        const item = page.texts[i];
+        if (!item.text.includes("☐") && !item.text.includes("☑")) continue;
+        const fontSize = Math.min(64, Math.max(12, Math.round(item.fontSize ?? 22)));
+        const lineHeight = Math.round(fontSize * 1.42);
+        probeCtx.save();
+        probeCtx.font = `${item.italic ? "italic" : "normal"} ${item.bold ? 700 : 400} ${fontSize}px "IBM Plex Sans", system-ui, -apple-system, sans-serif`;
+        const visualLines = wrapSketchTextLines(probeCtx, item.text, item.w);
+        probeCtx.restore();
+
+        const rawParas = item.text.replace(/\r\n/g, "\n").split("\n");
+        let vIdx = 0;
+        for (let pIdx = 0; pIdx < rawParas.length; pIdx += 1) {
+          const para = rawParas[pIdx];
+          if (para.startsWith("☐ ") || para.startsWith("☑ ")) {
+            const ly = item.y + vIdx * lineHeight;
+            if (
+              x >= item.x - 14 &&
+              x <= item.x + Math.max(36, fontSize * 1.8) &&
+              y >= ly - 8 &&
+              y <= ly + lineHeight + 6
+            ) {
+              pushPageUndo(pageIndex);
+              const toggled = para.startsWith("☐ ")
+                ? `☑ ${para.slice(2)}`
+                : `☐ ${para.slice(2)}`;
+              rawParas[pIdx] = toggled;
+              const updatedText = rawParas.join("\n");
+              page.texts[i] = { ...item, text: updatedText };
+              invalidatePageCache(page.id);
+              redrawCommittedLayer();
+              commitDocument();
+              return true;
+            }
+          }
+          // Advance visual line cursor conservatively for wrapped paragraphs
+          if (!para) {
+            vIdx += 1;
+          } else {
+            probeCtx.save();
+            probeCtx.font = `${item.italic ? "italic" : "normal"} ${item.bold ? 700 : 400} ${fontSize}px "IBM Plex Sans", system-ui, -apple-system, sans-serif`;
+            const pLines = wrapSketchTextLines(probeCtx, para, item.w);
+            probeCtx.restore();
+            vIdx += Math.max(1, pLines.length);
+          }
+          if (vIdx >= visualLines.length) break;
+        }
+      }
+      return false;
+    },
+    [commitDocument, invalidatePageCache, pushPageUndo, redrawCommittedLayer]
   );
 
   // Track visualViewport keyboard height so the bottom text formatting bar stays above soft keyboard
@@ -2290,7 +2436,27 @@ export function PenNoteEditor({
       if (shapeHoldTimerRef.current !== null) {
         window.clearTimeout(shapeHoldTimerRef.current);
       }
-      const nextTitle = titleRef.current.trim() || "Untitled Pen Note";
+      const activeDraft = editingTextRef.current;
+      if (activeDraft) {
+        const pg = pagesRef.current[activeDraft.pageIndex];
+        if (pg) {
+          const trimmed = activeDraft.item.text.trim();
+          if (!trimmed) {
+            if (pg.texts) {
+              pg.texts = pg.texts.filter((t) => t.id !== activeDraft.textId);
+              if (pg.texts.length === 0) delete pg.texts;
+            }
+          } else {
+            if (!pg.texts) pg.texts = [];
+            const idx = pg.texts.findIndex((t) => t.id === activeDraft.textId);
+            if (idx >= 0) pg.texts[idx] = { ...activeDraft.item };
+            else pg.texts.push({ ...activeDraft.item });
+          }
+          dirtyDocRef.current = true;
+        }
+        editingTextRef.current = null;
+      }
+      const nextTitle = titleRef.current.trim() || "Untitled Note";
       const nextContent = dirtyDocRef.current
         ? buildCurrentSerializedContent()
         : contentRef.current;
@@ -2397,6 +2563,14 @@ export function PenNoteEditor({
       void flushSave();
     };
     win.__puggyEditorHandleBack = () => {
+      if (editingTextRef.current) {
+        commitEditingText({ keepTool: true });
+        return true;
+      }
+      if (clearPageConfirmOpen) {
+        setClearPageConfirmOpen(false);
+        return true;
+      }
       if (eyedropperActiveRef.current) {
         eyedropperActiveRef.current = false;
         setEyedropperActive(false);
@@ -2462,7 +2636,9 @@ export function PenNoteEditor({
       delete win.__puggyEditorHandleBack;
     };
   }, [
+    clearPageConfirmOpen,
     colorPickerOpen,
+    commitEditingText,
     exportModalOpen,
     floatingRefOpen,
     flushSave,
@@ -2554,7 +2730,9 @@ export function PenNoteEditor({
   );
 
   const extractPressure = (e: PointerEvent | React.PointerEvent): number => {
-    const rawP = e.pointerType === "pen" ? e.pressure : 0.5;
+    const isStylus =
+      e.pointerType === "pen" || Boolean(getAndroidPalmBridge()?.isStylusDown?.());
+    const rawP = isStylus ? e.pressure : 0.5;
     return Math.round(
       Math.min(1, Math.max(0.15, rawP > 0 ? rawP : 0.5)) * 10
     ) / 10;
@@ -2608,6 +2786,12 @@ export function PenNoteEditor({
   };
 
   const handleUndo = () => {
+    if (editingTextRef.current) {
+      const editedPage = pagesRef.current[editingTextRef.current.pageIndex];
+      editingTextRef.current = null;
+      setEditingText(null);
+      if (editedPage) invalidatePageCache(editedPage.id);
+    }
     const entry = undoStackRef.current.pop();
     if (!entry) return;
     if (entry.kind === "page") {
@@ -2646,6 +2830,12 @@ export function PenNoteEditor({
   };
 
   const handleRedo = () => {
+    if (editingTextRef.current) {
+      const editedPage = pagesRef.current[editingTextRef.current.pageIndex];
+      editingTextRef.current = null;
+      setEditingText(null);
+      if (editedPage) invalidatePageCache(editedPage.id);
+    }
     const entry = redoStackRef.current.pop();
     if (!entry) return;
     if (entry.kind === "page") {
@@ -2760,12 +2950,32 @@ export function PenNoteEditor({
     const idx = activePageIndexRef.current;
     const page = pagesRef.current[idx];
     setOpenPopover(null);
-    if (!page || (page.strokes.length === 0 && (!page.texts || page.texts.length === 0))) return;
+    if (
+      !page ||
+      (page.strokes.length === 0 &&
+        (!page.texts || page.texts.length === 0) &&
+        (!page.images || page.images.length === 0))
+    ) {
+      showToast("Page is already empty");
+      return;
+    }
+    setClearPageConfirmOpen(true);
+  };
+
+  const confirmClearActivePage = () => {
+    setClearPageConfirmOpen(false);
+    commitEditingText({ keepTool: true });
+    const idx = activePageIndexRef.current;
+    const page = pagesRef.current[idx];
+    if (!page) return;
     pushPageUndo(idx);
     page.strokes = [];
     delete page.texts;
+    delete page.images;
     invalidatePageCache(page.id);
     setSelection(null);
+    setSelectedImage(null);
+    selectedImageRef.current = null;
     redrawCommittedLayer();
     redrawLiveLayer();
     commitDocument();
@@ -3320,11 +3530,7 @@ export function PenNoteEditor({
         if (snapped) {
           shapeSnappedForStrokeRef.current = true;
           active.stroke = { ...active.stroke, p: snapped.points };
-          if (active.stroke.t === "hl") {
-            redrawCommittedLayer();
-          } else {
-            redrawLiveLayer();
-          }
+          redrawLiveLayer();
           showToast(SHAPE_TOAST_LABEL[snapped.kind], 1400);
         }
       }, 420);
@@ -3335,8 +3541,8 @@ export function PenNoteEditor({
     const bridge = getAndroidPalmBridge();
     if (bridge?.isPalmActive?.()) return true;
     return (
-      (typeof e.width === "number" && e.width > 24) ||
-      (typeof e.height === "number" && e.height > 24)
+      (typeof e.width === "number" && e.width > 34) ||
+      (typeof e.height === "number" && e.height > 34)
     );
   };
 
@@ -3384,8 +3590,10 @@ export function PenNoteEditor({
     } else {
       activeStylusIdsRef.current.delete(pointerId);
     }
-    if (!penOnly && !manualTouchUnlockRef.current) {
+    if (!penOnlyRef.current && !userExplicitPenOnlyRef.current && !manualTouchUnlockRef.current) {
+      penOnlyRef.current = true;
       setPenOnly(true);
+      showToast("Stylus detected: Palm Lock enabled", 1800);
     }
     if (toolRef.current === "hand") {
       return;
@@ -3504,13 +3712,22 @@ export function PenNoteEditor({
       resetTransientPointerState({ commitActiveStroke: true });
     }
 
-    // Text tool: tap existing text block to edit, or tap empty space to type right on the page
-    if (tool === "text" && !isHardwareEraser && !readOnlyMode) {
+    // Text tool (mouse / stylus): toggle checkboxes on tap, edit existing text block, or spawn new text box
+    // Touch contacts go through the palm-rejection / pinch / single-finger scroll pipeline below first.
+    if (
+      tool === "text" &&
+      !isHardwareEraser &&
+      !readOnlyMode &&
+      (e.pointerType === "mouse" || isPen)
+    ) {
       const hit = clientToPagePoint(e.clientX, e.clientY);
       if (hit) {
         const pg = pagesRef.current[hit.pageIndex];
         if (pg) {
           e.preventDefault();
+          if (toggleCheckboxAtPoint(hit.pageIndex, hit.x, hit.y)) {
+            return;
+          }
           const existing = findTextItemAtPoint(pg, hit.x, hit.y);
           if (existing) {
             openTextBlockForEditing(hit.pageIndex, existing, false);
@@ -3787,7 +4004,7 @@ export function PenNoteEditor({
           }
         }
 
-      if (penOnly || tool === "hand" || readOnlyMode) {
+      if (penOnly || tool === "hand" || tool === "text" || readOnlyMode) {
         // Allow 1 clean finger to move or resize an active Lasso selection directly inside its box
         const sel = selectionRef.current;
         if (tool === "lasso" && sel && sel.indices.length > 0) {
@@ -4051,11 +4268,7 @@ export function PenNoteEditor({
     if (activeTool === "pen" || activeTool === "hl") {
       scheduleShapeHoldCheck(hit.x, hit.y);
     }
-    if (stroke.t === "hl") {
-      redrawCommittedLayer();
-    } else {
-      redrawLiveLayer();
-    }
+    redrawLiveLayer(false);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -4502,11 +4715,7 @@ export function PenNoteEditor({
       const isHighlighterStroke = active.stroke.t === "hl";
       rafDrawRef.current = requestAnimationFrame(() => {
         rafDrawRef.current = 0;
-        if (isHighlighterStroke) {
-          redrawCommittedLayer();
-        } else {
-          redrawLiveLayer(true);
-        }
+        redrawLiveLayer(!isHighlighterStroke);
       });
     }
   };
@@ -4555,10 +4764,45 @@ export function PenNoteEditor({
         removed &&
         !removed.palm &&
         activeTouchMapRef.current.size === 0 &&
-        (toolRef.current === "hand" || penOnly || readOnlyMode)
+        (toolRef.current === "hand" || toolRef.current === "text" || penOnly || readOnlyMode)
       ) {
         const hit = clientToPagePoint(e.clientX, e.clientY);
         const page = hit ? pagesRef.current[hit.pageIndex] : undefined;
+        const isCleanTouchTap =
+          !isCancelled &&
+          now - removed.downAt <= SINGLE_TAP_MAX_DURATION_MS &&
+          Math.hypot(e.clientX - removed.startX, e.clientY - removed.startY) <= 10;
+
+        if (isCleanTouchTap && hit && page && !readOnlyMode) {
+          if (toggleCheckboxAtPoint(hit.pageIndex, hit.x, hit.y)) {
+            canvasTapRef.current = null;
+            touchGestureRef.current = null;
+            return;
+          }
+          if (toolRef.current === "text") {
+            const existing = findTextItemAtPoint(page, hit.x, hit.y);
+            if (existing) {
+              openTextBlockForEditing(hit.pageIndex, existing, false);
+            } else {
+              const pw = page.w ?? baseWidth;
+              const startX = hit.x < 96 ? 52 : Math.min(hit.x, pw - 240);
+              const fresh: SketchTextItem = {
+                id: makeTextBlockId(),
+                x: Math.max(24, Math.round(startX)),
+                y: Math.max(24, Math.round(hit.y - 14)),
+                w: Math.max(220, Math.min(pw - Math.max(24, Math.round(startX)) - 48, pw - 104)),
+                text: "",
+                fontSize: 22,
+                color: penColorRef.current,
+              };
+              openTextBlockForEditing(hit.pageIndex, fresh, true);
+            }
+            canvasTapRef.current = null;
+            touchGestureRef.current = null;
+            return;
+          }
+        }
+
         const tappedImg =
           hit && !readOnlyMode
             ? findTappedImage(page, hit.x, hit.y)
@@ -4718,6 +4962,10 @@ export function PenNoteEditor({
       if (!panInfo.moved) {
         const hit = clientToPagePoint(e.clientX, e.clientY);
         const page = hit ? pagesRef.current[hit.pageIndex] : undefined;
+        if (hit && !readOnlyMode && toggleCheckboxAtPoint(hit.pageIndex, hit.x, hit.y)) {
+          canvasTapRef.current = null;
+          return;
+        }
         const tappedImg =
           hit && !readOnlyMode
             ? findTappedImage(page, hit.x, hit.y)
@@ -5220,7 +5468,7 @@ export function PenNoteEditor({
                     type="button"
                     onClick={() => setNoteMenuOpen(false)}
                     aria-label="Close options"
-                    className="flex h-9 w-9 items-center justify-center rounded-md text-[var(--text-secondary)]"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)]"
                   >
                     <CloseGlyph size={15} />
                   </button>
@@ -5480,17 +5728,22 @@ export function PenNoteEditor({
         </div>
       </header>
 
-      {/* ONE Single Straight-Line Stylus Toolbar */}
+      {/* ONE Single Straight-Line Stylus Toolbar with scroll fade hints */}
       <div
-        role="toolbar"
-        aria-label="Pen tools"
-        className={`no-scrollbar relative z-30 flex shrink-0 flex-nowrap items-center gap-1 overflow-x-auto border-b ${
-          compactFocusMode ? "h-10 px-1.5" : "h-12 px-2 sm:px-3"
-        }`}
+        className="relative z-30 shrink-0 border-b"
         style={{
           backgroundColor: "var(--bg-chrome)",
           borderColor: "var(--border-subtle)",
         }}
+      >
+      <div
+        ref={toolbarScrollRef}
+        onScroll={updateToolbarScrollCue}
+        role="toolbar"
+        aria-label="Pen tools"
+        className={`no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto ${
+          compactFocusMode ? "h-11 px-1.5" : "h-[52px] px-2 sm:px-3"
+        }`}
       >
         <button
           ref={penBtnRef}
@@ -5505,7 +5758,7 @@ export function PenNoteEditor({
               switchTool("pen");
             }
           }}
-          className="ui-press flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-md border transition-colors"
+          className="ui-press flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-md border transition-colors"
           style={{
             backgroundColor: tool === "pen" ? "var(--surface-selected)" : "transparent",
             borderColor: tool === "pen" ? "var(--accent)" : "transparent",
@@ -5538,7 +5791,7 @@ export function PenNoteEditor({
               switchTool("hl");
             }
           }}
-          className="ui-press flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-md border transition-colors"
+          className="ui-press flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-md border transition-colors"
           style={{
             backgroundColor: tool === "hl" ? "var(--surface-selected)" : "transparent",
             borderColor: tool === "hl" ? "var(--accent)" : "transparent",
@@ -5560,7 +5813,7 @@ export function PenNoteEditor({
           onClick={() => {
             switchTool("text");
           }}
-          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border font-serif text-[16px] font-bold transition-colors"
+          className="ui-press flex h-11 w-11 shrink-0 items-center justify-center rounded-md border font-serif text-[16px] font-bold transition-colors"
           style={{
             backgroundColor: tool === "text" ? "var(--surface-selected)" : "transparent",
             borderColor: tool === "text" ? "var(--accent)" : "transparent",
@@ -5583,7 +5836,7 @@ export function PenNoteEditor({
               switchTool("eraser");
             }
           }}
-          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition-colors"
+          className="ui-press flex h-11 w-11 shrink-0 items-center justify-center rounded-md border transition-colors"
           style={{
             backgroundColor: tool === "eraser" ? "var(--surface-selected)" : "transparent",
             borderColor: tool === "eraser" ? "var(--accent)" : "transparent",
@@ -5601,7 +5854,7 @@ export function PenNoteEditor({
           onClick={() => {
             switchTool("lasso");
           }}
-          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition-colors"
+          className="ui-press flex h-11 w-11 shrink-0 items-center justify-center rounded-md border transition-colors"
           style={{
             backgroundColor: tool === "lasso" ? "var(--surface-selected)" : "transparent",
             borderColor: tool === "lasso" ? "var(--accent)" : "transparent",
@@ -5619,7 +5872,7 @@ export function PenNoteEditor({
           onClick={() => {
             switchTool("hand");
           }}
-          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition-colors"
+          className="ui-press flex h-11 w-11 shrink-0 items-center justify-center rounded-md border transition-colors"
           style={{
             backgroundColor: tool === "hand" ? "var(--surface-selected)" : "transparent",
             borderColor: tool === "hand" ? "var(--accent)" : "transparent",
@@ -5644,7 +5897,7 @@ export function PenNoteEditor({
               1400
             );
           }}
-          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition-colors"
+          className="ui-press flex h-11 w-11 shrink-0 items-center justify-center rounded-md border transition-colors"
           style={{
             backgroundColor: shapeAssistEnabled ? "var(--surface-selected)" : "transparent",
             borderColor: shapeAssistEnabled ? "var(--accent)" : "transparent",
@@ -5753,7 +6006,7 @@ export function PenNoteEditor({
               }}
               aria-label={`Quick ${quickColorKind === "hl" ? "highlighter" : "pen"} color ${idx + 1} (double-tap to customize)`}
               title="Tap to select, double-tap to change color"
-              className="ui-press flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-transform"
+              className="ui-press flex h-11 w-11 shrink-0 items-center justify-center rounded-full border transition-transform"
               style={{
                 borderColor: isSelected ? "var(--accent)" : "var(--border-subtle)",
                 backgroundColor: isSelected ? "var(--surface-selected)" : "transparent",
@@ -5795,7 +6048,7 @@ export function PenNoteEditor({
           disabled={undoCount === 0}
           aria-label="Undo stroke"
           title="Undo"
-          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-30"
+          className="ui-press flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-30"
         >
           <UndoGlyph size={16} />
         </button>
@@ -5806,7 +6059,7 @@ export function PenNoteEditor({
           disabled={redoCount === 0}
           aria-label="Redo stroke"
           title="Redo"
-          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-30"
+          className="ui-press flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-30"
         >
           <RedoGlyph size={16} />
         </button>
@@ -5819,7 +6072,7 @@ export function PenNoteEditor({
           onClick={() => toggleToolbarPopover("tools", toolsMoreBtnRef.current)}
           aria-label="More pen tools"
           title="Insert image, Pages, Voice memo, Palm lock"
-          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border transition-colors"
+          className="ui-press flex h-11 w-11 shrink-0 items-center justify-center rounded-md border transition-colors"
           style={{
             borderColor: openPopover === "tools" ? "var(--accent)" : "transparent",
             backgroundColor: openPopover === "tools" ? "var(--surface-selected)" : "transparent",
@@ -5828,6 +6081,25 @@ export function PenNoteEditor({
         >
           <MoreHorizontalGlyph size={16} />
         </button>
+      </div>
+      {toolbarScrollCue.left && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 w-7"
+          style={{
+            background: "linear-gradient(to right, var(--bg-chrome), transparent)",
+          }}
+        />
+      )}
+      {toolbarScrollCue.right && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 w-8"
+          style={{
+            background: "linear-gradient(to left, var(--bg-chrome), transparent)",
+          }}
+        />
+      )}
       </div>
 
       {/* Collapsible Voice Memo + Ink Sync Bar */}
@@ -6600,6 +6872,8 @@ export function PenNoteEditor({
                 aria-pressed={penOnly}
                 onClick={() => {
                   const next = !penOnly;
+                  userExplicitPenOnlyRef.current = true;
+                  savePenOnlyPref(next);
                   setPenOnly(next);
                   manualTouchUnlockRef.current = !next;
                   setOpenPopover(null);
@@ -6816,7 +7090,7 @@ export function PenNoteEditor({
               onPointerCancel={() => {
                 textDragRef.current = null;
               }}
-              className="absolute -top-6 left-0 flex h-5 cursor-move touch-none items-center rounded-t px-2 text-[10px] font-semibold"
+              className="absolute -top-8 left-0 flex h-8 min-w-[60px] cursor-move touch-none items-center justify-center rounded-t px-3 text-[11px] font-semibold"
               style={{
                 backgroundColor: "var(--accent)",
                 color: "var(--accent-fg)",
@@ -6839,6 +7113,45 @@ export function PenNoteEditor({
                 if (e.key === "Escape") {
                   e.preventDefault();
                   commitEditingText({ keepTool: true });
+                  return;
+                }
+                if (e.key === "Enter" && !e.shiftKey) {
+                  const ta = e.currentTarget;
+                  const val = ta.value;
+                  const start = ta.selectionStart ?? val.length;
+                  const end = ta.selectionEnd ?? start;
+                  const lineStart = val.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+                  const currentLine = val.slice(lineStart, start);
+                  const matchedPrefix = currentLine.startsWith("• ")
+                    ? "• "
+                    : currentLine.startsWith("☐ ")
+                      ? "☐ "
+                      : currentLine.startsWith("☑ ")
+                        ? "☑ "
+                        : null;
+                  if (matchedPrefix) {
+                    e.preventDefault();
+                    if (currentLine === matchedPrefix && end === start) {
+                      const nextVal = val.slice(0, lineStart) + val.slice(end);
+                      updateEditingTextItem((prev) => ({ ...prev, text: nextVal }));
+                      requestAnimationFrame(() => {
+                        if (textAreaRef.current) {
+                          textAreaRef.current.setSelectionRange(lineStart, lineStart);
+                        }
+                      });
+                    } else {
+                      const nextPrefix = matchedPrefix === "☑ " ? "☐ " : matchedPrefix;
+                      const insert = `\n${nextPrefix}`;
+                      const nextVal = val.slice(0, start) + insert + val.slice(end);
+                      const nextPos = start + insert.length;
+                      updateEditingTextItem((prev) => ({ ...prev, text: nextVal }));
+                      requestAnimationFrame(() => {
+                        if (textAreaRef.current) {
+                          textAreaRef.current.setSelectionRange(nextPos, nextPos);
+                        }
+                      });
+                    }
+                  }
                 }
               }}
               className="block w-full resize-none overflow-hidden bg-transparent p-1 outline-none placeholder:opacity-55"
@@ -7267,6 +7580,31 @@ export function PenNoteEditor({
             commitDocument({ ocrText: recognized });
             showToast("Saved handwriting text to search index");
           }}
+          onInsertOnPage={(recognized) => {
+            const idx = activePageIndexRef.current;
+            const pg = pagesRef.current[idx];
+            if (!pg) return;
+            pushPageUndo(idx);
+            const pw = pg.w ?? baseWidth;
+            const nextY = pg.texts && pg.texts.length > 0
+              ? Math.min(pg.h - 120, pg.texts[pg.texts.length - 1].y + 84)
+              : 72;
+            const fresh: SketchTextItem = {
+              id: makeTextBlockId(),
+              x: 56,
+              y: Math.max(48, Math.round(nextY)),
+              w: Math.max(240, pw - 112),
+              text: recognized,
+              fontSize: 22,
+              color: penColorRef.current,
+            };
+            if (!pg.texts) pg.texts = [];
+            pg.texts.push(fresh);
+            invalidatePageCache(pg.id);
+            redrawCommittedLayer();
+            commitDocument();
+            showToast("Inserted OCR text on page");
+          }}
           onCreateTextNote={
             onCreateTextNoteFromOcr
               ? async (recognized) => {
@@ -7291,10 +7629,69 @@ export function PenNoteEditor({
         />
       )}
 
+      {/* Clear Active Page Confirmation Modal (no backdrop-blur for tablet speed) */}
+      {clearPageConfirmOpen && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-3"
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget) setClearPageConfirmOpen(false);
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setClearPageConfirmOpen(false);
+          }}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-label={`Clear Page ${activePageIndex + 1}?`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            className="surface-pop w-[340px] max-w-[calc(100vw-24px)] rounded-2xl border p-4 shadow-2xl"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-primary)",
+            }}
+          >
+            <h2 className="text-[16px] font-semibold">
+              Clear Page {activePageIndex + 1}?
+            </h2>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--text-secondary)]">
+              This removes all strokes, text, and images on this page. You can still Undo right after.
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setClearPageConfirmOpen(false)}
+                className="ui-press min-h-[44px] rounded-xl border px-4 text-[13px] font-medium hover:bg-[var(--surface-hover)]"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  backgroundColor: "var(--bg-chrome)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmClearActivePage}
+                className="ui-press min-h-[44px] rounded-xl px-4 text-[13px] font-semibold"
+                style={{
+                  backgroundColor: "var(--danger)",
+                  color: "#ffffff",
+                }}
+              >
+                Clear Page
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Unified Export Format Picker Modal */}
       {exportModalOpen && (
         <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-3 backdrop-blur-[2px]"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-3"
           onPointerDown={(e) => {
             if (e.target === e.currentTarget) setExportModalOpen(false);
           }}
@@ -7321,7 +7718,7 @@ export function PenNoteEditor({
                 type="button"
                 onClick={() => setExportModalOpen(false)}
                 aria-label="Close export modal"
-                className="flex h-8 w-8 items-center justify-center rounded-full border hover:bg-[var(--surface-hover)]"
+                className="flex h-11 w-11 items-center justify-center rounded-full border hover:bg-[var(--surface-hover)]"
                 style={{
                   borderColor: "var(--border-subtle)",
                   color: "var(--text-secondary)",
@@ -7425,7 +7822,7 @@ export function PenNoteEditor({
                   fontSize: Math.max(14, (prev.fontSize ?? 22) - 2),
                 }))
               }
-              className="flex h-8 w-7 items-center justify-center rounded text-[14px] font-semibold hover:bg-[var(--surface-hover)]"
+              className="flex h-11 w-11 items-center justify-center rounded text-[15px] font-semibold hover:bg-[var(--surface-hover)]"
             >
               -
             </button>
@@ -7442,7 +7839,7 @@ export function PenNoteEditor({
                   fontSize: Math.min(56, (prev.fontSize ?? 22) + 2),
                 }))
               }
-              className="flex h-8 w-7 items-center justify-center rounded text-[14px] font-semibold hover:bg-[var(--surface-hover)]"
+              className="flex h-11 w-11 items-center justify-center rounded text-[15px] font-semibold hover:bg-[var(--surface-hover)]"
             >
               +
             </button>
@@ -7462,7 +7859,7 @@ export function PenNoteEditor({
             onClick={() =>
               updateEditingTextItem((prev) => ({ ...prev, bold: !prev.bold }))
             }
-            className="ui-press h-8 min-w-[30px] shrink-0 rounded px-1.5 text-[13px] font-bold hover:bg-[var(--surface-hover)]"
+            className="ui-press h-11 min-w-[44px] shrink-0 rounded px-1.5 text-[14px] font-bold hover:bg-[var(--surface-hover)]"
             style={{
               backgroundColor: editingText.item.bold
                 ? "var(--surface-selected)"
@@ -7481,7 +7878,7 @@ export function PenNoteEditor({
             onClick={() =>
               updateEditingTextItem((prev) => ({ ...prev, italic: !prev.italic }))
             }
-            className="ui-press h-8 min-w-[30px] shrink-0 rounded px-1.5 font-serif text-[13.5px] italic hover:bg-[var(--surface-hover)]"
+            className="ui-press h-11 min-w-[44px] shrink-0 rounded px-1.5 font-serif text-[14px] italic hover:bg-[var(--surface-hover)]"
             style={{
               backgroundColor: editingText.item.italic
                 ? "var(--surface-selected)"
@@ -7503,7 +7900,7 @@ export function PenNoteEditor({
                 underline: !prev.underline,
               }))
             }
-            className="ui-press h-8 min-w-[30px] shrink-0 rounded px-1.5 text-[12.5px] font-semibold underline hover:bg-[var(--surface-hover)]"
+            className="ui-press h-11 min-w-[44px] shrink-0 rounded px-1.5 text-[13.5px] font-semibold underline hover:bg-[var(--surface-hover)]"
             style={{
               backgroundColor: editingText.item.underline
                 ? "var(--surface-selected)"
@@ -7527,7 +7924,7 @@ export function PenNoteEditor({
                 highlight: prev.highlight ? undefined : "rgba(250, 204, 21, 0.34)",
               }))
             }
-            className="ui-press flex h-8 min-w-[30px] shrink-0 items-center justify-center rounded px-1 hover:bg-[var(--surface-hover)]"
+            className="ui-press flex h-11 min-w-[44px] shrink-0 items-center justify-center rounded px-1 hover:bg-[var(--surface-hover)]"
             style={{
               backgroundColor: editingText.item.highlight
                 ? "var(--surface-selected)"
@@ -7556,7 +7953,7 @@ export function PenNoteEditor({
                 return { ...prev, align: next === "left" ? undefined : next };
               })
             }
-            className="ui-press h-8 shrink-0 rounded border px-1.5 text-[11px] font-semibold uppercase hover:bg-[var(--surface-hover)]"
+            className="ui-press h-11 min-w-[44px] shrink-0 rounded border px-1.5 text-[12px] font-semibold uppercase hover:bg-[var(--surface-hover)]"
             style={{
               borderColor: "var(--border-subtle)",
               color: "var(--text-primary)",
@@ -7577,7 +7974,7 @@ export function PenNoteEditor({
             title="Bullet item"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => handleInsertLinePrefixInText("• ")}
-            className="ui-press h-8 min-w-[28px] shrink-0 rounded px-1 text-[13px] font-semibold hover:bg-[var(--surface-hover)]"
+            className="ui-press h-11 min-w-[44px] shrink-0 rounded px-1 text-[15px] font-semibold hover:bg-[var(--surface-hover)]"
           >
             •
           </button>
@@ -7587,7 +7984,7 @@ export function PenNoteEditor({
             title="Checklist item"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => handleInsertLinePrefixInText("☐ ")}
-            className="ui-press h-8 min-w-[28px] shrink-0 rounded px-1 text-[13px] hover:bg-[var(--surface-hover)]"
+            className="ui-press h-11 min-w-[44px] shrink-0 rounded px-1 text-[15px] hover:bg-[var(--surface-hover)]"
           >
             ☐
           </button>
@@ -7598,7 +7995,7 @@ export function PenNoteEditor({
             style={{ backgroundColor: "var(--border-subtle)" }}
           />
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-0.5">
             {penQuickColors.map((qc, idx) => {
               const active = (editingText.item.color ?? "ink") === qc;
               return (
@@ -7610,14 +8007,14 @@ export function PenNoteEditor({
                   onClick={() =>
                     updateEditingTextItem((prev) => ({ ...prev, color: qc }))
                   }
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border"
                   style={{
                     borderColor: active ? "var(--accent)" : "var(--border-subtle)",
                     boxShadow: active ? "0 0 0 1.5px var(--accent)" : undefined,
                   }}
                 >
                   <span
-                    className="h-4.5 w-4.5 rounded-full border border-black/20"
+                    className="h-5 w-5 rounded-full border border-black/20"
                     style={{ backgroundColor: getBrushColorCss(qc) }}
                   />
                 </button>
@@ -7636,10 +8033,10 @@ export function PenNoteEditor({
             aria-label="Delete text block"
             onMouseDown={(e) => e.preventDefault()}
             onClick={handleDeleteEditingText}
-            className="ui-press flex h-8 w-8 shrink-0 items-center justify-center rounded hover:bg-[var(--danger-hover-bg)]"
+            className="ui-press flex h-11 w-11 shrink-0 items-center justify-center rounded hover:bg-[var(--danger-hover-bg)]"
             style={{ color: "var(--danger)" }}
           >
-            <TrashGlyph size={14} />
+            <TrashGlyph size={15} />
           </button>
 
           <button
@@ -7647,7 +8044,7 @@ export function PenNoteEditor({
             aria-label="Done editing text"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => commitEditingText({ keepTool: true })}
-            className="ui-press h-8 shrink-0 rounded-md px-2.5 text-[12px] font-semibold"
+            className="ui-press h-11 shrink-0 rounded-md px-3.5 text-[13px] font-semibold"
             style={{
               backgroundColor: "var(--accent)",
               color: "var(--accent-fg)",

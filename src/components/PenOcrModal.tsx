@@ -12,6 +12,7 @@ interface PenOcrModalProps {
   error: string | null;
   onClose: () => void;
   onSaveForSearch: (text: string) => void;
+  onInsertOnPage?: (text: string) => void;
   onCreateTextNote: ((text: string) => Promise<void> | void) | null;
 }
 
@@ -24,6 +25,7 @@ export function PenOcrModal({
   error,
   onClose,
   onSaveForSearch,
+  onInsertOnPage,
   onCreateTextNote,
 }: PenOcrModalProps) {
   const [draftOverride, setDraftOverride] = useState<{
@@ -86,7 +88,7 @@ export function PenOcrModal({
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-lg rounded-2xl border p-4 shadow-2xl"
         style={{
-          backgroundColor: "var(--bg-surface)",
+          backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-subtle)",
           color: "var(--text-primary)",
         }}
@@ -191,18 +193,49 @@ export function PenOcrModal({
                 Save to Search Index
               </button>
 
+              {onInsertOnPage && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!text.trim()) return;
+                    onInsertOnPage(text.trim());
+                    onClose();
+                  }}
+                  disabled={!text.trim()}
+                  className="min-h-[44px] rounded-xl px-3.5 text-xs font-semibold disabled:opacity-40"
+                  style={{
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg, #ffffff)",
+                  }}
+                >
+                  Insert on Page
+                </button>
+              )}
+
               {onCreateTextNote && (
                 <button
                   type="button"
                   onClick={handleCreateNote}
                   disabled={!text.trim() || creatingNote}
-                  className="min-h-[44px] rounded-xl px-3.5 text-xs font-semibold disabled:opacity-40"
-                  style={{
-                    backgroundColor: "var(--accent)",
-                    color: "var(--accent-contrast, #ffffff)",
-                  }}
+                  className={
+                    onInsertOnPage
+                      ? "min-h-[44px] rounded-xl border px-3 text-xs font-medium disabled:opacity-40"
+                      : "min-h-[44px] rounded-xl px-3.5 text-xs font-semibold disabled:opacity-40"
+                  }
+                  style={
+                    onInsertOnPage
+                      ? {
+                          borderColor: "var(--border-subtle)",
+                          backgroundColor: "var(--bg-elevated)",
+                          color: "var(--text-primary)",
+                        }
+                      : {
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-contrast, #ffffff)",
+                        }
+                  }
                 >
-                  {creatingNote ? "Creating..." : "Create Text Note"}
+                  {creatingNote ? "Creating..." : "New Note"}
                 </button>
               )}
             </div>

@@ -120,6 +120,44 @@ function extractNotePreview(content: string): {
   };
 }
 
+const PREVIEW_CACHE_MAX = 300;
+const NOTE_PREVIEW_CACHE = new Map<string, ReturnType<typeof extractNotePreview>>();
+const PEN_PREVIEW_CACHE = new Map<string, ReturnType<typeof extractPenNoteSvgPreview>>();
+
+function getCachedNotePreview(note: NoteItem) {
+  const key = `${note.id}:${note.updatedAt}:${note.content.length}`;
+  const hit = NOTE_PREVIEW_CACHE.get(key);
+  if (hit) {
+    NOTE_PREVIEW_CACHE.delete(key);
+    NOTE_PREVIEW_CACHE.set(key, hit);
+    return hit;
+  }
+  const value = extractNotePreview(note.content);
+  NOTE_PREVIEW_CACHE.set(key, value);
+  if (NOTE_PREVIEW_CACHE.size > PREVIEW_CACHE_MAX) {
+    const oldest = NOTE_PREVIEW_CACHE.keys().next().value;
+    if (oldest !== undefined) NOTE_PREVIEW_CACHE.delete(oldest);
+  }
+  return value;
+}
+
+function getCachedPenPreview(note: NoteItem, maxStrokes?: number) {
+  const key = `${note.id}:${note.updatedAt}:${note.content.length}:${maxStrokes ?? "all"}`;
+  const hit = PEN_PREVIEW_CACHE.get(key);
+  if (hit !== undefined) {
+    PEN_PREVIEW_CACHE.delete(key);
+    PEN_PREVIEW_CACHE.set(key, hit);
+    return hit;
+  }
+  const value = extractPenNoteSvgPreview(note.content, maxStrokes);
+  PEN_PREVIEW_CACHE.set(key, value);
+  if (PEN_PREVIEW_CACHE.size > PREVIEW_CACHE_MAX) {
+    const oldest = PEN_PREVIEW_CACHE.keys().next().value;
+    if (oldest !== undefined) PEN_PREVIEW_CACHE.delete(oldest);
+  }
+  return value;
+}
+
 function FileGridInner({
   folders,
   notes,
@@ -629,7 +667,7 @@ function FileGridInner({
           const showLockShield = isLocked && !isUnlocked;
           const isPen = !showLockShield && isPenNoteContent(note.content);
           const listCoverUrl = isPen
-            ? resolveNoteCoverUrl(extractPenNoteSvgPreview(note.content, 1)?.cover)
+            ? resolveNoteCoverUrl(getCachedPenPreview(note, 1)?.cover)
             : null;
           const detailsParts: string[] = [];
           if (note.isPinned) detailsParts.push("Pinned");
@@ -965,7 +1003,7 @@ function FileGridInner({
                       const r = e.currentTarget.getBoundingClientRect();
                       onContextMenuFolder(folder, r.right, r.bottom);
                     }}
-                    className="absolute top-1.5 right-1.5 z-10 flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    className="absolute top-0.5 right-0.5 z-10 flex h-11 w-11 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                   >
                     <MoreHorizontalGlyph size={15} />
                   </button>
@@ -999,12 +1037,12 @@ function FileGridInner({
                   unlockedFolderIds.has(note.inheritedLockFolderId));
               const showLockShield = isLocked && !isUnlocked;
               const isPen = !showLockShield && isPenNoteContent(note.content);
-              const penPreview = isPen ? extractPenNoteSvgPreview(note.content) : null;
+              const penPreview = isPen ? getCachedPenPreview(note) : null;
               const coverUrl = penPreview?.cover
                 ? resolveNoteCoverUrl(penPreview.cover)
                 : null;
               const summary =
-                showLockShield || isPen ? null : extractNotePreview(note.content);
+                showLockShield || isPen ? null : getCachedNotePreview(note);
               const hasBookCover = Boolean(!showLockShield && isPen && penPreview && coverUrl);
 
               return (
@@ -1394,8 +1432,8 @@ function FileGridInner({
                     }}
                     className={
                       hasBookCover
-                        ? "absolute right-0 bottom-0.5 z-10 flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                        : "absolute top-1.5 right-1.5 z-10 flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                        ? "absolute -right-1 -bottom-1 z-10 flex h-11 w-11 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                        : "absolute top-0.5 right-0.5 z-10 flex h-11 w-11 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                     }
                   >
                     <MoreHorizontalGlyph size={15} />
