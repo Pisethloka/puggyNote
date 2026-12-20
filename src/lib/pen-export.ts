@@ -2,6 +2,7 @@ import {
   PEN_NOTE_DEFAULT_HEIGHT,
   PEN_NOTE_DEFAULT_WIDTH,
   drawPaperTemplate,
+  drawSketchTextItem,
   renderStrokeToCanvas,
   resolveSketchColor,
   type SketchColorId,
@@ -145,6 +146,17 @@ export async function renderPenPageToCanvas(
   for (const stroke of page.strokes) {
     if (stroke.t !== "hl") {
       renderStrokeToCanvas(ctx, stroke, resolveSketchColor(stroke.c, options.palette));
+    }
+  }
+
+  // Pass 4b: Typed keyboard text blocks
+  if (page.texts && page.texts.length > 0) {
+    for (const item of page.texts) {
+      drawSketchTextItem(
+        ctx,
+        item,
+        resolveSketchColor(item.color ?? "ink", options.palette)
+      );
     }
   }
 

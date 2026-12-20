@@ -66,7 +66,6 @@ interface FileGridProps {
   onContextMenuWorkspace: (x: number, y: number) => void;
   onStartPointerDrag: (payload: DragPayload, startX: number, startY: number) => void;
   onCreateNote: () => void;
-  onCreatePenNote?: () => void;
   onCreateFolder: () => void;
   onClearSearch: () => void;
 }
@@ -147,7 +146,6 @@ function FileGridInner({
   onContextMenuWorkspace,
   onStartPointerDrag,
   onCreateNote,
-  onCreatePenNote,
   onCreateFolder,
   onClearSearch,
 }: FileGridProps) {
@@ -399,21 +397,10 @@ function FileGridInner({
                 &ldquo;{currentFolder.name}&rdquo; is empty
               </p>
               <p className="max-w-sm text-[13.5px] text-[var(--text-secondary)]">
-                Create a pen or text note, or add a subfolder here.
+                Create a note (draw or type), or add a subfolder here.
               </p>
             </div>
             <div className="mt-1 flex flex-wrap items-center justify-center gap-2.5">
-              {onCreatePenNote && (
-                <button
-                  type="button"
-                  onClick={onCreatePenNote}
-                  className="flex min-h-[44px] items-center gap-1.5 rounded-md border px-4 text-[13.5px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                  style={{ borderColor: "var(--accent)" }}
-                >
-                  <StylusPenGlyph size={15} className="text-[var(--accent)]" />
-                  <span>New Pen Note</span>
-                </button>
-              )}
               <button
                 type="button"
                 onClick={onCreateNote}
@@ -424,7 +411,7 @@ function FileGridInner({
                 }}
               >
                 <PlusGlyph size={15} />
-                <span>New Text Note</span>
+                <span>New Note</span>
               </button>
               <button
                 type="button"
@@ -460,17 +447,6 @@ function FileGridInner({
           </p>
         </div>
         <div className="mt-1 flex flex-wrap items-center justify-center gap-2.5">
-          {onCreatePenNote && (
-            <button
-              type="button"
-              onClick={onCreatePenNote}
-              className="flex min-h-[44px] items-center gap-1.5 rounded-md border px-4 text-[13.5px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-              style={{ borderColor: "var(--accent)" }}
-            >
-              <StylusPenGlyph size={15} className="text-[var(--accent)]" />
-              <span>New Pen Note</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={onCreateNote}
@@ -481,7 +457,7 @@ function FileGridInner({
             }}
           >
             <PlusGlyph size={15} />
-            <span>New Text Note</span>
+            <span>New Note</span>
           </button>
           <button
             type="button"
@@ -1297,10 +1273,14 @@ function FileGridInner({
                                     );
                                   })}
                                 </svg>
+                              ) : penPreview.textPreview ? (
+                                <p className="line-clamp-3 break-words p-2 text-[11.5px] leading-[1.4] text-[var(--text-secondary)]">
+                                  {penPreview.textPreview}
+                                </p>
                               ) : !penPreview.pdfBgAttId ? (
                                 <span className="flex h-full items-center justify-center gap-1.5 text-[11.5px] font-medium text-[var(--text-secondary)]">
                                   <StylusPenGlyph size={12} className="text-[var(--accent)]" />
-                                  <span>Blank pen sheet</span>
+                                  <span>Blank note</span>
                                 </span>
                               ) : null}
 

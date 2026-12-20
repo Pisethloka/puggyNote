@@ -134,8 +134,7 @@ interface SlashTriggerState {
 
 interface SelectionBubbleState {
   left: number;
-  top: number;
-  placement: "above" | "below";
+  bottom: number;
 }
 
 interface SlashCommandOption {
@@ -819,8 +818,6 @@ export const RichDocumentEditor = forwardRef<
 
       let leftEdge = 0;
       let rightEdge = 0;
-      let topEdge = 0;
-      let bottomEdge = 0;
       let hasRect = false;
 
       const domSel = window.getSelection();
@@ -832,8 +829,6 @@ export const RichDocumentEditor = forwardRef<
           if (rect.width > 0 || rect.height > 0) {
             leftEdge = rect.left;
             rightEdge = rect.right;
-            topEdge = rect.top;
-            bottomEdge = rect.bottom;
             hasRect = true;
           }
         }
@@ -845,8 +840,6 @@ export const RichDocumentEditor = forwardRef<
           const toCoords = instance.view.coordsAtPos(selection.to);
           leftEdge = Math.min(fromCoords.left, toCoords.left);
           rightEdge = Math.max(fromCoords.right, toCoords.right);
-          topEdge = Math.min(fromCoords.top, toCoords.top);
-          bottomEdge = Math.max(fromCoords.bottom, toCoords.bottom);
           hasRect = true;
         } catch {
           hasRect = false;
@@ -862,19 +855,9 @@ export const RichDocumentEditor = forwardRef<
         surfaceRef.current?.closest("#main-content") ??
         toolbarRef.current?.closest("#main-content");
       const scrollRect = scrollEl?.getBoundingClientRect();
-      const toolbarRect = toolbarRef.current?.getBoundingClientRect();
-      const visibleTop = Math.max(
-        scrollRect ? scrollRect.top : 0,
-        toolbarRect ? toolbarRect.bottom : 0
-      );
-      const visibleBottom = scrollRect
-        ? scrollRect.bottom
-        : window.innerHeight;
-
-      if (bottomEdge < visibleTop + 2 || topEdge > visibleBottom - 2) {
-        setSelectionBubble(null);
-        return;
-      }
+      const rawCenter = scrollRect
+        ? scrollRect.left + scrollRect.width / 2
+        : (leftEdge + rightEdge) / 2;
 
       const estimatedHalfWidth =
         Math.min(
@@ -886,14 +869,16 @@ export const RichDocumentEditor = forwardRef<
         minCenter,
         window.innerWidth - 12 - estimatedHalfWidth
       );
-      const rawCenter = (leftEdge + rightEdge) / 2;
       const clampedLeft = Math.min(maxCenter, Math.max(minCenter, rawCenter));
 
-      const preferAbove = topEdge >= visibleTop + 54;
+      const vv = window.visualViewport;
+      const keyboardInset = vv
+        ? Math.max(0, window.innerHeight - (vv.offsetTop + vv.height))
+        : 0;
+      const bottom = Math.round(keyboardInset + 12);
       setSelectionBubble({
         left: clampedLeft,
-        top: preferAbove ? topEdge - 10 : bottomEdge + 10,
-        placement: preferAbove ? "above" : "below",
+        bottom,
       });
     },
     [dismissSelectionBubble]
@@ -994,6 +979,8 @@ export const RichDocumentEditor = forwardRef<
       passive: true,
     });
     window.addEventListener("resize", handleViewportUpdate, { passive: true });
+    window.visualViewport?.addEventListener("resize", handleViewportUpdate);
+    window.visualViewport?.addEventListener("scroll", handleViewportUpdate);
     scrollRoot?.addEventListener("scroll", handleViewportUpdate, {
       passive: true,
     });
@@ -1007,6 +994,8 @@ export const RichDocumentEditor = forwardRef<
       window.removeEventListener("pointerdown", handleWindowPointerDown);
       window.removeEventListener("pointerup", handleWindowPointerUp);
       window.removeEventListener("resize", handleViewportUpdate);
+      window.visualViewport?.removeEventListener("resize", handleViewportUpdate);
+      window.visualViewport?.removeEventListener("scroll", handleViewportUpdate);
       scrollRoot?.removeEventListener("scroll", handleViewportUpdate);
       window.removeEventListener("keydown", handleEscape);
     };
@@ -2205,19 +2194,103 @@ export const RichDocumentEditor = forwardRef<
           role="toolbar"
           aria-label="Selection formatting toolbar"
           data-testid="selection-floating-toolbar"
-          data-placement={selectionBubble.placement}
+          data-placement="bottom"
           className="surface-pop no-print fixed z-50 flex max-w-[calc(100vw-24px)] flex-col gap-1.5 rounded-lg border p-1 shadow-xl"
           style={{
             left: `${selectionBubble.left}px`,
-            top: `${selectionBubble.top}px`,
-            transform:
-              selectionBubble.placement === "above"
-                ? "translate3d(-50%, -100%, 0)"
-                : "translate3d(-50%, 0, 0)",
+            bottom: `${selectionBubble.bottom}px`,
+            transform: "translate3d(-50%, 0, 0)",
             backgroundColor: "var(--bg-elevated)",
             borderColor: "var(--border-control)",
           }}
         >
+          {bubbleColorOpen && (
+            <div
+              className="flex flex-wrap items-center gap-1 border-b pb-1"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              {INK_COLORS.map((ink) => (
+                <button
+                  key={ink.id}
+                  type="button"
+                  aria-label={`Color ${ink.label}`}
+                  title={ink.label}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    editor?.chain().focus().setInkColor(ink.id).run();
+                    setBubbleColorOpen(false);
+                  }}
+                  className="flex h-7 w-7 items-center justify-center rounded hover:bg-[var(--surface-hover)]"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 rounded-[3px]"
+                    style={{ backgroundColor: `var(--ink-${ink.id})` }}
+                  />
+                </button>
+              ))}
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  editor?.chain().focus().unsetInkColor().run();
+                  setBubbleColorOpen(false);
+                }}
+                className="ml-auto h-7 rounded px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              >
+                Reset
+              </button>
+            </div>
+          )}
+
+          {bubbleLinkOpen && (
+            <form
+              onSubmit={handleConfirmBubbleLink}
+              className="flex items-center gap-1.5 border-b pb-1"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <input
+                id="selection-bubble-link-url-input"
+                name="selectionLinkUrl"
+                type="url"
+                aria-label="Selection link URL"
+                value={bubbleLinkInput}
+                onChange={(e) => setBubbleLinkInput(e.target.value)}
+                placeholder="https://example.com"
+                autoFocus
+                className="min-h-[30px] w-44 min-w-0 flex-1 rounded border px-2 text-[12px] text-[var(--text-primary)]"
+                style={{
+                  backgroundColor: "var(--bg-canvas)",
+                  borderColor: "var(--border-control)",
+                }}
+              />
+              {editor?.isActive("link") && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    editor.chain().focus().unsetLink().run();
+                    setBubbleLinkOpen(false);
+                  }}
+                  className="min-h-[30px] rounded px-2 text-[11.5px] font-medium hover:bg-[var(--danger-hover-bg)]"
+                  style={{ color: "var(--danger)" }}
+                >
+                  Unlink
+                </button>
+              )}
+              <button
+                type="submit"
+                className="min-h-[30px] rounded px-2.5 text-[11.5px] font-semibold"
+                style={{
+                  backgroundColor: "var(--accent)",
+                  color: "var(--accent-fg)",
+                }}
+              >
+                Apply
+              </button>
+            </form>
+          )}
+
           <div className="flex flex-wrap items-center gap-0.5">
             {([1, 2, 3] as const).map((level) => {
               const active = editor?.isActive("heading", { level }) ?? false;
@@ -2392,93 +2465,6 @@ export const RichDocumentEditor = forwardRef<
               <LinkGlyph size={13} />
             </button>
           </div>
-
-          {bubbleColorOpen && (
-            <div
-              className="flex flex-wrap items-center gap-1 border-t pt-1"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              {INK_COLORS.map((ink) => (
-                <button
-                  key={ink.id}
-                  type="button"
-                  aria-label={`Color ${ink.label}`}
-                  title={ink.label}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    editor?.chain().focus().setInkColor(ink.id).run();
-                    setBubbleColorOpen(false);
-                  }}
-                  className="flex h-7 w-7 items-center justify-center rounded hover:bg-[var(--surface-hover)]"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="h-3.5 w-3.5 rounded-[3px]"
-                    style={{ backgroundColor: `var(--ink-${ink.id})` }}
-                  />
-                </button>
-              ))}
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  editor?.chain().focus().unsetInkColor().run();
-                  setBubbleColorOpen(false);
-                }}
-                className="ml-auto h-7 rounded px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-              >
-                Reset
-              </button>
-            </div>
-          )}
-
-          {bubbleLinkOpen && (
-            <form
-              onSubmit={handleConfirmBubbleLink}
-              className="flex items-center gap-1.5 border-t pt-1"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              <input
-                id="selection-bubble-link-url-input"
-                name="selectionLinkUrl"
-                type="url"
-                aria-label="Selection link URL"
-                value={bubbleLinkInput}
-                onChange={(e) => setBubbleLinkInput(e.target.value)}
-                placeholder="https://example.com"
-                autoFocus
-                className="min-h-[30px] w-44 min-w-0 flex-1 rounded border px-2 text-[12px] text-[var(--text-primary)]"
-                style={{
-                  backgroundColor: "var(--bg-canvas)",
-                  borderColor: "var(--border-control)",
-                }}
-              />
-              {editor?.isActive("link") && (
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    editor.chain().focus().unsetLink().run();
-                    setBubbleLinkOpen(false);
-                  }}
-                  className="min-h-[30px] rounded px-2 text-[11.5px] font-medium hover:bg-[var(--danger-hover-bg)]"
-                  style={{ color: "var(--danger)" }}
-                >
-                  Unlink
-                </button>
-              )}
-              <button
-                type="submit"
-                className="min-h-[30px] rounded px-2.5 text-[11.5px] font-semibold"
-                style={{
-                  backgroundColor: "var(--accent)",
-                  color: "var(--accent-fg)",
-                }}
-              >
-                Apply
-              </button>
-            </form>
-          )}
         </div>
       )}
 

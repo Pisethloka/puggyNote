@@ -9,7 +9,7 @@ export type SketchColorId =
   | "plum";
 
 export type SketchColorValue = SketchColorId | `#${string}`;
-export type SketchTool = "pen" | "hl" | "eraser" | "lasso" | "hand";
+export type SketchTool = "pen" | "hl" | "text" | "eraser" | "lasso" | "hand";
 export type SketchBrush = "ballpoint" | "fountain" | "pencil" | "brush" | "hl";
 export type PenBrushStyle = "ballpoint" | "fountain" | "pencil" | "brush";
 export type SketchLineStyle = "solid" | "dashed" | "dotted";
@@ -60,6 +60,21 @@ export interface SketchPdfBgRef {
   label?: string;
 }
 
+export interface SketchTextItem {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  text: string;
+  fontSize?: number;
+  color?: SketchColorValue;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  highlight?: string;
+  align?: "left" | "center" | "right";
+}
+
 export interface SketchPage {
   id: string;
   w?: number;
@@ -67,6 +82,7 @@ export interface SketchPage {
   bg?: SketchPaperBg;
   pdfBg?: SketchPdfBgRef;
   images?: SketchImageItem[];
+  texts?: SketchTextItem[];
   strokes: SketchStroke[];
 }
 
@@ -314,6 +330,49 @@ function sanitizeImageItem(raw: unknown): SketchImageItem | null {
   };
 }
 
+function sanitizeTextItem(raw: unknown): SketchTextItem | null {
+  if (!raw || typeof raw !== "object") return null;
+  const item = raw as Partial<SketchTextItem>;
+  if (typeof item.text !== "string" || item.text.trim().length === 0) return null;
+  const id =
+    typeof item.id === "string" && item.id.trim()
+      ? item.id.trim().slice(0, 80)
+      : `txt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const x = Number.isFinite(Number(item.x))
+    ? Math.max(0, Math.min(2000, round1(Number(item.x))))
+    : 52;
+  const y = Number.isFinite(Number(item.y))
+    ? Math.max(0, Math.min(4800, round1(Number(item.y))))
+    : 64;
+  const w = Number.isFinite(Number(item.w))
+    ? Math.min(2200, Math.max(120, round1(Number(item.w))))
+    : 600;
+  const fontSize = Number.isFinite(Number(item.fontSize))
+    ? Math.min(64, Math.max(12, Math.round(Number(item.fontSize))))
+    : 22;
+  const color = sanitizeSketchColor(item.color, "ink");
+  const align =
+    item.align === "center" || item.align === "right" ? item.align : undefined;
+  const highlight =
+    typeof item.highlight === "string" && item.highlight.trim()
+      ? item.highlight.trim().slice(0, 48)
+      : undefined;
+  return {
+    id,
+    x,
+    y,
+    w,
+    text: item.text,
+    fontSize,
+    color,
+    ...(item.bold ? { bold: true } : {}),
+    ...(item.italic ? { italic: true } : {}),
+    ...(item.underline ? { underline: true } : {}),
+    ...(highlight ? { highlight } : {}),
+    ...(align ? { align } : {}),
+  };
+}
+
 function makePageId(index: number): string {
   return `page-${Date.now().toString(36)}-${index}-${Math.random().toString(36).slice(2, 6)}`;
 }
@@ -513,6 +572,11 @@ export function parsePenNoteContent(content: string): PenNoteDocument {
               .map((im) => sanitizeImageItem(im))
               .filter((im): im is SketchImageItem => im !== null)
           : [];
+        const texts = Array.isArray(rawPage.texts)
+          ? rawPage.texts
+              .map((tx) => sanitizeTextItem(tx))
+              .filter((tx): tx is SketchTextItem => tx !== null)
+          : [];
         pages.push({
           id:
             typeof rawPage.id === "string" && rawPage.id.trim()
@@ -523,6 +587,7 @@ export function parsePenNoteContent(content: string): PenNoteDocument {
           bg: pageBg,
           ...(pdfBg ? { pdfBg } : {}),
           ...(images.length > 0 ? { images } : {}),
+          ...(texts.length > 0 ? { texts } : {}),
           strokes,
         });
       });
@@ -599,6 +664,11 @@ export function serializePenNoteContent(doc: PenNoteDocument): string {
           .map((im) => sanitizeImageItem(im))
           .filter((im): im is SketchImageItem => im !== null)
       : [];
+    const texts = Array.isArray(pg.texts)
+      ? pg.texts
+          .map((tx) => sanitizeTextItem(tx))
+          .filter((tx): tx is SketchTextItem => tx !== null)
+      : [];
     const out: SketchPage = {
       id: pg.id?.trim() || `p${idx + 1}`,
       w: cleanW,
@@ -606,6 +676,7 @@ export function serializePenNoteContent(doc: PenNoteDocument): string {
       bg: cleanBg,
       ...(pg.pdfBg?.attId ? { pdfBg: pg.pdfBg } : {}),
       ...(images.length > 0 ? { images } : {}),
+      ...(texts.length > 0 ? { texts } : {}),
       strokes,
     };
     return out;
@@ -630,6 +701,24 @@ export function extractPenNoteOcrText(content: string): string {
   if (!isPenNoteContent(content)) return "";
   const doc = parsePenNoteContent(content);
   return doc.ocrText ?? "";
+}
+
+export function extractPenNotePlainText(content: string): string {
+  if (!isPenNoteContent(content)) return "";
+  const doc = parsePenNoteContent(content);
+  const chunks: string[] = [];
+  for (const pg of doc.pages) {
+    if (pg.texts && pg.texts.length > 0) {
+      for (const tx of pg.texts) {
+        const trimmed = tx.text.trim();
+        if (trimmed) chunks.push(trimmed);
+      }
+    }
+  }
+  if (doc.ocrText && doc.ocrText.trim()) {
+    chunks.push(doc.ocrText.trim());
+  }
+  return chunks.join("\n\n");
 }
 
 export function extractPenNoteMeta(content: string): {
@@ -661,6 +750,7 @@ export function extractPenNoteSvgPreview(
   pdfBgAttId?: string;
   pageCount: number;
   audioCount: number;
+  textPreview?: string;
   paths: Array<{
     d: string;
     color: SketchColorValue;
@@ -707,6 +797,19 @@ export function extractPenNoteSvgPreview(
     });
   }
 
+  const typedParts: string[] = [];
+  for (const pg of doc.pages) {
+    if (!pg.texts) continue;
+    for (const tx of pg.texts) {
+      const compact = tx.text.replace(/\s+/g, " ").trim();
+      if (compact) typedParts.push(compact);
+    }
+  }
+  const combinedTyped = typedParts.join(" ").trim();
+  const textPreview = combinedTyped
+    ? combinedTyped.slice(0, 140)
+    : undefined;
+
   return {
     width,
     height: previewHeight,
@@ -715,6 +818,7 @@ export function extractPenNoteSvgPreview(
     pdfBgAttId: firstPage?.pdfBg?.attId,
     pageCount: doc.pages.length,
     audioCount: doc.audio?.length ?? 0,
+    ...(textPreview ? { textPreview } : {}),
     paths,
   };
 }
@@ -1546,4 +1650,138 @@ export function eraseStrokeArea(
     });
   }
   return out;
+}
+
+const SKETCH_TEXT_FONT_FAMILY = '"IBM Plex Sans", system-ui, -apple-system, sans-serif';
+
+export function buildSketchTextFont(item: Pick<SketchTextItem, "fontSize" | "bold" | "italic">): string {
+  const size = Math.min(64, Math.max(12, Math.round(item.fontSize ?? 22)));
+  const weight = item.bold ? "700" : "400";
+  const style = item.italic ? "italic" : "normal";
+  return `${style} ${weight} ${size}px ${SKETCH_TEXT_FONT_FAMILY}`;
+}
+
+export function wrapSketchTextLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string[] {
+  const limit = Math.max(40, maxWidth);
+  const paragraphs = text.replace(/\r\n/g, "\n").split("\n");
+  const lines: string[] = [];
+
+  for (const para of paragraphs) {
+    if (!para) {
+      lines.push("");
+      continue;
+    }
+    const words = para.split(/(\s+)/);
+    let current = "";
+    for (const token of words) {
+      const candidate = current + token;
+      if (ctx.measureText(candidate).width <= limit || current.length === 0) {
+        if (ctx.measureText(candidate).width > limit && token.trim().length > 0 && current.length === 0) {
+          // Break very long single tokens cleanly
+          let chunk = "";
+          for (const ch of token) {
+            if (chunk.length > 0 && ctx.measureText(chunk + ch).width > limit) {
+              lines.push(chunk);
+              chunk = ch;
+            } else {
+              chunk += ch;
+            }
+          }
+          current = chunk;
+        } else {
+          current = candidate;
+        }
+      } else {
+        lines.push(current.trimEnd());
+        current = token.trimStart();
+        if (current.length > 0 && ctx.measureText(current).width > limit) {
+          let chunk = "";
+          for (const ch of current) {
+            if (chunk.length > 0 && ctx.measureText(chunk + ch).width > limit) {
+              lines.push(chunk);
+              chunk = ch;
+            } else {
+              chunk += ch;
+            }
+          }
+          current = chunk;
+        }
+      }
+    }
+    lines.push(current);
+  }
+  return lines.length > 0 ? lines : [""];
+}
+
+export function estimateSketchTextHeight(
+  ctx: CanvasRenderingContext2D,
+  item: SketchTextItem
+): number {
+  const fontSize = Math.min(64, Math.max(12, Math.round(item.fontSize ?? 22)));
+  const lineHeight = Math.round(fontSize * 1.42);
+  ctx.save();
+  ctx.font = buildSketchTextFont(item);
+  const lines = wrapSketchTextLines(ctx, item.text, item.w);
+  ctx.restore();
+  return Math.max(lineHeight, lines.length * lineHeight);
+}
+
+export function drawSketchTextItem(
+  ctx: CanvasRenderingContext2D,
+  item: SketchTextItem,
+  colorCss: string
+): void {
+  if (!item.text) return;
+  const fontSize = Math.min(64, Math.max(12, Math.round(item.fontSize ?? 22)));
+  const lineHeight = Math.round(fontSize * 1.42);
+  const align = item.align ?? "left";
+
+  ctx.save();
+  ctx.font = buildSketchTextFont(item);
+  ctx.textBaseline = "top";
+  ctx.textAlign = align;
+  const lines = wrapSketchTextLines(ctx, item.text, item.w);
+  const anchorX =
+    align === "center"
+      ? item.x + item.w / 2
+      : align === "right"
+        ? item.x + item.w
+        : item.x;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const ly = item.y + i * lineHeight;
+    if (!line) continue;
+
+    const lineW = ctx.measureText(line).width;
+    const drawLeft =
+      align === "center"
+        ? anchorX - lineW / 2
+        : align === "right"
+          ? anchorX - lineW
+          : anchorX;
+
+    if (item.highlight) {
+      ctx.fillStyle = item.highlight;
+      ctx.fillRect(drawLeft - 3, ly - 1, lineW + 6, fontSize + 4);
+    }
+
+    ctx.fillStyle = colorCss;
+    ctx.fillText(line, anchorX, ly);
+
+    if (item.underline) {
+      ctx.strokeStyle = colorCss;
+      ctx.lineWidth = Math.max(1.2, fontSize * 0.065);
+      const uy = ly + fontSize + 2;
+      ctx.beginPath();
+      ctx.moveTo(drawLeft, uy);
+      ctx.lineTo(drawLeft + lineW, uy);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
 }

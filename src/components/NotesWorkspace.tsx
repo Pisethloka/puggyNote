@@ -29,7 +29,7 @@ import type {
 import { extractTitleFromMarkdown } from "@/lib/markdown";
 import {
   createEmptyPenNoteContent,
-  extractPenNoteOcrText,
+  extractPenNotePlainText,
   isPenNoteContent,
 } from "@/lib/sketch";
 import { formatShortDateLabel, toLocalDateKey } from "@/lib/calendar";
@@ -596,7 +596,7 @@ export function NotesWorkspace() {
       n.title.toLowerCase().includes(query) ||
       (isNoteUnlocked(n) &&
         (n.content.toLowerCase().includes(query) ||
-          extractPenNoteOcrText(n.content).toLowerCase().includes(query))) ||
+          extractPenNotePlainText(n.content).toLowerCase().includes(query))) ||
       (rawTagQuery.length > 0 &&
         (n.tags ?? []).some((t) => t.toLowerCase().includes(rawTagQuery)));
 
@@ -865,7 +865,10 @@ export function NotesWorkspace() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             title: seed?.title || "Untitled Note",
-            content: seed?.content ?? "",
+            content:
+              seed?.content !== undefined
+                ? seed.content
+                : createEmptyPenNoteContent("ruled"),
             folderId,
             isFavorite: viewMode === "favorites",
             tags: seed?.tags ?? [],
@@ -893,12 +896,8 @@ export function NotesWorkspace() {
     [announce, openNoteInTab, refreshWorkspaceSilent, viewMode]
   );
 
-  const handleCreatePenNote = useCallback(
-    (folderId: string | null) =>
-      handleCreateNote(folderId, {
-        title: "Untitled Pen Note",
-        content: createEmptyPenNoteContent("ruled"),
-      }),
+  const handleCreateNoteWithFallback = useCallback(
+    (folderId: string | null) => handleCreateNote(folderId),
     [handleCreateNote]
   );
 
@@ -2372,28 +2371,12 @@ export function NotesWorkspace() {
                   type="button"
                   onClick={(e) => {
                     spawnClickRipple(e);
-                    void handleCreatePenNote(
+                    void handleCreateNoteWithFallback(
                       viewMode === "browse" ? currentFolderId : null
                     );
                   }}
-                  aria-label="New Pen Note"
-                  title="New Pen Note"
-                  className="ui-press ui-ripple-host flex min-h-[44px] items-center gap-1.5 rounded-md border px-3 text-[13.5px] font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
-                  style={{ borderColor: "var(--accent)" }}
-                >
-                  <StylusPenGlyph size={15} className="text-[var(--accent)]" />
-                  <span>Pen</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    spawnClickRipple(e);
-                    void handleCreateNote(
-                      viewMode === "browse" ? currentFolderId : null
-                    );
-                  }}
-                  aria-label="New Text Note"
-                  title="New Text Note"
+                  aria-label="New Note"
+                  title="New Note"
                   className="ui-press ui-ripple-host flex min-h-[44px] items-center gap-1.5 rounded-md px-3 text-[13.5px] font-semibold transition-colors sm:px-3.5"
                   style={{
                     backgroundColor: "var(--accent)",
@@ -2401,7 +2384,7 @@ export function NotesWorkspace() {
                   }}
                 >
                   <PlusGlyph size={15} />
-                  <span>Text</span>
+                  <span>New Note</span>
                 </button>
               </div>
             )}
@@ -3272,15 +3255,11 @@ export function NotesWorkspace() {
 
                   <button
                     type="button"
-                    aria-label={activeIsPenNote ? "New pen note in tab" : "New note in tab"}
-                    title={activeIsPenNote ? "New pen note tab" : "New text note tab"}
+                    aria-label="New note in tab"
+                    title="New note tab"
                     onClick={(e) => {
                       spawnClickRipple(e);
-                      if (activeIsPenNote) {
-                        void handleCreatePenNote(activeNote.folderId);
-                      } else {
-                        void handleCreateNote(activeNote.folderId);
-                      }
+                      void handleCreateNote(activeNote.folderId);
                     }}
                     className="ui-press flex h-9 w-9 shrink-0 items-center justify-center rounded-md border text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                     style={{
@@ -3731,11 +3710,6 @@ export function NotesWorkspace() {
                     viewMode === "browse" ? currentFolderId : null
                   )
                 }
-                onCreatePenNote={() =>
-                  void handleCreatePenNote(
-                    viewMode === "browse" ? currentFolderId : null
-                  )
-                }
                 onCreateFolder={() =>
                   setDialogState({
                     kind: "create-folder",
@@ -3769,9 +3743,6 @@ export function NotesWorkspace() {
         onNewNoteHere={() =>
           void handleCreateNote(viewMode === "browse" ? currentFolderId : null)
         }
-        onNewPenNoteHere={() =>
-          void handleCreatePenNote(viewMode === "browse" ? currentFolderId : null)
-        }
         onOpenTemplates={() => setDialogState({ kind: "templates" })}
         onImportMarkdown={() => importMdInputRef.current?.click()}
         onOpenFolder={attemptOpenFolder}
@@ -3788,7 +3759,6 @@ export function NotesWorkspace() {
         }
         onMoveOutFolder={(folder) => void handleMoveOutFolder(folder)}
         onNewNoteInFolder={(folder) => void handleCreateNote(folder.id)}
-        onNewPenNoteInFolder={(folder) => void handleCreatePenNote(folder.id)}
         onChangeFolderTabColor={(folder, tabColor) =>
           void handleUpdateFolder(folder.id, { tabColor })
         }
@@ -4071,33 +4041,12 @@ export function NotesWorkspace() {
             type="button"
             onClick={(e) => {
               spawnClickRipple(e);
-              void handleCreatePenNote(
-                viewMode === "browse" ? currentFolderId : null
-              );
-            }}
-            aria-label="New Pen Note"
-            className="ui-press ui-ripple-host flex h-14 items-center gap-1.5 rounded-full border px-4 text-[14px] font-semibold shadow-lg"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--accent)",
-              color: "var(--text-primary)",
-              boxShadow: "0 8px 24px rgba(0, 0, 0, 0.24)",
-            }}
-          >
-            <StylusPenGlyph size={16} className="text-[var(--accent)]" />
-            <span>Pen</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={(e) => {
-              spawnClickRipple(e);
               void handleCreateNote(
                 viewMode === "browse" ? currentFolderId : null
               );
             }}
-            aria-label="New Text Note"
-            className="ui-press ui-ripple-host flex h-14 items-center gap-1.5 rounded-full px-4 text-[14px] font-semibold shadow-lg"
+            aria-label="New Note"
+            className="ui-press ui-ripple-host flex h-14 items-center gap-1.5 rounded-full px-5 text-[14px] font-semibold shadow-lg"
             style={{
               backgroundColor: "var(--accent)",
               color: "var(--accent-fg)",
@@ -4105,7 +4054,7 @@ export function NotesWorkspace() {
             }}
           >
             <PlusGlyph size={17} />
-            <span>Text</span>
+            <span>New Note</span>
           </button>
         </div>
       )}

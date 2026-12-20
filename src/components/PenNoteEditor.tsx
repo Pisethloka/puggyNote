@@ -16,7 +16,10 @@ import {
   SKETCH_MAX_HEIGHT,
   createEmptyPenPage,
   drawPaperTemplate,
+  drawSketchTextItem,
   eraseStrokeArea,
+  estimateSketchTextHeight,
+  extractPenNotePlainText,
   getSelectionBounds,
   hitTestStroke,
   isHexColor,
@@ -39,6 +42,7 @@ import {
   type SketchPage,
   type SketchPaperBg,
   type SketchStroke,
+  type SketchTextItem,
 } from "@/lib/sketch";
 import {
   exportPageToPngBlob,
@@ -91,7 +95,7 @@ import {
   UnlockGlyph,
 } from "@/components/icons/UiGlyphs";
 
-type PenToolMode = "pen" | "hl" | "eraser" | "lasso" | "hand";
+type PenToolMode = "pen" | "hl" | "text" | "eraser" | "lasso" | "hand";
 type EraserMode = "area" | "stroke";
 type SaveState = "saved" | "saving" | "unsaved" | "error";
 type OpenPopover = null | "pen" | "hl" | "eraser" | "tools";
@@ -174,11 +178,16 @@ function cssColorToHex(raw: string): `#${string}` {
   return "#1c1b1a";
 }
 
+function makeTextBlockId(): string {
+  return `txt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
 function shallowClonePage(pg: SketchPage): SketchPage {
   return {
     ...pg,
     ...(pg.pdfBg ? { pdfBg: { ...pg.pdfBg } } : {}),
     ...(pg.images ? { images: pg.images.map((im) => ({ ...im })) } : {}),
+    ...(pg.texts ? { texts: pg.texts.map((tx) => ({ ...tx })) } : {}),
     strokes: [...pg.strokes],
   };
 }
@@ -193,6 +202,9 @@ function clonePages(pages: SketchPage[]): SketchPage[] {
     ...(pg.pdfBg ? { pdfBg: { ...pg.pdfBg } } : {}),
     ...(pg.images && pg.images.length > 0
       ? { images: pg.images.map((im) => ({ ...im })) }
+      : {}),
+    ...(pg.texts && pg.texts.length > 0
+      ? { texts: pg.texts.map((tx) => ({ ...tx })) }
       : {}),
     strokes: pg.strokes.map((st) => ({
       ...st,
@@ -336,6 +348,13 @@ export function PenNoteEditor({
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const [tool, setTool] = useState<PenToolMode>("pen");
+  const [editingText, setEditingText] = useState<{
+    pageIndex: number;
+    textId: string;
+    item: SketchTextItem;
+    isNew: boolean;
+  } | null>(null);
+  const [keyboardInset, setKeyboardInset] = useState<number>(0);
   const [lastWritingTool, setLastWritingTool] = useState<"pen" | "hl">("pen");
   const [penBrush, setPenBrush] = useState<PenBrushStyle>("ballpoint");
   const [lineStyle, setLineStyle] = useState<SketchLineStyle>("solid");
@@ -485,6 +504,23 @@ export function PenNoteEditor({
   const lassoPolygonRef = useRef<{ pageIndex: number; points: Array<[number, number]> } | null>(null);
   const selectionRef = useRef<LassoSelection | null>(null);
   const selectedImageRef = useRef<{ pageIndex: number; imageId: string } | null>(null);
+  const editingTextRef = useRef<{
+    pageIndex: number;
+    textId: string;
+    item: SketchTextItem;
+    isNew: boolean;
+    undoPushed: boolean;
+  } | null>(null);
+  const textOverlayWrapRef = useRef<HTMLDivElement>(null);
+  const textAreaRef = useRef<HTMLTextAreaElement>(null);
+  const textDragRef = useRef<{
+    mode: "move" | "resize";
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+    origW: number;
+  } | null>(null);
   const readOnlyModeRef = useRef<boolean>(false);
   const toolRef = useRef<PenToolMode>("pen");
   const lastNonHandToolRef = useRef<Exclude<PenToolMode, "hand">>("pen");
@@ -1052,6 +1088,18 @@ export function PenNoteEditor({
         }
       }
 
+      if (page.texts && page.texts.length > 0) {
+        const activeEditId = editingTextRef.current?.textId;
+        for (const item of page.texts) {
+          if (item.id === activeEditId) continue;
+          drawSketchTextItem(
+            octx,
+            item,
+            resolveSketchColor(item.color ?? "ink", palette)
+          );
+        }
+      }
+
       drawImageList(octx, frontImages);
 
       const cache = pageBitmapCacheRef.current;
@@ -1277,6 +1325,18 @@ export function PenNoteEditor({
         drawStrokePass(true);
         drawStrokePass(false);
 
+        if (page.texts && page.texts.length > 0) {
+          const activeEditId = editingTextRef.current?.textId;
+          for (const item of page.texts) {
+            if (item.id === activeEditId) continue;
+            drawSketchTextItem(
+              ctx,
+              item,
+              resolveSketchColor(item.color ?? "ink", palette)
+            );
+          }
+        }
+
         drawLayerImages(frontImages);
       }
 
@@ -1311,11 +1371,39 @@ export function PenNoteEditor({
     }
 
     ctx.restore();
+
+    const overlayWrap = textOverlayWrapRef.current;
+    const activeEdit = editingTextRef.current;
+    if (overlayWrap && activeEdit) {
+      const targetLayout = layouts[activeEdit.pageIndex];
+      if (targetLayout) {
+        const leftPx = panX + activeEdit.item.x * effectiveScale;
+        const topPx = (targetLayout.top + activeEdit.item.y) * effectiveScale - sy;
+        const widthPx = Math.max(90, activeEdit.item.w * effectiveScale);
+        overlayWrap.style.left = `${leftPx}px`;
+        overlayWrap.style.top = `${topPx}px`;
+        overlayWrap.style.width = `${widthPx}px`;
+        const ta = textAreaRef.current;
+        if (ta) {
+          const fs = Math.max(10, (activeEdit.item.fontSize ?? 22) * effectiveScale);
+          ta.style.fontSize = `${fs}px`;
+          ta.style.lineHeight = "1.42";
+          ta.style.height = "auto";
+          ta.style.height = `${Math.max(Math.round(fs * 1.6), ta.scrollHeight)}px`;
+        }
+      }
+    }
   }, [getOrRenderPageBitmap, getScaleAndPan, invalidatePageCache]);
 
   useEffect(() => {
     redrawCommittedRef.current = redrawCommittedLayer;
   }, [redrawCommittedLayer]);
+
+  useEffect(() => {
+    if (editingText) {
+      redrawCommittedLayer();
+    }
+  }, [editingText, redrawCommittedLayer]);
 
   const redrawLiveLayer = useCallback(
     (incrementalOnly = false) => {
@@ -1709,7 +1797,7 @@ export function PenNoteEditor({
 
   const flushSave = useCallback(
     async (overrideTitle?: string, overrideContent?: string) => {
-      const nextTitle = (overrideTitle ?? titleRef.current).trim() || "Untitled Pen Note";
+      const nextTitle = (overrideTitle ?? titleRef.current).trim() || "Untitled Note";
       const nextContent =
         overrideContent ??
         (dirtyDocRef.current ? buildCurrentSerializedContent() : contentRef.current);
@@ -1832,20 +1920,6 @@ export function PenNoteEditor({
     [cancelInertia, commitDocument, invalidatePageCache, redrawCommittedLayer, redrawLiveLayer]
   );
 
-  const switchTool = useCallback(
-    (nextTool: PenToolMode) => {
-      resetTransientPointerState({ commitActiveStroke: true });
-      canvasTapRef.current = null;
-      if (nextTool === "pen" || nextTool === "hl") {
-        setLastWritingTool(nextTool);
-      }
-      toolRef.current = nextTool;
-      setTool(nextTool);
-      setOpenPopover(null);
-    },
-    [resetTransientPointerState]
-  );
-
   const pushPageUndo = useCallback((pageIndex: number) => {
     const pg = pagesRef.current[pageIndex];
     if (!pg) return;
@@ -1861,6 +1935,230 @@ export function PenNoteEditor({
     setUndoCount(undoStackRef.current.length);
     setRedoCount(0);
   }, []);
+
+  const commitEditingText = useCallback(
+    (options?: { keepTool?: boolean; removeIfEmpty?: boolean }) => {
+      const active = editingTextRef.current;
+      if (!active) return;
+      editingTextRef.current = null;
+      setEditingText(null);
+      const pg = pagesRef.current[active.pageIndex];
+      if (pg) {
+        const trimmed = active.item.text.trim();
+        const existingIdx = pg.texts?.findIndex((t) => t.id === active.textId) ?? -1;
+        if (!trimmed) {
+          if (existingIdx >= 0 && options?.removeIfEmpty !== false) {
+            pg.texts = pg.texts?.filter((t) => t.id !== active.textId);
+            if (pg.texts && pg.texts.length === 0) delete pg.texts;
+            commitDocument();
+          }
+        } else {
+          const cleanItem: SketchTextItem = { ...active.item };
+          if (!pg.texts) pg.texts = [];
+          if (existingIdx >= 0) {
+            pg.texts[existingIdx] = cleanItem;
+          } else {
+            pg.texts.push(cleanItem);
+          }
+          commitDocument();
+        }
+        invalidatePageCache(pg.id);
+      }
+      redrawCommittedLayer();
+      if (!options?.keepTool && toolRef.current === "text") {
+        // Keep text tool selected so tapping again opens another text block
+      }
+    },
+    [commitDocument, invalidatePageCache, redrawCommittedLayer]
+  );
+
+  const openTextBlockForEditing = useCallback(
+    (pageIndex: number, item: SketchTextItem, isNew: boolean) => {
+      commitEditingText({ keepTool: true });
+      const nextState = {
+        pageIndex,
+        textId: item.id,
+        item: { ...item },
+        isNew,
+        undoPushed: false,
+      };
+      editingTextRef.current = nextState;
+      setEditingText({
+        pageIndex,
+        textId: item.id,
+        item: { ...item },
+        isNew,
+      });
+      const pg = pagesRef.current[pageIndex];
+      if (pg) invalidatePageCache(pg.id);
+      redrawCommittedLayer();
+      requestAnimationFrame(() => {
+        const ta = textAreaRef.current;
+        if (ta) {
+          ta.focus();
+          const len = ta.value.length;
+          ta.setSelectionRange(len, len);
+        }
+      });
+    },
+    [commitEditingText, invalidatePageCache, redrawCommittedLayer]
+  );
+
+  const updateEditingTextItem = useCallback(
+    (updater: (prev: SketchTextItem) => SketchTextItem) => {
+      const cur = editingTextRef.current;
+      if (!cur) return;
+      if (!cur.undoPushed) {
+        pushPageUndo(cur.pageIndex);
+        cur.undoPushed = true;
+      }
+      const nextItem = updater(cur.item);
+      cur.item = nextItem;
+      const pg = pagesRef.current[cur.pageIndex];
+      if (pg) {
+        if (!pg.texts) pg.texts = [];
+        const idx = pg.texts.findIndex((t) => t.id === cur.textId);
+        if (idx >= 0) pg.texts[idx] = { ...nextItem };
+        else pg.texts.push({ ...nextItem });
+        commitDocument();
+      }
+      setEditingText({
+        pageIndex: cur.pageIndex,
+        textId: cur.textId,
+        item: { ...nextItem },
+        isNew: cur.isNew,
+      });
+      requestAnimationFrame(() => {
+        redrawCommittedLayer();
+      });
+    },
+    [commitDocument, pushPageUndo, redrawCommittedLayer]
+  );
+
+  const handleDeleteEditingText = useCallback(() => {
+    const cur = editingTextRef.current;
+    if (!cur) return;
+    pushPageUndo(cur.pageIndex);
+    const pg = pagesRef.current[cur.pageIndex];
+    if (pg?.texts) {
+      pg.texts = pg.texts.filter((t) => t.id !== cur.textId);
+      if (pg.texts.length === 0) delete pg.texts;
+      invalidatePageCache(pg.id);
+    }
+    editingTextRef.current = null;
+    setEditingText(null);
+    commitDocument();
+    redrawCommittedLayer();
+  }, [commitDocument, invalidatePageCache, pushPageUndo, redrawCommittedLayer]);
+
+  const handleInsertLinePrefixInText = useCallback(
+    (prefix: string) => {
+      const ta = textAreaRef.current;
+      const cur = editingTextRef.current;
+      if (!cur) return;
+      const val = cur.item.text;
+      const pos = ta ? ta.selectionStart ?? val.length : val.length;
+      const lineStart = val.lastIndexOf("\n", Math.max(0, pos - 1)) + 1;
+      const existing = val.slice(lineStart);
+      let nextVal: string;
+      let nextCursor: number;
+      if (existing.startsWith(prefix)) {
+        nextVal = val.slice(0, lineStart) + existing.slice(prefix.length);
+        nextCursor = Math.max(lineStart, pos - prefix.length);
+      } else {
+        nextVal = val.slice(0, lineStart) + prefix + existing;
+        nextCursor = pos + prefix.length;
+      }
+      updateEditingTextItem((prev) => ({ ...prev, text: nextVal }));
+      requestAnimationFrame(() => {
+        if (textAreaRef.current) {
+          textAreaRef.current.focus();
+          textAreaRef.current.setSelectionRange(nextCursor, nextCursor);
+        }
+      });
+    },
+    [updateEditingTextItem]
+  );
+
+  const findTextItemAtPoint = useCallback(
+    (page: SketchPage, x: number, y: number): SketchTextItem | null => {
+      if (!page.texts || page.texts.length === 0) return null;
+      const probeCanvas = baseCanvasRef.current;
+      const probeCtx = probeCanvas?.getContext("2d");
+      for (let i = page.texts.length - 1; i >= 0; i -= 1) {
+        const item = page.texts[i];
+        const h = probeCtx
+          ? estimateSketchTextHeight(probeCtx, item)
+          : Math.max(36, Math.round((item.fontSize ?? 22) * 1.6));
+        const pad = 12;
+        if (
+          x >= item.x - pad &&
+          x <= item.x + item.w + pad &&
+          y >= item.y - pad &&
+          y <= item.y + h + pad
+        ) {
+          return item;
+        }
+      }
+      return null;
+    },
+    []
+  );
+
+  // Track visualViewport keyboard height so the bottom text formatting bar stays above soft keyboard
+  useEffect(() => {
+    const updateInset = () => {
+      const vv = window.visualViewport;
+      if (!vv) {
+        setKeyboardInset(0);
+        return;
+      }
+      setKeyboardInset(Math.max(0, Math.round(window.innerHeight - (vv.offsetTop + vv.height))));
+    };
+    updateInset();
+    window.addEventListener("resize", updateInset, { passive: true });
+    window.visualViewport?.addEventListener("resize", updateInset);
+    window.visualViewport?.addEventListener("scroll", updateInset);
+    return () => {
+      window.removeEventListener("resize", updateInset);
+      window.visualViewport?.removeEventListener("resize", updateInset);
+      window.visualViewport?.removeEventListener("scroll", updateInset);
+    };
+  }, []);
+
+  const switchTool = useCallback(
+    (nextTool: PenToolMode) => {
+      if (editingTextRef.current && nextTool !== "text") {
+        commitEditingText({ keepTool: true });
+      }
+      resetTransientPointerState({ commitActiveStroke: true });
+      canvasTapRef.current = null;
+      if (nextTool === "pen" || nextTool === "hl") {
+        setLastWritingTool(nextTool);
+      }
+      toolRef.current = nextTool;
+      setTool(nextTool);
+      setOpenPopover(null);
+      if (nextTool === "text" && !readOnlyModeRef.current && !editingTextRef.current) {
+        const pageIdx = activePageIndexRef.current;
+        const pg = pagesRef.current[pageIdx];
+        if (pg && (!pg.texts || pg.texts.length === 0)) {
+          const pw = pg.w ?? baseWidth;
+          const fresh: SketchTextItem = {
+            id: makeTextBlockId(),
+            x: 52,
+            y: 64,
+            w: Math.max(260, pw - 104),
+            text: "",
+            fontSize: 22,
+            color: penColor,
+          };
+          openTextBlockForEditing(pageIdx, fresh, true);
+        }
+      }
+    },
+    [baseWidth, commitEditingText, openTextBlockForEditing, penColor, resetTransientPointerState]
+  );
 
   const pushUndoSnapshot = useCallback(() => {
     undoStackRef.current.push({
@@ -1898,6 +2196,8 @@ export function PenNoteEditor({
     }
 
     noteIdRef.current = note.id;
+    editingTextRef.current = null;
+    setEditingText(null);
     const parsed = parsePenNoteContent(note.content);
     pagesRef.current = clonePages(parsed.pages);
     setPagesState(pagesRef.current);
@@ -2380,30 +2680,32 @@ export function PenNoteEditor({
   };
 
   const handleExportPenNote = async (kind: "pdf" | "png" | "md") => {
+    commitEditingText({ keepTool: true });
     setNoteMenuOpen(false);
     setExportModalOpen(false);
     if (exportingKind) return;
     setExportingKind(kind);
     try {
       const cleanName =
-        (titleRef.current.trim() || "Untitled Pen Note")
+        (titleRef.current.trim() || "Untitled Note")
           .replace(/[\\/:*?"<>|]/g, "_")
-          .slice(0, 64) || "pen-note";
+          .slice(0, 64) || "note";
 
       if (kind === "md") {
-        const recognized = ocrTextRef.current.trim();
+        const currentSerialized = buildCurrentSerializedContent();
+        const combinedText = extractPenNotePlainText(currentSerialized).trim();
         const pageCount = pagesRef.current.length;
         const lines = [
-          `# ${titleRef.current.trim() || "Untitled Pen Note"}`,
+          `# ${titleRef.current.trim() || "Untitled Note"}`,
           "",
           `Pages: ${pageCount}`,
         ];
-        if (recognized) {
-          lines.push("", recognized);
+        if (combinedText) {
+          lines.push("", combinedText);
         } else {
           lines.push(
             "",
-            "(Handwritten pen note exported from puggyNote. Run OCR from the Canvas menu to include recognized text.)"
+            "(Note exported from puggyNote. Add typed text or run OCR to include text.)"
           );
         }
         const mdBlob = new Blob([lines.join("\n") + "\n"], {
@@ -2454,12 +2756,14 @@ export function PenNoteEditor({
   };
 
   const handleClearActivePage = () => {
+    commitEditingText({ keepTool: true });
     const idx = activePageIndexRef.current;
     const page = pagesRef.current[idx];
     setOpenPopover(null);
-    if (!page || page.strokes.length === 0) return;
+    if (!page || (page.strokes.length === 0 && (!page.texts || page.texts.length === 0))) return;
     pushPageUndo(idx);
     page.strokes = [];
+    delete page.texts;
     invalidatePageCache(page.id);
     setSelection(null);
     redrawCommittedLayer();
@@ -2526,6 +2830,7 @@ export function PenNoteEditor({
 
   // Multi-page drawer actions
   const scrollToPage = (pageIndex: number) => {
+    commitEditingText({ keepTool: true });
     const { layouts } = computePageLayouts(pagesRef.current);
     const target = layouts[pageIndex];
     if (!target) return;
@@ -2542,6 +2847,7 @@ export function PenNoteEditor({
   };
 
   const handleAddBlankPage = () => {
+    commitEditingText({ keepTool: true });
     pushUndoSnapshot();
     const newPage = createEmptyPenPage(paperBgRef.current, pagesRef.current.length + 1);
     pagesRef.current = [...pagesRef.current, newPage];
@@ -2556,6 +2862,7 @@ export function PenNoteEditor({
   };
 
   const handleDuplicatePage = (index: number) => {
+    commitEditingText({ keepTool: true });
     const src = pagesRef.current[index];
     if (!src) return;
     pushUndoSnapshot();
@@ -2571,6 +2878,7 @@ export function PenNoteEditor({
   };
 
   const handleDeletePage = (index: number) => {
+    commitEditingText({ keepTool: true });
     if (pagesRef.current.length <= 1) return;
     pushUndoSnapshot();
     const removed = pagesRef.current[index];
@@ -3194,6 +3502,35 @@ export function PenNoteEditor({
         handPanPointerRef.current !== null)
     ) {
       resetTransientPointerState({ commitActiveStroke: true });
+    }
+
+    // Text tool: tap existing text block to edit, or tap empty space to type right on the page
+    if (tool === "text" && !isHardwareEraser && !readOnlyMode) {
+      const hit = clientToPagePoint(e.clientX, e.clientY);
+      if (hit) {
+        const pg = pagesRef.current[hit.pageIndex];
+        if (pg) {
+          e.preventDefault();
+          const existing = findTextItemAtPoint(pg, hit.x, hit.y);
+          if (existing) {
+            openTextBlockForEditing(hit.pageIndex, existing, false);
+          } else {
+            const pw = pg.w ?? baseWidth;
+            const startX = hit.x < 96 ? 52 : Math.min(hit.x, pw - 240);
+            const fresh: SketchTextItem = {
+              id: makeTextBlockId(),
+              x: Math.max(24, Math.round(startX)),
+              y: Math.max(24, Math.round(hit.y - 14)),
+              w: Math.max(220, Math.min(pw - Math.max(24, Math.round(startX)) - 48, pw - 104)),
+              text: "",
+              fontSize: 22,
+              color: penColor,
+            };
+            openTextBlockForEditing(hit.pageIndex, fresh, true);
+          }
+          return;
+        }
+      }
     }
 
     // Hand tool pan/drag for mouse and stylus (never draws ink!)
@@ -4696,6 +5033,7 @@ export function PenNoteEditor({
           type="button"
           onClick={(e) => {
             spawnClickRipple(e);
+            commitEditingText({ keepTool: true });
             void flushSave().then(() => onBack());
           }}
           aria-label="Back to workspace"
@@ -5212,6 +5550,24 @@ export function PenNoteEditor({
             className="mt-0.5 h-1 w-4 rounded-full opacity-75"
             style={{ backgroundColor: getBrushColorCss(hlColor) }}
           />
+        </button>
+
+        <button
+          type="button"
+          aria-label="Text tool (type with keyboard)"
+          title="Type text with keyboard"
+          aria-pressed={tool === "text"}
+          onClick={() => {
+            switchTool("text");
+          }}
+          className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-md border font-serif text-[16px] font-bold transition-colors"
+          style={{
+            backgroundColor: tool === "text" ? "var(--surface-selected)" : "transparent",
+            borderColor: tool === "text" ? "var(--accent)" : "transparent",
+            color: tool === "text" ? "var(--accent)" : "var(--text-primary)",
+          }}
+        >
+          T
         </button>
 
         <button
@@ -6396,6 +6752,166 @@ export function PenNoteEditor({
           }}
         />
 
+        {/* Inline Keyboard Text Block Overlay (transparent over ruled/grid paper) */}
+        {editingText && (
+          <div
+            ref={textOverlayWrapRef}
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            className="absolute z-30 rounded-sm border border-dashed"
+            style={{
+              borderColor: "var(--accent)",
+              backgroundColor: "color-mix(in srgb, var(--bg-canvas) 35%, transparent)",
+            }}
+          >
+            <button
+              type="button"
+              aria-label="Move text block"
+              title="Drag to move text"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore
+                }
+                const cur = editingTextRef.current;
+                if (!cur) return;
+                textDragRef.current = {
+                  mode: "move",
+                  startClientX: e.clientX,
+                  startClientY: e.clientY,
+                  origX: cur.item.x,
+                  origY: cur.item.y,
+                  origW: cur.item.w,
+                };
+              }}
+              onPointerMove={(e) => {
+                const drag = textDragRef.current;
+                if (!drag || drag.mode !== "move") return;
+                const { effectiveScale } = getScaleAndPan();
+                const dx = (e.clientX - drag.startClientX) / Math.max(0.25, effectiveScale);
+                const dy = (e.clientY - drag.startClientY) / Math.max(0.25, effectiveScale);
+                const cur = editingTextRef.current;
+                const pg = cur ? pagesRef.current[cur.pageIndex] : null;
+                const pw = pg?.w ?? baseWidth;
+                const ph = pg?.h ?? PEN_NOTE_DEFAULT_HEIGHT;
+                updateEditingTextItem((prev) => ({
+                  ...prev,
+                  x: Math.max(8, Math.min(pw - prev.w - 8, Math.round(drag.origX + dx))),
+                  y: Math.max(8, Math.min(ph - 48, Math.round(drag.origY + dy))),
+                }));
+              }}
+              onPointerUp={(e) => {
+                textDragRef.current = null;
+                try {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                } catch {
+                  // Ignore
+                }
+              }}
+              onPointerCancel={() => {
+                textDragRef.current = null;
+              }}
+              className="absolute -top-6 left-0 flex h-5 cursor-move touch-none items-center rounded-t px-2 text-[10px] font-semibold"
+              style={{
+                backgroundColor: "var(--accent)",
+                color: "var(--accent-fg)",
+              }}
+            >
+              Move
+            </button>
+
+            <textarea
+              ref={textAreaRef}
+              aria-label="Note text editor"
+              data-testid="pen-text-editor-input"
+              value={editingText.item.text}
+              placeholder="Start typing..."
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                updateEditingTextItem((prev) => ({ ...prev, text: nextVal }));
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  commitEditingText({ keepTool: true });
+                }
+              }}
+              className="block w-full resize-none overflow-hidden bg-transparent p-1 outline-none placeholder:opacity-55"
+              style={{
+                fontFamily: '"IBM Plex Sans", system-ui, -apple-system, sans-serif',
+                color: getBrushColorCss(editingText.item.color ?? "ink"),
+                fontWeight: editingText.item.bold ? 700 : 400,
+                fontStyle: editingText.item.italic ? "italic" : "normal",
+                textDecoration: editingText.item.underline ? "underline" : "none",
+                textAlign: editingText.item.align ?? "left",
+                backgroundColor: editingText.item.highlight || "transparent",
+                lineHeight: 1.42,
+              }}
+            />
+
+            <button
+              type="button"
+              aria-label="Resize text width"
+              title="Drag to resize width"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore
+                }
+                const cur = editingTextRef.current;
+                if (!cur) return;
+                textDragRef.current = {
+                  mode: "resize",
+                  startClientX: e.clientX,
+                  startClientY: e.clientY,
+                  origX: cur.item.x,
+                  origY: cur.item.y,
+                  origW: cur.item.w,
+                };
+              }}
+              onPointerMove={(e) => {
+                const drag = textDragRef.current;
+                if (!drag || drag.mode !== "resize") return;
+                const { effectiveScale } = getScaleAndPan();
+                const dx = (e.clientX - drag.startClientX) / Math.max(0.25, effectiveScale);
+                const cur = editingTextRef.current;
+                const pg = cur ? pagesRef.current[cur.pageIndex] : null;
+                const pw = pg?.w ?? baseWidth;
+                updateEditingTextItem((prev) => ({
+                  ...prev,
+                  w: Math.max(140, Math.min(pw - prev.x - 16, Math.round(drag.origW + dx))),
+                }));
+              }}
+              onPointerUp={(e) => {
+                textDragRef.current = null;
+                try {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                } catch {
+                  // Ignore
+                }
+              }}
+              onPointerCancel={() => {
+                textDragRef.current = null;
+              }}
+              className="absolute top-1/2 -right-2 h-8 w-3 -translate-y-1/2 cursor-ew-resize touch-none rounded-full border"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--accent)",
+              }}
+            />
+          </div>
+        )}
+
         {/* Eyedropper Mode Banner */}
         {eyedropperActive && (
           <div
@@ -6737,30 +7253,30 @@ export function PenNoteEditor({
       />
 
       {/* Handwriting OCR Modal */}
-      <PenOcrModal
-        open={ocrModalOpen}
-        loading={ocrLoading}
-        progress={ocrProgress}
-        statusLabel={ocrStatusLabel}
-        initialText={ocrDraft}
-        error={ocrError}
-        onClose={() => setOcrModalOpen(false)}
-        onSaveForSearch={(recognized) => {
-          ocrTextRef.current = recognized;
-          setOcrText(recognized);
-          commitDocument({ ocrText: recognized });
-          showToast("Saved handwriting text to search index");
-        }}
-        onCreateTextNote={
-          onCreateTextNoteFromOcr
-            ? async (recognized) => {
-                const base = (titleRef.current || "Handwritten Note").trim();
-                await onCreateTextNoteFromOcr(`${base} (Text)`, recognized);
-                showToast("Created text note");
-              }
-            : null
-        }
-      />
+        <PenOcrModal
+          open={ocrModalOpen}
+          loading={ocrLoading}
+          progress={ocrProgress}
+          statusLabel={ocrStatusLabel}
+          initialText={ocrDraft}
+          error={ocrError}
+          onClose={() => setOcrModalOpen(false)}
+          onSaveForSearch={(recognized) => {
+            ocrTextRef.current = recognized;
+            setOcrText(recognized);
+            commitDocument({ ocrText: recognized });
+            showToast("Saved handwriting text to search index");
+          }}
+          onCreateTextNote={
+            onCreateTextNoteFromOcr
+              ? async (recognized) => {
+                  const base = (titleRef.current || "Note").trim();
+                  await onCreateTextNoteFromOcr(`${base} (Text)`, recognized);
+                  showToast("Created note from OCR");
+                }
+              : null
+          }
+        />
 
       {/* Visual Note Style Picker Modal */}
       {noteStyleModalOpen && (
@@ -6881,6 +7397,266 @@ export function PenNoteEditor({
         currentNoteId={note.id}
         onClose={() => setFloatingRefOpen(false)}
       />
+
+      {/* Bottom-Docked Keyboard Text Formatting Bar (sits above soft keyboard, never over text) */}
+      {editingText && (
+        <div
+          role="toolbar"
+          aria-label="Text formatting toolbar"
+          data-testid="pen-text-formatting-bar"
+          data-placement="bottom"
+          onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.preventDefault()}
+          className="surface-pop no-scrollbar fixed left-1/2 z-50 flex max-w-[calc(100vw-16px)] -translate-x-1/2 items-center gap-1 overflow-x-auto rounded-xl border px-2 py-1.5 shadow-2xl"
+          style={{
+            bottom: `${keyboardInset + 10}px`,
+            backgroundColor: "var(--bg-elevated)",
+            borderColor: "var(--border-control)",
+          }}
+        >
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              aria-label="Decrease font size"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() =>
+                updateEditingTextItem((prev) => ({
+                  ...prev,
+                  fontSize: Math.max(14, (prev.fontSize ?? 22) - 2),
+                }))
+              }
+              className="flex h-8 w-7 items-center justify-center rounded text-[14px] font-semibold hover:bg-[var(--surface-hover)]"
+            >
+              -
+            </button>
+            <span className="min-w-[24px] text-center text-[11.5px] font-semibold tabular-nums text-[var(--text-primary)]">
+              {editingText.item.fontSize ?? 22}
+            </span>
+            <button
+              type="button"
+              aria-label="Increase font size"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() =>
+                updateEditingTextItem((prev) => ({
+                  ...prev,
+                  fontSize: Math.min(56, (prev.fontSize ?? 22) + 2),
+                }))
+              }
+              className="flex h-8 w-7 items-center justify-center rounded text-[14px] font-semibold hover:bg-[var(--surface-hover)]"
+            >
+              +
+            </button>
+          </div>
+
+          <span
+            aria-hidden="true"
+            className="mx-0.5 h-5 w-px shrink-0"
+            style={{ backgroundColor: "var(--border-subtle)" }}
+          />
+
+          <button
+            type="button"
+            aria-label="Text bold"
+            aria-pressed={Boolean(editingText.item.bold)}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() =>
+              updateEditingTextItem((prev) => ({ ...prev, bold: !prev.bold }))
+            }
+            className="ui-press h-8 min-w-[30px] shrink-0 rounded px-1.5 text-[13px] font-bold hover:bg-[var(--surface-hover)]"
+            style={{
+              backgroundColor: editingText.item.bold
+                ? "var(--surface-selected)"
+                : "transparent",
+              color: editingText.item.bold ? "var(--accent)" : "var(--text-primary)",
+            }}
+          >
+            B
+          </button>
+
+          <button
+            type="button"
+            aria-label="Text italic"
+            aria-pressed={Boolean(editingText.item.italic)}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() =>
+              updateEditingTextItem((prev) => ({ ...prev, italic: !prev.italic }))
+            }
+            className="ui-press h-8 min-w-[30px] shrink-0 rounded px-1.5 font-serif text-[13.5px] italic hover:bg-[var(--surface-hover)]"
+            style={{
+              backgroundColor: editingText.item.italic
+                ? "var(--surface-selected)"
+                : "transparent",
+              color: editingText.item.italic ? "var(--accent)" : "var(--text-primary)",
+            }}
+          >
+            I
+          </button>
+
+          <button
+            type="button"
+            aria-label="Text underline"
+            aria-pressed={Boolean(editingText.item.underline)}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() =>
+              updateEditingTextItem((prev) => ({
+                ...prev,
+                underline: !prev.underline,
+              }))
+            }
+            className="ui-press h-8 min-w-[30px] shrink-0 rounded px-1.5 text-[12.5px] font-semibold underline hover:bg-[var(--surface-hover)]"
+            style={{
+              backgroundColor: editingText.item.underline
+                ? "var(--surface-selected)"
+                : "transparent",
+              color: editingText.item.underline
+                ? "var(--accent)"
+                : "var(--text-primary)",
+            }}
+          >
+            U
+          </button>
+
+          <button
+            type="button"
+            aria-label="Text highlight"
+            aria-pressed={Boolean(editingText.item.highlight)}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() =>
+              updateEditingTextItem((prev) => ({
+                ...prev,
+                highlight: prev.highlight ? undefined : "rgba(250, 204, 21, 0.34)",
+              }))
+            }
+            className="ui-press flex h-8 min-w-[30px] shrink-0 items-center justify-center rounded px-1 hover:bg-[var(--surface-hover)]"
+            style={{
+              backgroundColor: editingText.item.highlight
+                ? "var(--surface-selected)"
+                : "transparent",
+              color: editingText.item.highlight
+                ? "var(--accent)"
+                : "var(--text-primary)",
+            }}
+          >
+            <HighlightGlyph size={14} />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Cycle text alignment"
+            title={`Align: ${editingText.item.align ?? "left"}`}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() =>
+              updateEditingTextItem((prev) => {
+                const next =
+                  prev.align === "center"
+                    ? "right"
+                    : prev.align === "right"
+                      ? "left"
+                      : "center";
+                return { ...prev, align: next === "left" ? undefined : next };
+              })
+            }
+            className="ui-press h-8 shrink-0 rounded border px-1.5 text-[11px] font-semibold uppercase hover:bg-[var(--surface-hover)]"
+            style={{
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-primary)",
+            }}
+          >
+            {(editingText.item.align ?? "left")[0].toUpperCase()}
+          </button>
+
+          <span
+            aria-hidden="true"
+            className="mx-0.5 h-5 w-px shrink-0"
+            style={{ backgroundColor: "var(--border-subtle)" }}
+          />
+
+          <button
+            type="button"
+            aria-label="Toggle bullet prefix"
+            title="Bullet item"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => handleInsertLinePrefixInText("• ")}
+            className="ui-press h-8 min-w-[28px] shrink-0 rounded px-1 text-[13px] font-semibold hover:bg-[var(--surface-hover)]"
+          >
+            •
+          </button>
+          <button
+            type="button"
+            aria-label="Toggle checklist prefix"
+            title="Checklist item"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => handleInsertLinePrefixInText("☐ ")}
+            className="ui-press h-8 min-w-[28px] shrink-0 rounded px-1 text-[13px] hover:bg-[var(--surface-hover)]"
+          >
+            ☐
+          </button>
+
+          <span
+            aria-hidden="true"
+            className="mx-0.5 h-5 w-px shrink-0"
+            style={{ backgroundColor: "var(--border-subtle)" }}
+          />
+
+          <div className="flex shrink-0 items-center gap-1">
+            {penQuickColors.map((qc, idx) => {
+              const active = (editingText.item.color ?? "ink") === qc;
+              return (
+                <button
+                  key={`txt-col-${idx}`}
+                  type="button"
+                  aria-label={`Text color ${idx + 1}`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() =>
+                    updateEditingTextItem((prev) => ({ ...prev, color: qc }))
+                  }
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border"
+                  style={{
+                    borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                    boxShadow: active ? "0 0 0 1.5px var(--accent)" : undefined,
+                  }}
+                >
+                  <span
+                    className="h-4.5 w-4.5 rounded-full border border-black/20"
+                    style={{ backgroundColor: getBrushColorCss(qc) }}
+                  />
+                </button>
+              );
+            })}
+          </div>
+
+          <span
+            aria-hidden="true"
+            className="mx-0.5 h-5 w-px shrink-0"
+            style={{ backgroundColor: "var(--border-subtle)" }}
+          />
+
+          <button
+            type="button"
+            aria-label="Delete text block"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={handleDeleteEditingText}
+            className="ui-press flex h-8 w-8 shrink-0 items-center justify-center rounded hover:bg-[var(--danger-hover-bg)]"
+            style={{ color: "var(--danger)" }}
+          >
+            <TrashGlyph size={14} />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Done editing text"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => commitEditingText({ keepTool: true })}
+            className="ui-press h-8 shrink-0 rounded-md px-2.5 text-[12px] font-semibold"
+            style={{
+              backgroundColor: "var(--accent)",
+              color: "var(--accent-fg)",
+            }}
+          >
+            Done
+          </button>
+        </div>
+      )}
     </div>
   );
 }
