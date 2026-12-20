@@ -35,10 +35,10 @@ interface FocusTimerProps {
   onChangeAmbientVolume?: (vol: number) => void;
 }
 
-const PRESETS: Array<{ label: string; focus: number; brk: number }> = [
-  { label: "25 / 5", focus: 25, brk: 5 },
-  { label: "50 / 10", focus: 50, brk: 10 },
-  { label: "15 / 3", focus: 15, brk: 3 },
+const PRESETS: Array<{ id: string; name: string; focus: number; brk: number }> = [
+  { id: "quick", name: "Quick", focus: 15, brk: 3 },
+  { id: "classic", name: "Classic", focus: 25, brk: 5 },
+  { id: "deep", name: "Deep", focus: 50, brk: 10 },
 ];
 
 const AMBIENT_OPTIONS: Array<{ id: AmbientSoundId; label: string }> = [
@@ -61,54 +61,61 @@ function AmbientModeGlyph({ mode }: { mode: AmbientSoundId }) {
   if (mode === "rain") {
     return (
       <svg
-        width="11"
-        height="11"
-        viewBox="0 0 12 12"
+        width="13"
+        height="13"
+        viewBox="0 0 16 16"
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.4"
+        strokeWidth="1.5"
         strokeLinecap="round"
         strokeLinejoin="round"
         aria-hidden="true"
         className="shrink-0"
       >
-        <path d="M6 1.5C6 1.5 9 5.1 9 7.3a3 3 0 1 1-6 0C3 5.1 6 1.5 6 1.5Z" />
+        <path d="M8 2C8 2 12 6.8 12 9.8a4 4 0 1 1-8 0C4 6.8 8 2 8 2Z" />
       </svg>
     );
   }
   if (mode === "hum") {
     return (
       <svg
-        width="11"
-        height="11"
-        viewBox="0 0 12 12"
+        width="13"
+        height="13"
+        viewBox="0 0 16 16"
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.4"
+        strokeWidth="1.5"
         strokeLinecap="round"
         strokeLinejoin="round"
         aria-hidden="true"
         className="shrink-0"
       >
-        <path d="M2 7.5c1.3-1.4 2.7-1.4 4 0s2.7 1.4 4 0" />
-        <path d="M2 4.5c1.3-1.4 2.7-1.4 4 0s2.7 1.4 4 0" />
+        <circle cx="8" cy="8" r="2.75" />
+        <path d="M8 1.75v1.6" />
+        <path d="M8 12.65v1.6" />
+        <path d="M1.75 8h1.6" />
+        <path d="M12.65 8h1.6" />
+        <path d="m3.58 3.58 1.13 1.13" />
+        <path d="m11.29 11.29 1.13 1.13" />
+        <path d="m12.42 3.58-1.13 1.13" />
+        <path d="m4.71 11.29-1.13 1.13" />
       </svg>
     );
   }
   return (
     <svg
-      width="11"
-      height="11"
-      viewBox="0 0 12 12"
+      width="13"
+      height="13"
+      viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.4"
+      strokeWidth="1.5"
       strokeLinecap="round"
       aria-hidden="true"
       className="shrink-0"
     >
-      <circle cx="6" cy="6" r="4" />
-      <path d="M3.4 8.6 8.6 3.4" />
+      <circle cx="8" cy="8" r="5" />
+      <path d="M4.5 11.5 11.5 4.5" />
     </svg>
   );
 }
@@ -139,6 +146,15 @@ export function FocusTimer({
   const [breakDraft, setBreakDraft] = useState(String(breakMinutes));
   const [resetSpinning, setResetSpinning] = useState(false);
   const [appliedPulse, setAppliedPulse] = useState(false);
+  const [focusTick, setFocusTick] = useState<{ seq: number; dir: 1 | -1 }>({
+    seq: 0,
+    dir: 1,
+  });
+  const [breakTick, setBreakTick] = useState<{ seq: number; dir: 1 | -1 }>({
+    seq: 0,
+    dir: 1,
+  });
+  const [clockPopSeq, setClockPopSeq] = useState(0);
 
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const spinTimeoutRef = useRef<number | null>(null);
@@ -172,6 +188,10 @@ export function FocusTimer({
   );
   const volumePercent = Math.round(ambientVolume * 100);
   const sliderFillPct = Math.round(((ambientVolume - 0.1) / 0.9) * 100);
+  const focusParsed = Number.parseInt(focusDraft, 10);
+  const focusValue = Number.isFinite(focusParsed) ? focusParsed : focusMinutes;
+  const breakParsed = Number.parseInt(breakDraft, 10);
+  const breakValue = Number.isFinite(breakParsed) ? breakParsed : breakMinutes;
 
   function applyDrafts(e: React.FormEvent) {
     e.preventDefault();
@@ -357,6 +377,13 @@ export function FocusTimer({
           <div
             aria-live="off"
             className="font-mono text-[22px] font-semibold leading-none tracking-tight text-[var(--text-primary)] tabular-nums select-none"
+            style={
+              clockPopSeq > 0
+                ? {
+                    animation: `${clockPopSeq % 2 === 0 ? "timer-clock-pop-a" : "timer-clock-pop-b"} 240ms cubic-bezier(0.22, 1, 0.36, 1)`,
+                  }
+                : undefined
+            }
           >
             <span>{clockMinutes}</span>
             <span
@@ -468,99 +495,187 @@ export function FocusTimer({
               className="space-y-2.5 border-t pt-2.5"
               style={{ borderColor: "var(--border-subtle)" }}
             >
-              {/* Segmented preset selector with sliding indicator */}
-              <div
-                className="relative grid grid-cols-3 rounded-md border p-[2px]"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  backgroundColor: "var(--bg-chrome)",
-                }}
-              >
-                {activePresetIndex >= 0 && (
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute top-[2px] bottom-[2px] left-[2px] rounded-[4px] border transition-transform duration-200 ease-out"
-                    style={{
-                      width: "calc((100% - 4px) / 3)",
-                      transform: `translateX(${activePresetIndex * 100}%)`,
-                      backgroundColor: "var(--surface-selected)",
-                      borderColor: "var(--accent)",
-                    }}
-                  />
-                )}
-                {PRESETS.map((preset) => {
-                  const active =
-                    focusMinutes === preset.focus && breakMinutes === preset.brk;
-                  return (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      tabIndex={settingsOpen ? 0 : -1}
-                      aria-pressed={active}
-                      onClick={() => {
-                        onUpdateDurations(preset.focus, preset.brk);
-                        setFocusDraft(String(preset.focus));
-                        setBreakDraft(String(preset.brk));
-                      }}
-                      className="relative z-10 cursor-pointer rounded-[4px] py-1 text-[11px] font-semibold tabular-nums transition-colors"
+              {/* Friendly named study rhythm selector with sliding indicator */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                  <span className="font-medium text-[var(--text-secondary)]">
+                    Study Rhythm
+                  </span>
+                  <span className="text-[10px] text-[var(--text-secondary)]">
+                    Focus &amp; Break
+                  </span>
+                </div>
+                <div
+                  className="relative grid grid-cols-3 rounded-xl border p-[3px]"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-chrome)",
+                  }}
+                >
+                  {activePresetIndex >= 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="timer-segment-thumb pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] rounded-lg border shadow-sm"
                       style={{
-                        color: active ? "var(--accent)" : "var(--text-secondary)",
+                        width: "calc((100% - 6px) / 3)",
+                        transform: `translateX(${activePresetIndex * 100}%)`,
+                        backgroundColor: "var(--surface-selected)",
+                        borderColor: "var(--accent)",
                       }}
-                    >
-                      {preset.label}
-                    </button>
-                  );
-                })}
+                    />
+                  )}
+                  {PRESETS.map((preset) => {
+                    const active =
+                      focusMinutes === preset.focus && breakMinutes === preset.brk;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        tabIndex={settingsOpen ? 0 : -1}
+                        aria-pressed={active}
+                        onClick={(e) => {
+                          spawnClickRipple(e);
+                          onUpdateDurations(preset.focus, preset.brk);
+                          setFocusDraft(String(preset.focus));
+                          setBreakDraft(String(preset.brk));
+                          setClockPopSeq((s) => s + 1);
+                        }}
+                        className="ui-ripple-host relative z-10 flex min-h-[52px] cursor-pointer flex-col items-center justify-center rounded-lg px-1.5 py-1.5 leading-tight transition-colors"
+                        style={{
+                          color: active ? "var(--accent)" : "var(--text-secondary)",
+                        }}
+                      >
+                        <span
+                          className="text-[11.5px] font-semibold"
+                          style={{
+                            color: active ? "var(--accent)" : "var(--text-primary)",
+                          }}
+                        >
+                          {preset.name}
+                        </span>
+                        <span className="mt-0.5 text-[10px] font-medium tabular-nums">
+                          {preset.focus}m focus
+                        </span>
+                        <span className="text-[9.5px] opacity-80 tabular-nums">
+                          {preset.brk}m break
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              {/* Focus & Break custom steppers (no native OS white spinner) */}
-              <div className="grid grid-cols-2 gap-1.5">
+              {/* Focus & Break custom tactile steppers (no native OS spinner) */}
+              <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label
                     htmlFor="focus-timer-focus-minutes"
                     className="block text-[10.5px] font-medium text-[var(--text-secondary)]"
                   >
-                    Focus (min)
+                    Focus minutes
                   </label>
                   <div
-                    className="mt-0.5 flex h-8 items-center overflow-hidden rounded border"
+                    className="mt-1 flex h-11 items-center gap-1 rounded-xl border p-1 transition-colors focus-within:border-[var(--accent)]"
                     style={{
                       borderColor: "var(--border-subtle)",
-                      backgroundColor: "var(--bg-canvas)",
+                      backgroundColor: "var(--bg-chrome)",
                     }}
                   >
                     <button
                       type="button"
                       tabIndex={settingsOpen ? 0 : -1}
+                      disabled={focusValue <= 1}
                       aria-label="Decrease focus minutes"
-                      onClick={() =>
-                        setFocusDraft((d) => stepDraftMinutes(d, -1, focusMinutes))
-                      }
-                      className="flex h-full w-6 shrink-0 cursor-pointer items-center justify-center text-[13px] font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                      onClick={(e) => {
+                        spawnClickRipple(e);
+                        setFocusDraft((d) => stepDraftMinutes(d, -1, focusMinutes));
+                        setFocusTick((t) => ({ seq: t.seq + 1, dir: -1 }));
+                      }}
+                      className="timer-stepper-btn ui-ripple-host flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        backgroundColor: "var(--bg-elevated)",
+                        color: "var(--text-primary)",
+                      }}
                     >
-                      -
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.3"
+                        strokeLinecap="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M5 12h14" />
+                      </svg>
                     </button>
-                    <input
-                      id="focus-timer-focus-minutes"
-                      name="focusMinutes"
-                      type="number"
-                      min={1}
-                      max={120}
-                      tabIndex={settingsOpen ? 0 : -1}
-                      value={focusDraft}
-                      onChange={(e) => setFocusDraft(e.target.value)}
-                      className="timer-num-input h-full w-full min-w-0 bg-transparent text-center text-[12px] font-semibold text-[var(--text-primary)] tabular-nums"
-                    />
+                    <div className="flex min-w-0 flex-1 items-center justify-center gap-0.5 overflow-hidden">
+                      <input
+                        id="focus-timer-focus-minutes"
+                        name="focusMinutes"
+                        type="number"
+                        min={1}
+                        max={120}
+                        tabIndex={settingsOpen ? 0 : -1}
+                        value={focusDraft}
+                        onChange={(e) => setFocusDraft(e.target.value)}
+                        className="timer-num-input h-full bg-transparent text-center text-[13.5px] font-semibold text-[var(--text-primary)] tabular-nums"
+                        style={{
+                          width: `${Math.min(3, Math.max(1, focusDraft.length)) * 0.62 + 0.25}rem`,
+                          ...(focusTick.seq > 0
+                            ? {
+                                animation: `${
+                                  focusTick.dir > 0
+                                    ? focusTick.seq % 2 === 0
+                                      ? "timer-num-tick-up-a"
+                                      : "timer-num-tick-up-b"
+                                    : focusTick.seq % 2 === 0
+                                      ? "timer-num-tick-down-a"
+                                      : "timer-num-tick-down-b"
+                                } 180ms cubic-bezier(0.22, 1, 0.36, 1)`,
+                              }
+                            : undefined),
+                        }}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none select-none text-[11px] font-medium text-[var(--text-secondary)]"
+                      >
+                        m
+                      </span>
+                    </div>
                     <button
                       type="button"
                       tabIndex={settingsOpen ? 0 : -1}
+                      disabled={focusValue >= 120}
                       aria-label="Increase focus minutes"
-                      onClick={() =>
-                        setFocusDraft((d) => stepDraftMinutes(d, 1, focusMinutes))
-                      }
-                      className="flex h-full w-6 shrink-0 cursor-pointer items-center justify-center text-[13px] font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                      onClick={(e) => {
+                        spawnClickRipple(e);
+                        setFocusDraft((d) => stepDraftMinutes(d, 1, focusMinutes));
+                        setFocusTick((t) => ({ seq: t.seq + 1, dir: 1 }));
+                      }}
+                      className="timer-stepper-btn ui-ripple-host flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        backgroundColor: "var(--bg-elevated)",
+                        color: "var(--text-primary)",
+                      }}
                     >
-                      +
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.3"
+                        strokeLinecap="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M12 5v14" />
+                        <path d="M5 12h14" />
+                      </svg>
                     </button>
                   </div>
                 </div>
@@ -570,47 +685,110 @@ export function FocusTimer({
                     htmlFor="focus-timer-break-minutes"
                     className="block text-[10.5px] font-medium text-[var(--text-secondary)]"
                   >
-                    Break (min)
+                    Break minutes
                   </label>
                   <div
-                    className="mt-0.5 flex h-8 items-center overflow-hidden rounded border"
+                    className="mt-1 flex h-11 items-center gap-1 rounded-xl border p-1 transition-colors focus-within:border-[var(--accent)]"
                     style={{
                       borderColor: "var(--border-subtle)",
-                      backgroundColor: "var(--bg-canvas)",
+                      backgroundColor: "var(--bg-chrome)",
                     }}
                   >
                     <button
                       type="button"
                       tabIndex={settingsOpen ? 0 : -1}
+                      disabled={breakValue <= 1}
                       aria-label="Decrease break minutes"
-                      onClick={() =>
-                        setBreakDraft((d) => stepDraftMinutes(d, -1, breakMinutes))
-                      }
-                      className="flex h-full w-6 shrink-0 cursor-pointer items-center justify-center text-[13px] font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                      onClick={(e) => {
+                        spawnClickRipple(e);
+                        setBreakDraft((d) => stepDraftMinutes(d, -1, breakMinutes));
+                        setBreakTick((t) => ({ seq: t.seq + 1, dir: -1 }));
+                      }}
+                      className="timer-stepper-btn ui-ripple-host flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        backgroundColor: "var(--bg-elevated)",
+                        color: "var(--text-primary)",
+                      }}
                     >
-                      -
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.3"
+                        strokeLinecap="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M5 12h14" />
+                      </svg>
                     </button>
-                    <input
-                      id="focus-timer-break-minutes"
-                      name="breakMinutes"
-                      type="number"
-                      min={1}
-                      max={120}
-                      tabIndex={settingsOpen ? 0 : -1}
-                      value={breakDraft}
-                      onChange={(e) => setBreakDraft(e.target.value)}
-                      className="timer-num-input h-full w-full min-w-0 bg-transparent text-center text-[12px] font-semibold text-[var(--text-primary)] tabular-nums"
-                    />
+                    <div className="flex min-w-0 flex-1 items-center justify-center gap-0.5 overflow-hidden">
+                      <input
+                        id="focus-timer-break-minutes"
+                        name="breakMinutes"
+                        type="number"
+                        min={1}
+                        max={120}
+                        tabIndex={settingsOpen ? 0 : -1}
+                        value={breakDraft}
+                        onChange={(e) => setBreakDraft(e.target.value)}
+                        className="timer-num-input h-full bg-transparent text-center text-[13.5px] font-semibold text-[var(--text-primary)] tabular-nums"
+                        style={{
+                          width: `${Math.min(3, Math.max(1, breakDraft.length)) * 0.62 + 0.25}rem`,
+                          ...(breakTick.seq > 0
+                            ? {
+                                animation: `${
+                                  breakTick.dir > 0
+                                    ? breakTick.seq % 2 === 0
+                                      ? "timer-num-tick-up-a"
+                                      : "timer-num-tick-up-b"
+                                    : breakTick.seq % 2 === 0
+                                      ? "timer-num-tick-down-a"
+                                      : "timer-num-tick-down-b"
+                                } 180ms cubic-bezier(0.22, 1, 0.36, 1)`,
+                              }
+                            : undefined),
+                        }}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none select-none text-[11px] font-medium text-[var(--text-secondary)]"
+                      >
+                        m
+                      </span>
+                    </div>
                     <button
                       type="button"
                       tabIndex={settingsOpen ? 0 : -1}
+                      disabled={breakValue >= 120}
                       aria-label="Increase break minutes"
-                      onClick={() =>
-                        setBreakDraft((d) => stepDraftMinutes(d, 1, breakMinutes))
-                      }
-                      className="flex h-full w-6 shrink-0 cursor-pointer items-center justify-center text-[13px] font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                      onClick={(e) => {
+                        spawnClickRipple(e);
+                        setBreakDraft((d) => stepDraftMinutes(d, 1, breakMinutes));
+                        setBreakTick((t) => ({ seq: t.seq + 1, dir: 1 }));
+                      }}
+                      className="timer-stepper-btn ui-ripple-host flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        backgroundColor: "var(--bg-elevated)",
+                        color: "var(--text-primary)",
+                      }}
                     >
-                      +
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.3"
+                        strokeLinecap="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M12 5v14" />
+                        <path d="M5 12h14" />
+                      </svg>
                     </button>
                   </div>
                 </div>
@@ -628,7 +806,7 @@ export function FocusTimer({
                     </span>
                   </div>
                   <div
-                    className="relative grid grid-cols-3 rounded-md border p-[2px]"
+                    className="relative grid grid-cols-3 rounded-xl border p-[3px]"
                     style={{
                       borderColor: "var(--border-subtle)",
                       backgroundColor: "var(--bg-chrome)",
@@ -636,9 +814,9 @@ export function FocusTimer({
                   >
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute top-[2px] bottom-[2px] left-[2px] rounded-[4px] border transition-transform duration-200 ease-out"
+                      className="timer-segment-thumb pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] rounded-lg border shadow-sm"
                       style={{
-                        width: "calc((100% - 4px) / 3)",
+                        width: "calc((100% - 6px) / 3)",
                         transform: `translateX(${activeAmbientIndex * 100}%)`,
                         backgroundColor: "var(--surface-selected)",
                         borderColor: "var(--accent)",
@@ -652,8 +830,11 @@ export function FocusTimer({
                           type="button"
                           tabIndex={settingsOpen ? 0 : -1}
                           aria-pressed={active}
-                          onClick={() => onChangeAmbientSound(opt.id)}
-                          className="relative z-10 flex cursor-pointer items-center justify-center gap-1 rounded-[4px] py-1 text-[10.5px] font-semibold transition-colors"
+                          onClick={(e) => {
+                            spawnClickRipple(e);
+                            onChangeAmbientSound(opt.id);
+                          }}
+                          className="ui-ripple-host relative z-10 flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1 text-[11px] font-semibold transition-colors"
                           style={{
                             color: active ? "var(--accent)" : "var(--text-secondary)",
                           }}

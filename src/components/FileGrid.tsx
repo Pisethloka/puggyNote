@@ -12,6 +12,8 @@ import type { DragPayload } from "@/components/Sidebar";
 import { resolveNoteCoverUrl } from "@/lib/note-covers";
 import {
   SKETCH_COLORS,
+  type PenNoteSvgPreview,
+  type SketchColorValue,
   extractPenNoteSvgPreview,
   isHexColor,
   isPenNoteContent,
@@ -68,6 +70,264 @@ interface FileGridProps {
   onCreateNote: () => void;
   onCreateFolder: () => void;
   onClearSearch: () => void;
+}
+
+function resolvePreviewStrokeColor(color: SketchColorValue): string {
+  if (isHexColor(color)) return color;
+  const meta = SKETCH_COLORS.find((c) => c.id === color) ?? SKETCH_COLORS[0];
+  return `var(${meta.cssVar})`;
+}
+
+function wrapPreviewTextLines(
+  text: string,
+  width: number,
+  fontSize: number
+): string[] {
+  const maxChars = Math.max(8, Math.floor(width / (fontSize * 0.56)));
+  const out: string[] = [];
+  for (const rawLine of text.split(/\r?\n/)) {
+    if (out.length >= 8) break;
+    const trimmed = rawLine.trimEnd();
+    if (!trimmed) {
+      out.push("");
+      continue;
+    }
+    const words = trimmed.split(/\s+/);
+    let current = "";
+    for (const word of words) {
+      const next = current ? `${current} ${word}` : word;
+      if (next.length > maxChars && current) {
+        out.push(current);
+        if (out.length >= 8) break;
+        current = word.slice(0, maxChars);
+      } else {
+        current = next;
+      }
+    }
+    if (out.length < 8 && current) {
+      out.push(current);
+    }
+  }
+  return out;
+}
+
+function PenPagePreviewSvg({ preview }: { preview: PenNoteSvgPreview }) {
+  const { width, height, bg } = preview;
+  const backImages = preview.images.filter((im) => im.layer !== "front");
+  const frontImages = preview.images.filter((im) => im.layer === "front");
+
+  const renderTemplate = () => {
+    if (preview.pdfBgAttId || bg === "plain") return null;
+
+    if (bg === "ruled" || bg === "ruled-narrow") {
+      const stepY = bg === "ruled-narrow" ? 24 : 36;
+      const startY = bg === "ruled-narrow" ? 36 : 44;
+      const strokeWidth = bg === "ruled-narrow" ? 2.0 : 2.4;
+      const lines: number[] = [];
+      for (let y = startY; y < height; y += stepY) {
+        lines.push(y);
+      }
+      return (
+        <g>
+          <g
+            stroke="var(--border-control)"
+            strokeOpacity="0.30"
+            strokeWidth={strokeWidth}
+          >
+            {lines.map((y) => (
+              <line key={y} x1="0" y1={y} x2={width} y2={y} />
+            ))}
+          </g>
+          <line
+            x1="74.5"
+            y1="0"
+            x2="74.5"
+            y2={height}
+            stroke="var(--accent)"
+            strokeOpacity="0.34"
+            strokeWidth="2.8"
+          />
+        </g>
+      );
+    }
+
+    if (bg === "grid" || bg === "grid-small") {
+      const step = bg === "grid-small" ? 20 : 32;
+      const strokeWidth = bg === "grid-small" ? 1.8 : 2.0;
+      const xs: number[] = [];
+      const ys: number[] = [];
+      for (let x = step; x < width; x += step) xs.push(x);
+      for (let y = step; y < height; y += step) ys.push(y);
+      return (
+        <g
+          stroke="var(--border-control)"
+          strokeOpacity="0.28"
+          strokeWidth={strokeWidth}
+        >
+          {xs.map((x) => (
+            <line key={`x-${x}`} x1={x} y1="0" x2={x} y2={height} />
+          ))}
+          {ys.map((y) => (
+            <line key={`y-${y}`} x1="0" y1={y} x2={width} y2={y} />
+          ))}
+        </g>
+      );
+    }
+
+    if (bg === "cornell") {
+      const headerY = 112;
+      const footerY = Math.max(headerY + 240, height - 168);
+      const cueX = Math.min(230, Math.round(width * 0.24));
+      const lines: number[] = [];
+      for (let y = headerY + 36; y < footerY; y += 36) lines.push(y);
+      return (
+        <g>
+          <g stroke="var(--border-control)" strokeOpacity="0.28" strokeWidth="2.0">
+            {lines.map((y) => (
+              <line key={y} x1={cueX} y1={y} x2={width} y2={y} />
+            ))}
+          </g>
+          <g stroke="var(--accent)" strokeOpacity="0.45" strokeWidth="3.2">
+            <line x1="0" y1={headerY} x2={width} y2={headerY} />
+            <line x1={cueX} y1={headerY} x2={cueX} y2={footerY} />
+            <line x1="0" y1={footerY} x2={width} y2={footerY} />
+          </g>
+        </g>
+      );
+    }
+
+    if (bg === "music") {
+      const staffMarginX = 36;
+      const lineGap = 11;
+      const staffGap = 64;
+      const staffHeight = lineGap * 4;
+      const staves: number[] = [];
+      let y = 64;
+      while (y + staffHeight < height - 48) {
+        staves.push(y);
+        y += staffHeight + staffGap;
+      }
+      return (
+        <g stroke="var(--border-control)" strokeOpacity="0.38" strokeWidth="2.4">
+          {staves.map((topY) => (
+            <g key={topY}>
+              {[0, 1, 2, 3, 4].map((idx) => {
+                const ly = topY + idx * lineGap;
+                return (
+                  <line
+                    key={idx}
+                    x1={staffMarginX}
+                    y1={ly}
+                    x2={width - staffMarginX}
+                    y2={ly}
+                  />
+                );
+              })}
+              <line
+                x1={staffMarginX}
+                y1={topY}
+                x2={staffMarginX}
+                y2={topY + staffHeight}
+              />
+              <line
+                x1={width - staffMarginX}
+                y1={topY}
+                x2={width - staffMarginX}
+                y2={topY + staffHeight}
+              />
+            </g>
+          ))}
+        </g>
+      );
+    }
+
+    return null;
+  };
+
+  const renderImages = (items: PenNoteSvgPreview["images"]) =>
+    items.map((im, idx) => {
+      const cx = im.x + im.w / 2;
+      const cy = im.y + im.h / 2;
+      const transform = im.r ? `rotate(${im.r} ${cx} ${cy})` : undefined;
+      return (
+        <image
+          key={`${im.attId}-${idx}`}
+          href={`/api/attachments/${im.attId}`}
+          x={im.x}
+          y={im.y}
+          width={im.w}
+          height={im.h}
+          preserveAspectRatio="xMidYMid meet"
+          transform={transform}
+        />
+      );
+    });
+
+  return (
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      preserveAspectRatio="xMidYMid meet"
+      aria-hidden="true"
+      className="block h-full w-full"
+    >
+      {preview.pdfBgAttId && (
+        <image
+          href={`/api/attachments/${preview.pdfBgAttId}`}
+          x="0"
+          y="0"
+          width={width}
+          height={height}
+          preserveAspectRatio="xMidYMid meet"
+        />
+      )}
+      {renderTemplate()}
+      {renderImages(backImages)}
+      {preview.paths.map((p, idx) => (
+        <path
+          key={idx}
+          d={p.d}
+          fill="none"
+          stroke={resolvePreviewStrokeColor(p.color)}
+          strokeWidth={Math.max(6.5, p.width * 1.75)}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          opacity={p.isHighlighter ? 0.35 : 0.94}
+        />
+      ))}
+      {renderImages(frontImages)}
+      {preview.texts.map((tx, idx) => {
+        const fontSize = Math.max(22, tx.fontSize);
+        const lineHeight = fontSize * 1.3;
+        const lines = wrapPreviewTextLines(tx.text, tx.w, fontSize);
+        const anchor =
+          tx.align === "center" ? "middle" : tx.align === "right" ? "end" : "start";
+        const textX =
+          tx.align === "center"
+            ? tx.x + tx.w / 2
+            : tx.align === "right"
+              ? tx.x + tx.w
+              : tx.x;
+        return (
+          <text
+            key={idx}
+            x={textX}
+            y={tx.y + fontSize}
+            fill={resolvePreviewStrokeColor(tx.color)}
+            fontSize={fontSize}
+            fontWeight={tx.bold ? 700 : 400}
+            fontStyle={tx.italic ? "italic" : "normal"}
+            textAnchor={anchor}
+          >
+            {lines.map((line, li) => (
+              <tspan key={li} x={textX} dy={li === 0 ? 0 : lineHeight}>
+                {line || " "}
+              </tspan>
+            ))}
+          </text>
+        );
+      })}
+    </svg>
+  );
 }
 
 function formatShortDate(iso: string): string {
@@ -1044,6 +1304,20 @@ function FileGridInner({
               const summary =
                 showLockShield || isPen ? null : getCachedNotePreview(note);
               const hasBookCover = Boolean(!showLockShield && isPen && penPreview && coverUrl);
+              const isFullPagePenCard = Boolean(
+                isPen && penPreview && !hasBookCover && !showLockShield
+              );
+              const isShelfVisualCard = hasBookCover || isFullPagePenCard;
+              const pageRatio = penPreview
+                ? Math.max(0.55, Math.min(1.6, penPreview.width / Math.max(1, penPreview.height)))
+                : 960 / 1358;
+              const isBlankPenPage = Boolean(
+                penPreview &&
+                  penPreview.paths.length === 0 &&
+                  penPreview.texts.length === 0 &&
+                  penPreview.images.length === 0 &&
+                  !penPreview.pdfBgAttId
+              );
 
               return (
                 <div key={note.id} className="relative">
@@ -1107,7 +1381,7 @@ function FileGridInner({
                       onContextMenuNote(note, e.clientX, e.clientY);
                     }}
                     className={
-                      hasBookCover
+                      isShelfVisualCard
                         ? `ui-ripple-host group relative flex h-full w-full flex-col items-center justify-start bg-transparent p-0 text-center select-none ${
                             isDraggingSelf ? "opacity-45" : ""
                           }`
@@ -1116,7 +1390,7 @@ function FileGridInner({
                           }`
                     }
                     style={
-                      hasBookCover
+                      isShelfVisualCard
                         ? undefined
                         : {
                             backgroundColor: isSelected
@@ -1237,6 +1511,125 @@ function FileGridInner({
                           </div>
                         </div>
                       </>
+                    ) : isFullPagePenCard && penPreview ? (
+                      <>
+                        <div className="flex h-[156px] w-full items-center justify-center sm:h-[168px]">
+                          <div
+                            className={`relative transition-transform duration-150 group-hover:-translate-y-0.5 ${
+                              pageRatio <= 1 ? "h-full max-w-full" : "max-h-full w-full"
+                            }`}
+                            style={{ aspectRatio: String(pageRatio) }}
+                          >
+                            {penPreview.pageCount > 1 && (
+                              <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-0 translate-x-[3px] translate-y-[3px] rounded-[6px] border"
+                                style={{
+                                  borderColor: "var(--border-subtle)",
+                                  backgroundColor: "var(--bg-elevated)",
+                                }}
+                              />
+                            )}
+                            <div
+                              className="relative h-full w-full overflow-hidden rounded-[6px] border"
+                              style={{
+                                borderColor: isSelected
+                                  ? "var(--accent)"
+                                  : "var(--border-subtle)",
+                                backgroundColor: penPreview.pdfBgAttId
+                                  ? "#ffffff"
+                                  : "var(--pen-paper)",
+                                boxShadow: isSelected
+                                  ? "0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--accent), 0 8px 18px -6px rgba(0,0,0,0.28)"
+                                  : "0 8px 18px -8px rgba(0,0,0,0.24), 0 2px 5px rgba(0,0,0,0.12)",
+                              }}
+                            >
+                              <PenPagePreviewSvg preview={penPreview} />
+                              {isBlankPenPage && (
+                                <span className="pointer-events-none absolute inset-0 flex items-center justify-center gap-1 text-[10.5px] font-medium text-[var(--text-secondary)]">
+                                  <StylusPenGlyph size={11} className="text-[var(--accent)]" />
+                                  <span>Blank note</span>
+                                </span>
+                              )}
+                              {(penPreview.pageCount > 1 || penPreview.audioCount > 0) && (
+                                <div className="pointer-events-none absolute right-1.5 bottom-1.5 flex items-center gap-1">
+                                  {penPreview.audioCount > 0 && (
+                                    <span
+                                      className="inline-flex h-4 items-center gap-0.5 rounded px-1 text-[9.5px] font-semibold"
+                                      style={{
+                                        backgroundColor:
+                                          "color-mix(in srgb, var(--bg-elevated) 88%, transparent)",
+                                        color: "var(--accent)",
+                                      }}
+                                    >
+                                      <MicGlyph size={9} />
+                                    </span>
+                                  )}
+                                  {penPreview.pageCount > 1 && (
+                                    <span
+                                      className="rounded px-1.5 text-[9.5px] font-semibold tabular-nums"
+                                      style={{
+                                        backgroundColor:
+                                          "color-mix(in srgb, var(--bg-elevated) 88%, transparent)",
+                                        color: "var(--text-primary)",
+                                      }}
+                                    >
+                                      {penPreview.pageCount}p
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                              {multiSelectActive && isSelected && (
+                                <span
+                                  aria-hidden="true"
+                                  className="absolute top-1.5 right-1.5 flex h-4 w-4 items-center justify-center rounded-full"
+                                  style={{
+                                    backgroundColor: "var(--accent)",
+                                    color: "var(--accent-fg)",
+                                  }}
+                                >
+                                  <CheckGlyph size={10} />
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="mt-2 w-full px-7 text-center">
+                          <span className="line-clamp-2 break-words text-[13.5px] font-semibold leading-[1.3] text-[var(--text-primary)]">
+                            {note.title}
+                          </span>
+                          <div className="mt-0.5 flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+                            <span className="tabular-nums">
+                              {formatShortDate(note.deletedAt ?? note.updatedAt)}
+                            </span>
+                            {isLocked && isUnlocked && (
+                              <UnlockGlyph size={11} className="text-[var(--accent)]" />
+                            )}
+                            {note.isPinned && (
+                              <PinGlyph size={11} filled className="text-[var(--accent)]" />
+                            )}
+                            {note.isFavorite && (
+                              <StarGlyph size={11} filled className="text-[var(--accent)]" />
+                            )}
+                            <span className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-[var(--accent)]">
+                              <StylusPenGlyph size={11} />
+                              <span>Pen</span>
+                            </span>
+                            {note.attachmentCount > 0 && (
+                              <span className="inline-flex items-center gap-0.5 tabular-nums">
+                                <PaperclipGlyph size={11} />
+                                <span>{note.attachmentCount}</span>
+                              </span>
+                            )}
+                            {note.tags.length > 0 && (
+                              <span className="max-w-[78px] truncate text-[10.5px] font-medium text-[var(--accent)]">
+                                #{note.tags[0]}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </>
                     ) : (
                       <>
                         <div className="min-w-0 space-y-1.5">
@@ -1250,104 +1643,6 @@ function FileGridInner({
                             <div className="flex items-center gap-1.5 pt-2 text-[12px] font-medium text-[var(--text-secondary)]">
                               <LockGlyph size={13} className="shrink-0 text-[var(--accent)]" />
                               <span>Locked note</span>
-                            </div>
-                          ) : isPen && penPreview ? (
-                            <div
-                              className="relative mt-1 h-[68px] w-full overflow-hidden rounded border"
-                              style={{
-                                borderColor: "var(--border-subtle)",
-                                backgroundColor: penPreview.pdfBgAttId ? "#ffffff" : "var(--bg-canvas)",
-                                backgroundImage:
-                                  !penPreview.pdfBgAttId &&
-                                  (penPreview.bg === "ruled" || penPreview.bg === "ruled-narrow")
-                                    ? penPreview.bg === "ruled-narrow"
-                                      ? "repeating-linear-gradient(to bottom, transparent 0 9px, color-mix(in srgb, var(--border-subtle) 55%, transparent) 9px 10px)"
-                                      : "repeating-linear-gradient(to bottom, transparent 0 13px, color-mix(in srgb, var(--border-subtle) 55%, transparent) 13px 14px)"
-                                    : !penPreview.pdfBgAttId &&
-                                        (penPreview.bg === "grid" || penPreview.bg === "grid-small")
-                                      ? "linear-gradient(to right, color-mix(in srgb, var(--border-subtle) 45%, transparent) 1px, transparent 1px), linear-gradient(to bottom, color-mix(in srgb, var(--border-subtle) 45%, transparent) 1px, transparent 1px)"
-                                      : undefined,
-                                backgroundSize:
-                                  !penPreview.pdfBgAttId && penPreview.bg === "grid"
-                                    ? "14px 14px"
-                                    : !penPreview.pdfBgAttId && penPreview.bg === "grid-small"
-                                      ? "9px 9px"
-                                      : undefined,
-                              }}
-                            >
-                              {penPreview.pdfBgAttId && (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img
-                                  src={`/api/attachments/${penPreview.pdfBgAttId}`}
-                                  alt=""
-                                  className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-90"
-                                />
-                              )}
-                              {penPreview.paths.length > 0 ? (
-                                <svg
-                                  viewBox={`0 0 ${penPreview.width} ${penPreview.height}`}
-                                  preserveAspectRatio="xMidYMin meet"
-                                  aria-hidden="true"
-                                  className="relative h-full w-full"
-                                >
-                                  {penPreview.paths.map((p, idx) => {
-                                    const colorMeta =
-                                      SKETCH_COLORS.find((c) => c.id === p.color) ??
-                                      SKETCH_COLORS[0];
-                                    const strokeVal = isHexColor(p.color)
-                                      ? p.color
-                                      : `var(${colorMeta.cssVar})`;
-                                    return (
-                                      <path
-                                        key={idx}
-                                        d={p.d}
-                                        fill="none"
-                                        stroke={strokeVal}
-                                        strokeWidth={Math.max(5, p.width * 1.4)}
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
-                                        opacity={p.isHighlighter ? 0.35 : 0.92}
-                                      />
-                                    );
-                                  })}
-                                </svg>
-                              ) : penPreview.textPreview ? (
-                                <p className="line-clamp-3 break-words p-2 text-[11.5px] leading-[1.4] text-[var(--text-secondary)]">
-                                  {penPreview.textPreview}
-                                </p>
-                              ) : !penPreview.pdfBgAttId ? (
-                                <span className="flex h-full items-center justify-center gap-1.5 text-[11.5px] font-medium text-[var(--text-secondary)]">
-                                  <StylusPenGlyph size={12} className="text-[var(--accent)]" />
-                                  <span>Blank note</span>
-                                </span>
-                              ) : null}
-
-                              {(penPreview.pageCount > 1 || penPreview.audioCount > 0) && (
-                                <div className="pointer-events-none absolute right-1 bottom-1 flex items-center gap-1">
-                                  {penPreview.audioCount > 0 && (
-                                    <span
-                                      className="inline-flex h-4 items-center gap-0.5 rounded px-1 text-[9.5px] font-semibold"
-                                      style={{
-                                        backgroundColor: "color-mix(in srgb, var(--bg-elevated) 88%, transparent)",
-                                        color: "var(--accent)",
-                                      }}
-                                    >
-                                      <MicGlyph size={9} />
-                                    </span>
-                                  )}
-                                  {penPreview.pageCount > 1 && (
-                                    <span
-                                      className="rounded px-1 text-[9.5px] font-semibold tabular-nums"
-                                      style={{
-                                        backgroundColor: "color-mix(in srgb, var(--bg-elevated) 88%, transparent)",
-                                        color: "var(--text-primary)",
-                                      }}
-                                    >
-                                      {penPreview.pageCount}p
-                                    </span>
-                                  )}
-                                </div>
-                              )}
                             </div>
                           ) : summary && summary.preview ? (
                             <p className="line-clamp-3 break-words text-[12px] leading-[1.45] text-[var(--text-secondary)]">
@@ -1431,7 +1726,7 @@ function FileGridInner({
                       onContextMenuNote(note, r.right, r.bottom);
                     }}
                     className={
-                      hasBookCover
+                      isShelfVisualCard
                         ? "absolute -right-1 -bottom-1 z-10 flex h-11 w-11 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                         : "absolute top-0.5 right-0.5 z-10 flex h-11 w-11 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                     }

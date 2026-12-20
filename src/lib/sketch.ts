@@ -743,10 +743,7 @@ export function extractPenNoteMeta(content: string): {
   };
 }
 
-export function extractPenNoteSvgPreview(
-  content: string,
-  maxStrokes = 56
-): {
+export interface PenNoteSvgPreview {
   width: number;
   height: number;
   bg: SketchPaperBg;
@@ -761,20 +758,40 @@ export function extractPenNoteSvgPreview(
     width: number;
     isHighlighter: boolean;
   }>;
-} | null {
+  images: Array<{
+    attId: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    r?: number;
+    layer?: "back" | "front";
+  }>;
+  texts: Array<{
+    x: number;
+    y: number;
+    w: number;
+    text: string;
+    fontSize: number;
+    color: SketchColorValue;
+    bold?: boolean;
+    italic?: boolean;
+    align?: "left" | "center" | "right";
+  }>;
+}
+
+export function extractPenNoteSvgPreview(
+  content: string,
+  maxStrokes = 120
+): PenNoteSvgPreview | null {
   if (!isPenNoteContent(content)) return null;
   const doc = parsePenNoteContent(content);
   const firstPage = doc.pages[0];
   const width = firstPage?.w ?? doc.w ?? PEN_NOTE_DEFAULT_WIDTH;
   const pageH = firstPage?.h ?? doc.h;
-  const previewHeight = Math.max(540, Math.min(pageH, 760));
+  const previewHeight = Math.max(400, pageH);
   const strokes = firstPage?.strokes ?? [];
-  const paths: Array<{
-    d: string;
-    color: SketchColorValue;
-    width: number;
-    isHighlighter: boolean;
-  }> = [];
+  const paths: PenNoteSvgPreview["paths"] = [];
 
   for (const stroke of strokes.slice(0, maxStrokes)) {
     const pts = stroke.p;
@@ -801,6 +818,33 @@ export function extractPenNoteSvgPreview(
     });
   }
 
+  const images: PenNoteSvgPreview["images"] = (firstPage?.images ?? [])
+    .slice(0, 6)
+    .map((im) => ({
+      attId: im.attId,
+      x: im.x,
+      y: im.y,
+      w: im.w,
+      h: im.h,
+      ...(im.r ? { r: im.r } : {}),
+      ...(im.layer ? { layer: im.layer } : {}),
+    }));
+
+  const texts: PenNoteSvgPreview["texts"] = (firstPage?.texts ?? [])
+    .filter((tx) => tx.text.trim().length > 0)
+    .slice(0, 16)
+    .map((tx) => ({
+      x: tx.x,
+      y: tx.y,
+      w: tx.w,
+      text: tx.text,
+      fontSize: tx.fontSize ?? 22,
+      color: tx.color ?? "ink",
+      ...(tx.bold ? { bold: true } : {}),
+      ...(tx.italic ? { italic: true } : {}),
+      ...(tx.align ? { align: tx.align } : {}),
+    }));
+
   const typedParts: string[] = [];
   for (const pg of doc.pages) {
     if (!pg.texts) continue;
@@ -824,6 +868,8 @@ export function extractPenNoteSvgPreview(
     audioCount: doc.audio?.length ?? 0,
     ...(textPreview ? { textPreview } : {}),
     paths,
+    images,
+    texts,
   };
 }
 

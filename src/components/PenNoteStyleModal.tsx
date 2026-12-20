@@ -32,39 +32,59 @@ function PaperPreviewGraphic({ bg }: { bg: SketchPaperBg }) {
       preserveAspectRatio="none"
       aria-hidden="true"
     >
-      <rect width="120" height="156" fill="var(--bg-canvas)" />
+      <rect width="120" height="156" fill="var(--pen-paper)" />
       {bg === "ruled" && (
-        <g stroke="var(--text-muted)" strokeWidth="1" strokeOpacity="0.42">
-          {Array.from({ length: 10 }, (_, i) => {
-            const y = 18 + i * 13;
-            return <line key={y} x1="0" y1={y} x2="120" y2={y} />;
-          })}
-          <line x1="22" y1="0" x2="22" y2="156" stroke="var(--accent)" strokeOpacity="0.45" />
+        <g>
+          <g stroke="var(--text-secondary)" strokeWidth="1.05" strokeOpacity="0.52">
+            {Array.from({ length: 10 }, (_, i) => {
+              const y = 20 + i * 13;
+              return <line key={y} x1="0" y1={y} x2="120" y2={y} />;
+            })}
+          </g>
+          <line
+            x1="22"
+            y1="0"
+            x2="22"
+            y2="156"
+            stroke="var(--accent)"
+            strokeWidth="1.2"
+            strokeOpacity="0.65"
+          />
         </g>
       )}
       {bg === "ruled-narrow" && (
-        <g stroke="var(--text-muted)" strokeWidth="0.9" strokeOpacity="0.42">
-          {Array.from({ length: 15 }, (_, i) => {
-            const y = 14 + i * 9;
-            return <line key={y} x1="0" y1={y} x2="120" y2={y} />;
-          })}
-          <line x1="22" y1="0" x2="22" y2="156" stroke="var(--accent)" strokeOpacity="0.45" />
+        <g>
+          <g stroke="var(--text-secondary)" strokeWidth="0.95" strokeOpacity="0.52">
+            {Array.from({ length: 16 }, (_, i) => {
+              const y = 14 + i * 8.5;
+              return <line key={y} x1="0" y1={y} x2="120" y2={y} />;
+            })}
+          </g>
+          <line
+            x1="22"
+            y1="0"
+            x2="22"
+            y2="156"
+            stroke="var(--accent)"
+            strokeWidth="1.2"
+            strokeOpacity="0.65"
+          />
         </g>
       )}
       {bg === "grid" && (
-        <g stroke="var(--text-muted)" strokeWidth="0.9" strokeOpacity="0.38">
-          {Array.from({ length: 8 }, (_, i) => {
-            const x = (i + 1) * 14;
+        <g stroke="var(--text-secondary)" strokeWidth="1" strokeOpacity="0.48">
+          {Array.from({ length: 7 }, (_, i) => {
+            const x = (i + 1) * 15;
             return <line key={`x-${x}`} x1={x} y1="0" x2={x} y2="156" />;
           })}
-          {Array.from({ length: 10 }, (_, i) => {
-            const y = (i + 1) * 14;
+          {Array.from({ length: 9 }, (_, i) => {
+            const y = (i + 1) * 15;
             return <line key={`y-${y}`} x1="0" y1={y} x2="120" y2={y} />;
           })}
         </g>
       )}
       {bg === "grid-small" && (
-        <g stroke="var(--text-muted)" strokeWidth="0.8" strokeOpacity="0.36">
+        <g stroke="var(--text-secondary)" strokeWidth="0.85" strokeOpacity="0.46">
           {Array.from({ length: 12 }, (_, i) => {
             const x = (i + 1) * 9.5;
             return <line key={`x-${x}`} x1={x} y1="0" x2={x} y2="156" />;
@@ -77,27 +97,36 @@ function PaperPreviewGraphic({ bg }: { bg: SketchPaperBg }) {
       )}
       {bg === "cornell" && (
         <g>
-          <g stroke="var(--text-muted)" strokeWidth="0.9" strokeOpacity="0.36">
+          <g stroke="var(--text-secondary)" strokeWidth="0.95" strokeOpacity="0.48">
             {Array.from({ length: 8 }, (_, i) => {
-              const y = 32 + i * 11;
-              return <line key={y} x1="34" y1={y} x2="120" y2={y} />;
+              const y = 35 + i * 11;
+              return <line key={y} x1="36" y1={y} x2="120" y2={y} />;
             })}
+            <line x1="0" y1="135" x2="120" y2="135" />
+            <line x1="0" y1="146" x2="120" y2="146" />
           </g>
-          <g stroke="var(--accent)" strokeWidth="1.2" strokeOpacity="0.65">
-            <line x1="0" y1="22" x2="120" y2="22" />
-            <line x1="34" y1="22" x2="34" y2="126" />
-            <line x1="0" y1="126" x2="120" y2="126" />
+          <g stroke="var(--accent)" strokeWidth="1.35" strokeOpacity="0.72">
+            <line x1="0" y1="24" x2="120" y2="24" />
+            <line x1="36" y1="24" x2="36" y2="124" />
+            <line x1="0" y1="124" x2="120" y2="124" />
           </g>
         </g>
       )}
       {bg === "music" && (
-        <g stroke="var(--text-muted)" strokeWidth="0.9" strokeOpacity="0.45">
-          {[18, 52, 86, 120].map((topY) =>
-            [0, 1, 2, 3, 4].map((lineIdx) => {
-              const y = topY + lineIdx * 4.5;
-              return <line key={`${topY}-${lineIdx}`} x1="10" y1={y} x2="110" y2={y} />;
-            })
-          )}
+        <g stroke="var(--text-secondary)" strokeWidth="1" strokeOpacity="0.58">
+          {[18, 52, 86, 120].map((topY) => {
+            const staffBottom = topY + 4 * 4.6;
+            return (
+              <g key={topY}>
+                {[0, 1, 2, 3, 4].map((lineIdx) => {
+                  const y = topY + lineIdx * 4.6;
+                  return <line key={`${topY}-${lineIdx}`} x1="10" y1={y} x2="110" y2={y} />;
+                })}
+                <line x1="10" y1={topY} x2="10" y2={staffBottom} />
+                <line x1="110" y1={topY} x2="110" y2={staffBottom} />
+              </g>
+            );
+          })}
         </g>
       )}
     </svg>

@@ -158,7 +158,7 @@ function SitPugSprite({
       viewBox="0 0 22 17"
       shapeRendering="crispEdges"
       aria-hidden="true"
-      className="block select-none"
+      className="block select-none transition-[width,height] duration-250 ease-out"
     >
       {/* Curly tail perched snugly behind lower seated rump */}
       <g transform={`translate(${tailOffsetX}, ${tailOffsetY})`}>
@@ -325,7 +325,7 @@ function RunPugSprite({
       viewBox="0 0 22 17"
       shapeRendering="crispEdges"
       aria-hidden="true"
-      className="block select-none"
+      className="block select-none transition-[width,height] duration-250 ease-out"
     >
       {/* Crisp trailing pixel dust puffs synced to ground contact frames */}
       {stride === 0 && (
@@ -429,22 +429,26 @@ function PixelSpeechBubble({
   pugWidthPx = 44,
   pugHeightPx = 34,
   trackHeight = 92,
+  large = false,
 }: {
   message: string;
   side: "left" | "right";
   pugWidthPx?: number;
   pugHeightPx?: number;
   trackHeight?: number;
+  large?: boolean;
 }) {
   const bottomPx = Math.min(
-    Math.max(pugHeightPx + 6, 40),
-    Math.max(40, trackHeight - 32)
+    Math.max(pugHeightPx + 8, 40),
+    Math.max(40, trackHeight - (large ? 40 : 32))
   );
   const tailOffsetPx = Math.max(12, Math.round(pugWidthPx * 0.42));
   return (
     <div
       key={`${side}:${message}`}
-      className="pug-pixel-bubble pug-bubble-pop pointer-events-none absolute z-20 flex max-w-[240px] items-center gap-1.5 px-2.5 py-1.5"
+      className={`pug-pixel-bubble pug-bubble-pop pointer-events-none absolute z-20 flex max-w-[260px] items-center gap-1.5 transition-[bottom] duration-250 ease-out ${
+        large ? "px-3 py-1.5" : "px-2.5 py-1.5"
+      }`}
       style={{
         bottom: `${bottomPx}px`,
         ...(side === "left"
@@ -455,8 +459,8 @@ function PixelSpeechBubble({
       aria-live="polite"
     >
       <svg
-        width="10"
-        height="9"
+        width={large ? "11" : "10"}
+        height={large ? "10" : "9"}
         viewBox="0 0 7 6"
         shapeRendering="crispEdges"
         aria-hidden="true"
@@ -477,7 +481,11 @@ function PixelSpeechBubble({
         <rect x="2" y="2" width="3" height="2" fill={TONGUE} />
         <rect x="3" y="4" width="1" height="1" fill={TONGUE} />
       </svg>
-      <span className="font-mono text-[11px] font-semibold leading-tight tracking-[-0.01em] whitespace-nowrap">
+      <span
+        className={`font-mono font-semibold leading-tight tracking-[-0.01em] whitespace-nowrap ${
+          large ? "text-[12px]" : "text-[11px]"
+        }`}
+      >
         {message}
       </span>
       <svg
@@ -1049,12 +1057,15 @@ export function SidebarPugRunner({
     };
   }, [externalCheer]);
 
+  const maxScaleByHeight = Math.max(1.4, (trackSize.h - 44) / 34);
+  const maxScaleByWidth = Math.max(1.4, trackSize.w / 140);
   const pugScale =
     variant === "banner"
-      ? Math.max(1.35, Math.min(2.15, trackSize.h / 74))
+      ? Math.max(1.4, Math.min(3.8, maxScaleByHeight, maxScaleByWidth))
       : 1;
   const pugWidthPx = Math.round(PUG_WIDTH_PX * pugScale);
   const pugHeightPx = Math.round(34 * pugScale);
+  const heartScale = Math.min(1.6, Math.max(1, pugScale * 0.55));
   const maxX = Math.max(TRACK_PADDING_X, trackSize.w - pugWidthPx - TRACK_PADDING_X);
 
   const posX =
@@ -1132,6 +1143,7 @@ export function SidebarPugRunner({
           pugWidthPx={pugWidthPx}
           pugHeightPx={pugHeightPx}
           trackHeight={trackSize.h}
+          large={pugScale >= 2.5}
         />
       )}
       <button
@@ -1239,7 +1251,12 @@ export function SidebarPugRunner({
             aria-hidden="true"
             className="pug-heart-rise pointer-events-none absolute -top-3 left-1/2 -translate-x-1/2 select-none"
           >
-            <svg width="10" height="9" viewBox="0 0 7 6" shapeRendering="crispEdges">
+            <svg
+              width={Math.round(10 * heartScale)}
+              height={Math.round(9 * heartScale)}
+              viewBox="0 0 7 6"
+              shapeRendering="crispEdges"
+            >
               <rect x="1" y="0" width="2" height="1" fill={OUTLINE} />
               <rect x="4" y="0" width="2" height="1" fill={OUTLINE} />
               <rect x="0" y="1" width="1" height="2" fill={OUTLINE} />
