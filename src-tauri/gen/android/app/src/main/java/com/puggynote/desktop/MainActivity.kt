@@ -932,7 +932,6 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     activeWebView = webView
-    webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
     webView.addJavascriptInterface(PuggyAndroidBridge(), "PuggyAndroid")
     notifyMultiWindowChanged(
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInMultiWindowMode

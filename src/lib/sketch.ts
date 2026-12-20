@@ -128,7 +128,7 @@ export const SKETCH_COLORS: Array<{
   cssVar: string;
   fallback: string;
 }> = [
-  { id: "ink", label: "Ink", cssVar: "--text-primary", fallback: "#1c1b1a" },
+  { id: "ink", label: "Ink", cssVar: "--pen-ink", fallback: "#0f0f11" },
   {
     id: "burgundy",
     label: "Burgundy",
@@ -225,6 +225,10 @@ function round1(val: number): number {
   return Math.round(val * 10) / 10;
 }
 
+function round2(val: number): number {
+  return Math.round(val * 100) / 100;
+}
+
 function clampHeight(h: unknown, defaultHeight = SKETCH_DEFAULT_HEIGHT): number {
   const num = Number(h);
   if (!Number.isFinite(num)) return defaultHeight;
@@ -258,10 +262,10 @@ function sanitizeStroke(st: unknown): SketchStroke | null {
       : undefined;
   const c = sanitizeSketchColor(raw.c, "ink");
   const s = Number.isFinite(Number(raw.s))
-    ? Math.min(40, Math.max(1, round1(Number(raw.s))))
+    ? Math.min(40, Math.max(0.6, round1(Number(raw.s))))
     : t === "hl"
       ? 14
-      : 2.5;
+      : 2.4;
   const ls: "d" | "t" | undefined =
     t === "pen" && (raw.ls === "d" || raw.ls === "t") ? raw.ls : undefined;
   const points: Array<[number, number, number]> = [];
@@ -273,9 +277,9 @@ function sanitizeStroke(st: unknown): SketchStroke | null {
     if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
     const p =
       Number.isFinite(pRaw) && pRaw > 0
-        ? Math.min(1, Math.max(0.1, round1(pRaw)))
+        ? Math.min(1, Math.max(0.05, round2(pRaw)))
         : 0.5;
-    points.push([round1(x), round1(y), p]);
+    points.push([round2(x), round2(y), p]);
   }
   if (points.length === 0) return null;
 
@@ -1052,7 +1056,8 @@ function strokeQuadraticPath(
 
 function sampleSmoothCurve(
   pts: Array<[number, number, number]>,
-  maxStep = 5
+  maxStep = 2.5,
+  maxStepsPerSeg = 40
 ): Array<[number, number, number]> {
   if (pts.length <= 2) return pts;
   const out: Array<[number, number, number]> = [pts[0]];
@@ -1070,7 +1075,7 @@ function sampleSmoothCurve(
     const chord =
       Math.hypot(prev[0] - prevMidX, prev[1] - prevMidY) +
       Math.hypot(endX - prev[0], endY - prev[1]);
-    const steps = Math.max(1, Math.min(18, Math.ceil(chord / maxStep)));
+    const steps = Math.max(1, Math.min(maxStepsPerSeg, Math.ceil(chord / maxStep)));
     for (let s = 1; s <= steps; s += 1) {
       const t = s / steps;
       const mt = 1 - t;
@@ -1086,11 +1091,63 @@ function sampleSmoothCurve(
   return out;
 }
 
+function traceSmoothContour(
+  ctx: CanvasRenderingContext2D,
+  pts: Array<[number, number]>,
+  reverse: boolean
+): void {
+  const n = pts.length;
+  if (n < 2) return;
+  if (!reverse) {
+    for (let i = 1; i < n - 1; i += 1) {
+      const mx = (pts[i][0] + pts[i + 1][0]) * 0.5;
+      const my = (pts[i][1] + pts[i + 1][1]) * 0.5;
+      ctx.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
+    }
+    ctx.lineTo(pts[n - 1][0], pts[n - 1][1]);
+  } else {
+    for (let i = n - 2; i >= 1; i -= 1) {
+      const mx = (pts[i][0] + pts[i - 1][0]) * 0.5;
+      const my = (pts[i][1] + pts[i - 1][1]) * 0.5;
+      ctx.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
+    }
+    ctx.lineTo(pts[0][0], pts[0][1]);
+  }
+}
+
+function fillSmoothRibbonOutline(
+  ctx: CanvasRenderingContext2D,
+  leftPts: Array<[number, number]>,
+  rightPts: Array<[number, number]>,
+  startPt: [number, number],
+  endPt: [number, number],
+  startR: number,
+  endR: number
+): void {
+  const n = leftPts.length;
+  if (n < 2 || rightPts.length !== n) return;
+
+  ctx.beginPath();
+  ctx.moveTo(leftPts[0][0], leftPts[0][1]);
+  traceSmoothContour(ctx, leftPts, false);
+  ctx.lineTo(rightPts[n - 1][0], rightPts[n - 1][1]);
+  traceSmoothContour(ctx, rightPts, true);
+  ctx.closePath();
+  ctx.fill();
+
+  // Solid rounded caps at start and end eliminate any flat edge or arc-inversion notch at 500% zoom
+  ctx.beginPath();
+  ctx.arc(startPt[0], startPt[1], Math.max(0.25, startR), 0, Math.PI * 2);
+  ctx.moveTo(endPt[0] + Math.max(0.25, endR), endPt[1]);
+  ctx.arc(endPt[0], endPt[1], Math.max(0.25, endR), 0, Math.PI * 2);
+  ctx.fill();
+}
+
 export function renderStrokeToCanvas(
   ctx: CanvasRenderingContext2D,
   stroke: SketchStroke,
   resolvedColor: string,
-  options?: { opacityScale?: number }
+  options?: { opacityScale?: number; viewScale?: number }
 ): void {
   const pts = stroke.p;
   if (pts.length === 0) return;
@@ -1099,6 +1156,8 @@ export function renderStrokeToCanvas(
     typeof options?.opacityScale === "number"
       ? Math.max(0.05, Math.min(1, options.opacityScale))
       : 1;
+  const viewScale = Math.max(0.5, options?.viewScale ?? 1);
+  const adaptiveStep = Math.max(0.4, Math.min(2.2, 2.6 / viewScale));
 
   ctx.save();
   ctx.strokeStyle = resolvedColor;
@@ -1178,14 +1237,14 @@ export function renderStrokeToCanvas(
       return;
     }
 
-    // 45-degree oblique chisel nib swept as a single unified calligraphy ribbon polygon
-    const dense = sampleSmoothCurve(pts, 4);
+    // 45-degree oblique chisel nib swept as a single unified smooth calligraphy ribbon
+    const dense = sampleSmoothCurve(pts, adaptiveStep, 40);
     const n = dense.length;
     ctx.globalAlpha = 1 * opacityScale;
     if (n === 1) {
       const pr = dense[0][2] > 0 ? dense[0][2] : 0.5;
-      const hw = Math.max(1.2, stroke.s * (0.85 + pr * 0.65) * 0.5);
-      const ht = Math.max(0.55, stroke.s * 0.18 * 0.5);
+      const hw = Math.max(1.0, stroke.s * (0.85 + pr * 0.65) * 0.5);
+      const ht = Math.max(0.45, stroke.s * 0.18 * 0.5);
       ctx.beginPath();
       ctx.ellipse(dense[0][0], dense[0][1], hw, ht, -Math.PI / 4, 0, Math.PI * 2);
       ctx.fill();
@@ -1203,8 +1262,8 @@ export function renderStrokeToCanvas(
     for (let i = 0; i < n; i += 1) {
       const pt = dense[i];
       const pr = pt[2] > 0 ? pt[2] : 0.5;
-      const hw = Math.max(1.2, stroke.s * (0.85 + pr * 0.65) * 0.5);
-      const ht = Math.max(0.55, stroke.s * 0.18 * 0.5);
+      const hw = Math.max(1.0, stroke.s * (0.85 + pr * 0.65) * 0.5);
+      const ht = Math.max(0.45, stroke.s * 0.18 * 0.5);
       const hx = cosN * hw;
       const hy = sinN * hw;
       const tx = perpX * ht;
@@ -1225,26 +1284,23 @@ export function renderStrokeToCanvas(
 
     ctx.beginPath();
     ctx.moveTo(leftPts[0][0], leftPts[0][1]);
-    for (let i = 1; i < n; i += 1) {
-      ctx.lineTo(leftPts[i][0], leftPts[i][1]);
-    }
-    for (let i = n - 1; i >= 0; i -= 1) {
-      ctx.lineTo(rightPts[i][0], rightPts[i][1]);
-    }
+    traceSmoothContour(ctx, leftPts, false);
+    ctx.lineTo(rightPts[n - 1][0], rightPts[n - 1][1]);
+    traceSmoothContour(ctx, rightPts, true);
     ctx.closePath();
     ctx.fill();
 
     // Small nib caps at start/end preserve the oblique chisel terminals
     const p0 = dense[0];
     const pr0 = p0[2] > 0 ? p0[2] : 0.5;
-    const hw0 = Math.max(1.2, stroke.s * (0.85 + pr0 * 0.65) * 0.5);
-    const ht0 = Math.max(0.55, stroke.s * 0.18 * 0.5);
+    const hw0 = Math.max(1.0, stroke.s * (0.85 + pr0 * 0.65) * 0.5);
+    const ht0 = Math.max(0.45, stroke.s * 0.18 * 0.5);
     ctx.beginPath();
     ctx.ellipse(p0[0], p0[1], hw0, ht0, -Math.PI / 4, 0, Math.PI * 2);
     const pEnd = dense[n - 1];
     const prEnd = pEnd[2] > 0 ? pEnd[2] : 0.5;
-    const hwEnd = Math.max(1.2, stroke.s * (0.85 + prEnd * 0.65) * 0.5);
-    const htEnd = Math.max(0.55, stroke.s * 0.18 * 0.5);
+    const hwEnd = Math.max(1.0, stroke.s * (0.85 + prEnd * 0.65) * 0.5);
+    const htEnd = Math.max(0.45, stroke.s * 0.18 * 0.5);
     ctx.moveTo(pEnd[0] + hwEnd * cosN, pEnd[1] + hwEnd * sinN);
     ctx.ellipse(pEnd[0], pEnd[1], hwEnd, htEnd, -Math.PI / 4, 0, Math.PI * 2);
     ctx.fill();
@@ -1253,7 +1309,7 @@ export function renderStrokeToCanvas(
   }
 
   if (brush === "brush") {
-    const dense = sampleSmoothCurve(pts, 4.5);
+    const dense = sampleSmoothCurve(pts, adaptiveStep, 40);
     const n = dense.length;
     if (stroke.ls || n < 3) {
       let prevMidX = pts[0][0];
@@ -1315,14 +1371,11 @@ export function renderStrokeToCanvas(
 
     ctx.beginPath();
     ctx.moveTo(leftPts[0][0], leftPts[0][1]);
-    for (let i = 1; i < n; i += 1) {
-      ctx.lineTo(leftPts[i][0], leftPts[i][1]);
-    }
+    traceSmoothContour(ctx, leftPts, false);
     const endPt = dense[n - 1];
     ctx.lineTo(endPt[0], endPt[1]);
-    for (let i = n - 1; i >= 0; i -= 1) {
-      ctx.lineTo(rightPts[i][0], rightPts[i][1]);
-    }
+    ctx.lineTo(rightPts[n - 1][0], rightPts[n - 1][1]);
+    traceSmoothContour(ctx, rightPts, true);
     const startPt = dense[0];
     ctx.quadraticCurveTo(
       startPt[0] - (dense[1][0] - startPt[0]) * 0.15,
@@ -1338,8 +1391,32 @@ export function renderStrokeToCanvas(
     return;
   }
 
-  // Ballpoint: crisp, clean ink line batched into 1 path for uniform pressure or quantized width chunks
+  // Ballpoint: smooth variable-width filled vector ribbon (crisp at 100% and 500% zoom)
   ctx.globalAlpha = 1 * opacityScale;
+  if (stroke.ls) {
+    let sumP = 0;
+    for (let i = 0; i < pts.length; i += 1) {
+      sumP += pts[i][2] > 0 ? pts[i][2] : 0.5;
+    }
+    const avgP = sumP / pts.length;
+    ctx.lineWidth = Math.max(0.8, stroke.s * (0.78 + avgP * 0.44));
+    strokeQuadraticPath(ctx, pts);
+    ctx.restore();
+    return;
+  }
+
+  const dense = sampleSmoothCurve(pts, adaptiveStep, 40);
+  const n = dense.length;
+  if (n < 2) {
+    const [x, y, pr] = pts[0];
+    const r = Math.max(0.45, stroke.s * (0.65 + (pr > 0 ? pr : 0.5) * 0.65) * 0.5);
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
   let minP = 1;
   let maxP = 0;
   for (let i = 0; i < pts.length; i += 1) {
@@ -1347,53 +1424,96 @@ export function renderStrokeToCanvas(
     if (pr < minP) minP = pr;
     if (pr > maxP) maxP = pr;
   }
+  const hasPressure = maxP - minP >= 0.05;
 
-  if (maxP - minP < 0.08) {
-    const avgP = (minP + maxP) * 0.5;
-    ctx.lineWidth = Math.max(1, stroke.s * (0.9 + avgP * 0.22));
+  // Compute cumulative arc length for natural tapered stroke ends
+  const cumLen = new Float64Array(n);
+  let totalLen = 0;
+  for (let i = 1; i < n; i += 1) {
+    totalLen += Math.hypot(dense[i][0] - dense[i - 1][0], dense[i][1] - dense[i - 1][1]);
+    cumLen[i] = totalLen;
+  }
+
+  if (totalLen < 0.8) {
+    const pMid = (minP + maxP) * 0.5;
+    const r = Math.max(0.45, stroke.s * (0.62 + pMid * 0.68) * 0.5);
     ctx.beginPath();
-    ctx.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < pts.length; i += 1) {
-      const prev = pts[i - 1];
-      const cur = pts[i];
-      const midX = (prev[0] + cur[0]) / 2;
-      const midY = (prev[1] + cur[1]) / 2;
-      ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
-    }
-    const tail = pts[pts.length - 1];
-    ctx.lineTo(tail[0], tail[1]);
-    ctx.stroke();
+    ctx.arc(dense[0][0], dense[0][1], r, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
     return;
   }
 
-  let prevMidX = pts[0][0];
-  let prevMidY = pts[0][1];
-  let bucketWidth = Math.max(1, Math.round(stroke.s * (0.9 + (pts[1][2] > 0 ? pts[1][2] : 0.5) * 0.22) * 5) / 5);
-  ctx.beginPath();
-  ctx.moveTo(prevMidX, prevMidY);
-  for (let i = 1; i < pts.length; i += 1) {
-    const prev = pts[i - 1];
-    const cur = pts[i];
-    const midX = (prev[0] + cur[0]) / 2;
-    const midY = (prev[1] + cur[1]) / 2;
-    const pressure = cur[2] > 0 ? cur[2] : 0.5;
-    const qWidth = Math.max(1, Math.round(stroke.s * (0.9 + pressure * 0.22) * 5) / 5);
-    if (Math.abs(qWidth - bucketWidth) >= 0.15) {
-      ctx.lineWidth = bucketWidth;
-      ctx.stroke();
-      bucketWidth = qWidth;
-      ctx.beginPath();
-      ctx.moveTo(prevMidX, prevMidY);
+  const rawRadii = new Float64Array(n);
+  const taperStartLen = totalLen > 12 ? Math.min(14, totalLen * 0.14) : 0;
+  const taperEndLen = totalLen > 12 ? Math.min(22, totalLen * 0.22) : 0;
+  let smoothP = dense[0][2] > 0 ? dense[0][2] : 0.5;
+  let smoothSegLen = 1.5;
+
+  for (let i = 0; i < n; i += 1) {
+    const pr = dense[i][2] > 0 ? dense[i][2] : 0.5;
+    smoothP = smoothP * 0.55 + pr * 0.45;
+    if (i > 0) {
+      const d = cumLen[i] - cumLen[i - 1];
+      smoothSegLen = smoothSegLen * 0.8 + d * 0.2;
     }
-    ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
-    prevMidX = midX;
-    prevMidY = midY;
+    const baseFactor = hasPressure ? 0.46 + smoothP * 0.82 : 0.94;
+    const velMod = Math.max(0.78, Math.min(1.06, 1.05 - smoothSegLen * 0.018));
+    let taper = 1;
+    if (taperStartLen > 0 && cumLen[i] < taperStartLen) {
+      const t = cumLen[i] / taperStartLen;
+      taper *= 0.62 + 0.38 * (t * (2 - t));
+    }
+    const distFromEnd = totalLen - cumLen[i];
+    if (taperEndLen > 0 && distFromEnd < taperEndLen) {
+      const t = distFromEnd / taperEndLen;
+      taper *= 0.38 + 0.62 * (t * (2 - t));
+    }
+    rawRadii[i] = Math.max(0.32, stroke.s * baseFactor * velMod * taper * 0.5);
   }
-  const tail = pts[pts.length - 1];
-  ctx.lineTo(tail[0], tail[1]);
-  ctx.lineWidth = bucketWidth;
-  ctx.stroke();
+
+  // Smooth radii across neighbors so width transitions are liquid-smooth
+  const radii = new Float64Array(n);
+  for (let i = 0; i < n; i += 1) {
+    const prevR = rawRadii[i > 0 ? i - 1 : 0];
+    const curR = rawRadii[i];
+    const nextR = rawRadii[i < n - 1 ? i + 1 : n - 1];
+    radii[i] = prevR * 0.25 + curR * 0.5 + nextR * 0.25;
+  }
+
+  const leftPts: Array<[number, number]> = new Array(n);
+  const rightPts: Array<[number, number]> = new Array(n);
+  let lastNx = 0;
+  let lastNy = -1;
+
+  for (let i = 0; i < n; i += 1) {
+    const prev = dense[i > 0 ? i - 1 : 0];
+    const next = dense[i < n - 1 ? i + 1 : n - 1];
+    const tx = next[0] - prev[0];
+    const ty = next[1] - prev[1];
+    const tLen = Math.hypot(tx, ty);
+    let nx = lastNx;
+    let ny = lastNy;
+    if (tLen > 0.001) {
+      nx = -ty / tLen;
+      ny = tx / tLen;
+      lastNx = nx;
+      lastNy = ny;
+    }
+    const r = radii[i];
+    leftPts[i] = [dense[i][0] + nx * r, dense[i][1] + ny * r];
+    rightPts[i] = [dense[i][0] - nx * r, dense[i][1] - ny * r];
+  }
+
+  fillSmoothRibbonOutline(
+    ctx,
+    leftPts,
+    rightPts,
+    [dense[0][0], dense[0][1]],
+    [dense[n - 1][0], dense[n - 1][1]],
+    radii[0],
+    radii[n - 1]
+  );
   ctx.restore();
 }
 
@@ -1563,7 +1683,7 @@ export function translateStroke(
 ): SketchStroke {
   return {
     ...stroke,
-    p: stroke.p.map(([x, y, pr]) => [round1(x + dx), round1(y + dy), pr]),
+    p: stroke.p.map(([x, y, pr]) => [round2(x + dx), round2(y + dy), pr]),
   };
 }
 
@@ -1577,8 +1697,8 @@ export function scaleStroke(
   return {
     ...stroke,
     p: stroke.p.map(([x, y, pr]) => [
-      round1(originX + (x - originX) * sx),
-      round1(originY + (y - originY) * sy),
+      round2(originX + (x - originX) * sx),
+      round2(originY + (y - originY) * sy),
       pr,
     ]),
   };
@@ -1656,11 +1776,11 @@ export function eraseStrokeArea(
   let anyRemoved = false;
 
   const pushPt = (x: number, y: number, pr: number) => {
-    const rx = round1(x);
-    const ry = round1(y);
-    const rp = Math.min(1, Math.max(0.1, round1(pr)));
+    const rx = round2(x);
+    const ry = round2(y);
+    const rp = Math.min(1, Math.max(0.05, round2(pr)));
     const prev = current[current.length - 1];
-    if (!prev || Math.hypot(rx - prev[0], ry - prev[1]) >= 0.25) {
+    if (!prev || Math.hypot(rx - prev[0], ry - prev[1]) >= 0.15) {
       current.push([rx, ry, rp]);
     }
   };

@@ -24,7 +24,6 @@ import {
   hitTestStroke,
   isHexColor,
   parsePenNoteContent,
-  renderStrokeSegment,
   renderStrokeToCanvas,
   resolveSketchColor,
   sanitizeSketchColor,
@@ -344,7 +343,7 @@ const SINGLE_TAP_MAX_MOVE_PX = 6;
 
 function getCanvasDpr(cssW?: number, cssH?: number): number {
   if (typeof window === "undefined") return 2;
-  let dpr = Math.min(3, Math.max(1.5, window.devicePixelRatio || 2));
+  let dpr = Math.min(3.5, Math.max(1, window.devicePixelRatio || 2));
   if (cssW && cssH) {
     dpr = Math.min(dpr, 4096 / Math.max(1, cssW), 4096 / Math.max(1, cssH));
   }
@@ -406,7 +405,7 @@ export function PenNoteEditor({
   const [lineStyle, setLineStyle] = useState<SketchLineStyle>("solid");
   const [penColor, setPenColor] = useState<SketchColorValue>("ink");
   const [hlColor, setHlColor] = useState<SketchColorValue>("#facc15");
-  const [penSize, setPenSize] = useState<number>(3.5);
+  const [penSize, setPenSize] = useState<number>(2.4);
   const [hlSize, setHlSize] = useState<number>(18);
   const [eraserMode, setEraserMode] = useState<EraserMode>("area");
   const [eraserSize, setEraserSize] = useState<number>(22);
@@ -561,6 +560,7 @@ export function PenNoteEditor({
     downClientY: number;
     maxClientMove: number;
   } | null>(null);
+  const streamlineRef = useRef<{ x: number; y: number; p: number } | null>(null);
   const lassoPolygonRef = useRef<{ pageIndex: number; points: Array<[number, number]> } | null>(null);
   const selectionRef = useRef<LassoSelection | null>(null);
   const selectedImageRef = useRef<{ pageIndex: number; imageId: string } | null>(null);
@@ -1044,7 +1044,10 @@ export function PenNoteEditor({
     if (!el) return;
     const styles = getComputedStyle(el);
     paletteCacheRef.current = {
-      ink: styles.getPropertyValue("--text-primary").trim() || "#1c1b1a",
+      ink:
+        styles.getPropertyValue("--pen-ink").trim() ||
+        styles.getPropertyValue("--text-primary").trim() ||
+        "#0f0f11",
       burgundy: styles.getPropertyValue("--ink-burgundy").trim() || "#9b3347",
       blue: styles.getPropertyValue("--ink-blue").trim() || "#2f6b9e",
       green: styles.getPropertyValue("--ink-green").trim() || "#2f7a53",
@@ -1059,7 +1062,10 @@ export function PenNoteEditor({
         styles.getPropertyValue("--border-subtle").trim() ||
         "rgba(128,128,128,0.28)",
       accentCol: styles.getPropertyValue("--accent").trim() || "#9b3347",
-      paperCol: styles.getPropertyValue("--bg-canvas").trim() || "#18181b",
+      paperCol:
+        styles.getPropertyValue("--pen-paper").trim() ||
+        styles.getPropertyValue("--bg-canvas").trim() ||
+        "#000000",
       mutedCol:
         styles.getPropertyValue("--text-muted").trim() ||
         "rgba(128,128,128,0.65)",
@@ -1202,12 +1208,16 @@ export function PenNoteEditor({
       const palette = paletteCacheRef.current;
       for (const stroke of page.strokes) {
         if (stroke.t === "hl") {
-          renderStrokeToCanvas(octx, stroke, resolveSketchColor(stroke.c, palette));
+          renderStrokeToCanvas(octx, stroke, resolveSketchColor(stroke.c, palette), {
+            viewScale: actualScale,
+          });
         }
       }
       for (const stroke of page.strokes) {
         if (stroke.t !== "hl") {
-          renderStrokeToCanvas(octx, stroke, resolveSketchColor(stroke.c, palette));
+          renderStrokeToCanvas(octx, stroke, resolveSketchColor(stroke.c, palette), {
+            viewScale: actualScale,
+          });
         }
       }
 
@@ -1242,13 +1252,14 @@ export function PenNoteEditor({
     const stage = stageRef.current;
     if (!canvas || !stage) return;
 
-    const cssW = Math.max(240, stage.clientWidth);
-    const cssH = Math.max(200, stage.clientHeight);
+    const stageRect = stage.getBoundingClientRect();
+    const cssW = Math.max(240, stageRect.width || stage.clientWidth);
+    const cssH = Math.max(200, stageRect.height || stage.clientHeight);
     const dpr = getCanvasDpr(cssW, cssH);
     stageSizeRef.current = { w: cssW, h: cssH };
 
-    const targetW = Math.round(cssW * dpr);
-    const targetH = Math.round(cssH * dpr);
+    const targetW = Math.max(1, Math.round(cssW * dpr));
+    const targetH = Math.max(1, Math.round(cssH * dpr));
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
@@ -1274,7 +1285,9 @@ export function PenNoteEditor({
 
     const { borderCol, accentCol, paperCol, mutedCol } = themeTokensRef.current;
 
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const scaleX = targetW / cssW;
+    const scaleY = targetH / cssH;
+    ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
     ctx.clearRect(0, 0, cssW, cssH);
@@ -1419,6 +1432,7 @@ export function PenNoteEditor({
             }
             renderStrokeToCanvas(ctx, stroke, resolveSketchColor(stroke.c, palette), {
               opacityScale,
+              viewScale: effectiveScale,
             });
           }
         };
@@ -1541,16 +1555,17 @@ export function PenNoteEditor({
   }, [editingText, syncTextOverlayPosition]);
 
   const redrawLiveLayer = useCallback(
-    (incrementalOnly = false) => {
+    () => {
       const live = liveCanvasRef.current;
       const stage = stageRef.current;
       if (!live || !stage) return;
 
-      const cssW = Math.max(240, stage.clientWidth);
-      const cssH = Math.max(200, stage.clientHeight);
+      const stageRect = stage.getBoundingClientRect();
+      const cssW = Math.max(240, stageRect.width || stage.clientWidth);
+      const cssH = Math.max(200, stageRect.height || stage.clientHeight);
       const dpr = getCanvasDpr(cssW, cssH);
-      const targetW = Math.round(cssW * dpr);
-      const targetH = Math.round(cssH * dpr);
+      const targetW = Math.max(1, Math.round(cssW * dpr));
+      const targetH = Math.max(1, Math.round(cssH * dpr));
       if (live.width !== targetW || live.height !== targetH) {
         live.width = targetW;
         live.height = targetH;
@@ -1571,38 +1586,9 @@ export function PenNoteEditor({
       const lasso = lassoPolygonRef.current;
       const sel = selectionRef.current;
 
-      if (
-        incrementalOnly &&
-        active &&
-        active.stroke === liveStrokeObjRef.current &&
-        active.stroke.t !== "hl" &&
-        !active.stroke.ls &&
-        (!active.stroke.b || active.stroke.b === "ballpoint") &&
-        !lasso &&
-        (!sel || sel.indices.length === 0) &&
-        !selectedImageRef.current
-      ) {
-        const layout = layouts[active.pageIndex];
-        if (layout && active.stroke.p.length > liveDrawnCountRef.current) {
-          const fromIdx = Math.max(0, liveDrawnCountRef.current - 1);
-          ctx.save();
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx.translate(panX, offsetY - sy);
-          ctx.scale(effectiveScale, effectiveScale);
-          ctx.translate(0, layout.top);
-          renderStrokeSegment(
-            ctx,
-            active.stroke,
-            fromIdx,
-            resolveSketchColor(active.stroke.c, paletteCacheRef.current)
-          );
-          ctx.restore();
-          liveDrawnCountRef.current = active.stroke.p.length;
-          return;
-        }
-      }
-
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const scaleX = targetW / cssW;
+      const scaleY = targetH / cssH;
+      ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
       ctx.clearRect(0, 0, cssW, cssH);
 
       ctx.save();
@@ -1617,7 +1603,8 @@ export function PenNoteEditor({
           renderStrokeToCanvas(
             ctx,
             active.stroke,
-            resolveSketchColor(active.stroke.c, paletteCacheRef.current)
+            resolveSketchColor(active.stroke.c, paletteCacheRef.current),
+            { viewScale: effectiveScale }
           );
           ctx.restore();
           liveStrokeObjRef.current = active.stroke;
@@ -1798,7 +1785,7 @@ export function PenNoteEditor({
       }, 1100);
 
       redrawCommittedLayer();
-      redrawLiveLayer(false);
+      redrawLiveLayer();
       syncViewportStateSoon();
     },
     [getScaleAndPan, redrawCommittedLayer, redrawLiveLayer, syncViewportStateSoon]
@@ -1914,10 +1901,10 @@ export function PenNoteEditor({
         ? { ls: lineStyle === "dashed" ? "d" : "t" }
         : {}),
       c: previewInk,
-      s: previewTool === "hl" ? Math.min(24, Math.max(8, hlSize * 0.72)) : penSize * 1.15,
+      s: previewTool === "hl" ? Math.min(24, Math.max(8, hlSize * 0.72)) : penSize,
       p: samplePts,
     };
-    renderStrokeToCanvas(ctx, previewStroke, resolved);
+    renderStrokeToCanvas(ctx, previewStroke, resolved, { viewScale: 2 });
   }, [hlColor, hlSize, lineStyle, openPopover, penBrush, penColor, penSize, refreshPalette, theme]);
 
   const buildCurrentSerializedContent = useCallback((): string => {
@@ -2056,7 +2043,7 @@ export function PenNoteEditor({
       isFastGestureRef.current = false;
       pendingResizeRef.current = false;
       cancelInertia();
-      redrawLiveLayer(false);
+      redrawLiveLayer();
     },
     [cancelInertia, commitDocument, invalidatePageCache, redrawCommittedLayer, redrawLiveLayer]
   );
@@ -2581,7 +2568,7 @@ export function PenNoteEditor({
       refreshPalette();
       invalidatePageCache();
       redrawCommittedLayer();
-      redrawLiveLayer(false);
+      redrawLiveLayer();
     });
     mo.observe(document.documentElement, {
       attributes: true,
@@ -2801,9 +2788,9 @@ export function PenNoteEditor({
         }
       }
       if (!chosen) return null;
-      const x = Math.round(Math.max(0, Math.min(chosen.width, docX)) * 10) / 10;
+      const x = Math.round(Math.max(0, Math.min(chosen.width, docX)) * 100) / 100;
       const y =
-        Math.round(Math.max(0, Math.min(chosen.height, docY - chosen.top)) * 10) / 10;
+        Math.round(Math.max(0, Math.min(chosen.height, docY - chosen.top)) * 100) / 100;
       return { pageIndex: chosen.index, x, y };
     },
     [getScaleAndPan]
@@ -2814,8 +2801,8 @@ export function PenNoteEditor({
       e.pointerType === "pen" || Boolean(getAndroidPalmBridge()?.isStylusDown?.());
     const rawP = isStylus ? e.pressure : 0.5;
     return Math.round(
-      Math.min(1, Math.max(0.15, rawP > 0 ? rawP : 0.5)) * 10
-    ) / 10;
+      Math.min(1, Math.max(0.05, rawP > 0 ? rawP : 0.5)) * 100
+    ) / 100;
   };
 
   const eraseAtPoint = (pageIndex: number, lx: number, ly: number): boolean => {
@@ -4338,7 +4325,7 @@ export function PenNoteEditor({
         ? { ls: lineStyle === "dashed" ? "d" : "t" }
         : {}),
       c: activeTool === "hl" ? hlColorRef.current : penColorRef.current,
-      s: activeTool === "hl" ? hlSize : penSize * 1.15,
+      s: activeTool === "hl" ? hlSize : penSize,
       p: [[hit.x, hit.y, p]],
       ...(rec.active
         ? {
@@ -4348,6 +4335,7 @@ export function PenNoteEditor({
         : {}),
     };
 
+    streamlineRef.current = { x: hit.x, y: hit.y, p };
     activeStrokeRef.current = {
       pageIndex: hit.pageIndex,
       stroke,
@@ -4360,7 +4348,7 @@ export function PenNoteEditor({
     if (activeTool === "pen" || activeTool === "hl") {
       scheduleShapeHoldCheck(hit.x, hit.y);
     }
-    redrawLiveLayer(false);
+    redrawLiveLayer();
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -4800,26 +4788,36 @@ export function PenNoteEditor({
 
     let lastX = active.stroke.p[active.stroke.p.length - 1][0];
     let lastY = active.stroke.p[active.stroke.p.length - 1][1];
+    const { effectiveScale } = getScaleAndPan();
+    const minSampleDist = Math.max(0.08, 0.55 / Math.max(0.5, effectiveScale));
+    const minSampleDistSq = minSampleDist * minSampleDist;
     for (const sample of events) {
       const hit = clientToPagePoint(sample.clientX, sample.clientY, active.pageIndex);
       if (!hit) continue;
       const p = extractPressure(sample);
+      const sl = streamlineRef.current;
+      const sx = sl ? sl.x + (hit.x - sl.x) * 0.62 : hit.x;
+      const sy = sl ? sl.y + (hit.y - sl.y) * 0.62 : hit.y;
+      const sp = sl ? sl.p + (p - sl.p) * 0.45 : p;
+      streamlineRef.current = { x: sx, y: sy, p: sp };
+      const rx = Math.round(sx * 100) / 100;
+      const ry = Math.round(sy * 100) / 100;
+      const rp = Math.round(sp * 100) / 100;
       const last = active.stroke.p[active.stroke.p.length - 1];
-      const dx = hit.x - last[0];
-      const dy = hit.y - last[1];
-      if (dx * dx + dy * dy >= 0.2) {
-        active.stroke.p.push([hit.x, hit.y, p]);
-        lastX = hit.x;
-        lastY = hit.y;
+      const dx = rx - last[0];
+      const dy = ry - last[1];
+      if (dx * dx + dy * dy >= minSampleDistSq) {
+        active.stroke.p.push([rx, ry, rp]);
+        lastX = rx;
+        lastY = ry;
       }
     }
     scheduleShapeHoldCheck(lastX, lastY);
 
     if (rafDrawRef.current === 0) {
-      const isHighlighterStroke = active.stroke.t === "hl";
       rafDrawRef.current = requestAnimationFrame(() => {
         rafDrawRef.current = 0;
-        redrawLiveLayer(!isHighlighterStroke);
+        redrawLiveLayer();
       });
     }
   };
@@ -5205,6 +5203,7 @@ export function PenNoteEditor({
 
     const finished = activeStrokeRef.current;
     activeStrokeRef.current = null;
+    streamlineRef.current = null;
     if (rafDrawRef.current !== 0) {
       cancelAnimationFrame(rafDrawRef.current);
       rafDrawRef.current = 0;
@@ -5218,7 +5217,7 @@ export function PenNoteEditor({
           const last = finished.stroke.p[finished.stroke.p.length - 1];
           const tdx = tailHit.x - last[0];
           const tdy = tailHit.y - last[1];
-          if (tdx * tdx + tdy * tdy >= 0.2) {
+          if (tdx * tdx + tdy * tdy >= 0.04) {
             finished.stroke.p.push([tailHit.x, tailHit.y, extractPressure(e.nativeEvent)]);
           }
         }
@@ -5396,7 +5395,7 @@ export function PenNoteEditor({
   return (
     <div
       className="flex h-full min-h-0 flex-1 flex-col overflow-hidden"
-      style={{ backgroundColor: "var(--bg-canvas)" }}
+      style={{ backgroundColor: "var(--pen-paper, var(--bg-canvas))" }}
     >
       {/* Compact Pen Note Header */}
       <header
@@ -6493,9 +6492,9 @@ export function PenNoteEditor({
               {/* Samsung-Style Pill Size Indicator Bar */}
               {(() => {
                 const isHl = openPopover === "hl";
-                const min = isHl ? 8 : 1;
-                const max = isHl ? 40 : 20;
-                const step = isHl ? 1 : 0.5;
+                const min = isHl ? 8 : 0.8;
+                const max = isHl ? 40 : 18;
+                const step = isHl ? 1 : 0.2;
                 const cur = isHl ? hlSize : penSize;
                 const frac = Math.max(0, Math.min(1, (cur - min) / (max - min)));
                 const thumbDotPx = Math.round(3 + frac * 12);

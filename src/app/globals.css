@@ -81,6 +81,8 @@
   --theme-canvas-size: auto;
   --theme-sidebar-bg: var(--bg-chrome);
   --theme-heading-font: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --pen-paper: #ffffff;
+  --pen-ink: #0f0f11;
 }
 
 :root[data-theme="sepia"] {
@@ -128,6 +130,8 @@
   --theme-canvas-size: 100% 32px;
   --theme-sidebar-bg: linear-gradient(180deg, #efe9dc 0%, #e7dfd0 100%);
   --theme-heading-font: Georgia, "Times New Roman", Cambria, ui-serif, serif;
+  --pen-paper: #fbf7ee;
+  --pen-ink: #1a1510;
 }
 
 :root[data-theme="slate"] {
@@ -208,6 +212,8 @@
   --theme-canvas-size: auto;
   --theme-sidebar-bg: linear-gradient(180deg, #1b2330 0%, #151c27 100%);
   --theme-heading-font: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --pen-paper: #0d121a;
+  --pen-ink: #ffffff;
 }
 
 :root[data-theme="dark"] {
@@ -288,6 +294,8 @@
   --theme-canvas-size: auto;
   --theme-sidebar-bg: linear-gradient(180deg, #1e1e21 0%, #19191c 100%);
   --theme-heading-font: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --pen-paper: #000000;
+  --pen-ink: #ffffff;
 }
 
 @theme inline {
