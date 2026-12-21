@@ -1,6 +1,6 @@
 "use client";
 
-import { memo } from "react";
+import { memo, useId } from "react";
 import type {
   CompanionAnimalId,
   CompanionBackgroundId,
@@ -21,9 +21,11 @@ interface PixelRect {
 }
 
 const OUTLINE = "#241416";
-const EYE = "#ffffff";
+const EYE_BLACK = "#160e12";
+const EYE_GLINT = "#ffffff";
 const TONGUE = "#e67e90";
 const TONGUE_SHADE = "#c45a6e";
+const CHEEK_BLUSH = "#f2a2b0";
 const DUST_LIGHT = "#d6ec9a";
 const DUST_MID = "#7cc06c";
 const BANDANA_MAIN = "#b04a5a";
@@ -31,15 +33,9 @@ const BANDANA_SHADOW = "#7d313d";
 const GLASSES_RIM = "#4d3c3a";
 const GLASSES_LENS = "#cfe7ff";
 
-const MEADOW_GRASS_DARK = "#2d5f49";
-const MEADOW_GRASS_MID = "#5a9c5f";
-const MEADOW_GRASS_BRIGHT = "#a5df6e";
-const MEADOW_GRASS_TIP = "#d3f08c";
 const MEADOW_FLOWER_WHITE = "#fbf8ea";
 const MEADOW_FLOWER_GOLD = "#f4be5e";
 const MEADOW_FLOWER_PINK = "#eb7e8d";
-const MEADOW_FLOWER_BLUE = "#7eb8e6";
-const MEADOW_FLOWER_LILAC = "#c99ae6";
 
 interface AnimalPalette {
   body: string;
@@ -50,6 +46,7 @@ interface AnimalPalette {
   nose: string;
   earInner: string;
   belly: string;
+  eyeRing?: string;
 }
 
 const ANIMAL_PALETTES: Record<CompanionAnimalId, AnimalPalette> = {
@@ -59,18 +56,19 @@ const ANIMAL_PALETTES: Record<CompanionAnimalId, AnimalPalette> = {
     saddle: "#9c8868",
     shade: "#8a5452",
     muzzle: "#3d3534",
-    nose: "#6b6062",
+    nose: "#261e20",
     earInner: "#3d3534",
     belly: "#f3dfb4",
+    eyeRing: "#f3dfb4",
   },
   cat: {
     body: "#fbf6ea",
     bodyHi: "#ffffff",
     saddle: "#e0924d",
     shade: "#574a4d",
-    muzzle: "#f7e3db",
-    nose: "#df7f90",
-    earInner: "#eba3ae",
+    muzzle: "#f7e8e2",
+    nose: "#e88496",
+    earInner: "#f2aeb9",
     belly: "#ffffff",
   },
   corgi: {
@@ -79,7 +77,7 @@ const ANIMAL_PALETTES: Record<CompanionAnimalId, AnimalPalette> = {
     saddle: "#c47c39",
     shade: "#a8622a",
     muzzle: "#faf3e6",
-    nose: "#36282a",
+    nose: "#2a1e20",
     earInner: "#f2c8b8",
     belly: "#faf3e6",
   },
@@ -89,8 +87,8 @@ const ANIMAL_PALETTES: Record<CompanionAnimalId, AnimalPalette> = {
     saddle: "#d7ccc8",
     shade: "#bfb0a8",
     muzzle: "#ffffff",
-    nose: "#eb94a3",
-    earInner: "#f0b4c0",
+    nose: "#ee8fa1",
+    earInner: "#f4b0bd",
     belly: "#ffffff",
   },
   "red-panda": {
@@ -99,9 +97,10 @@ const ANIMAL_PALETTES: Record<CompanionAnimalId, AnimalPalette> = {
     saddle: "#8c3d27",
     shade: "#4a2e2c",
     muzzle: "#faf0df",
-    nose: "#2c1e1f",
+    nose: "#231718",
     earInner: "#faf0df",
     belly: "#422727",
+    eyeRing: "#faf0df",
   },
 };
 
@@ -199,7 +198,6 @@ function PixelHatOverlay({
           <rect x="11" y="0" width="5" height="1" fill={OUTLINE} />
           <rect x="12" y="0" width="3" height="1" fill="#4f4657" />
           <rect x="11" y="2" width="5" height="2" fill="#2e2833" />
-          {/* Golden tassel */}
           <rect x="16" y="2" width="1" height="3" fill="#f4be5e" />
           <rect x="16" y="5" width="2" height="1" fill="#d9942d" />
           <rect x="13" y="1" width="1" height="1" fill="#f4be5e" />
@@ -216,7 +214,6 @@ function PixelHatOverlay({
           <rect x="12" y="-2" width="2" height="2" fill="#705cb0" />
           <rect x="13" y="-4" width="2" height="2" fill={OUTLINE} />
           <rect x="13" y="-3" width="1" height="1" fill="#8873cc" />
-          {/* Star trim */}
           <rect x="11" y="1" width="4" height="1" fill="#f4be5e" />
           <rect x="13" y="-1" width="1" height="1" fill="#ffe985" />
         </>
@@ -250,8 +247,8 @@ export function PixelHatPreview({ hat, size = 40 }: { hat: CompanionHatId; size?
         aria-hidden="true"
         className="block"
       >
-        <rect x="3" y="5" width="10" height="2" fill="var(--border-control)" />
-        <rect x="5" y="3" width="6" height="1" fill="var(--border-subtle)" />
+        <rect x="3" y="5" width="10" height="2" fill="#8d837a" />
+        <rect x="5" y="3" width="6" height="1" fill="#b8aea5" />
       </svg>
     );
   }
@@ -269,59 +266,89 @@ export function PixelHatPreview({ hat, size = 40 }: { hat: CompanionHatId; size?
   );
 }
 
+/**
+ * Connected tails for all 5 pets: every tail overlaps the body outline solidly
+ * (x=4..5 when seated, x=3..4 when running) so there is never a gap in any frame.
+ */
 function AnimalTail({
   animal,
-  x,
-  y,
+  pose,
+  swish,
+  offsetY,
 }: {
   animal: CompanionAnimalId;
-  x: number;
-  y: number;
+  pose: "sit" | "run";
+  swish: number;
+  offsetY: number;
 }) {
   const p = ANIMAL_PALETTES[animal];
+  const baseX = pose === "run" ? 3 : 4;
+  const baseY = pose === "run" ? 10 : 12;
+
   if (animal === "cat") {
+    // Graceful S-wave calico tail solidly rooted into the haunch at (baseX, baseY)
+    const tipShift = pose === "run" ? -1 : swish; // -1, 0, +1
     return (
-      <g transform={`translate(${x}, ${y})`}>
-        <rect x="2" y="7" width="2" height="5" fill={OUTLINE} />
-        <rect x="1" y="6" width="2" height="2" fill={OUTLINE} />
-        <rect x="2" y="7" width="1" height="4" fill={p.saddle} />
-        <rect x="2" y="10" width="1" height="1" fill={p.shade} />
-        <rect x="1" y="7" width="1" height="1" fill={p.bodyHi} />
+      <g transform={`translate(0, ${offsetY})`}>
+        {/* Solid connection bridge overlapping torso outline */}
+        <rect x={baseX - 1} y={baseY - 1} width="3" height="2" fill={OUTLINE} />
+        <rect x={baseX - 1} y={baseY - 1} width="2" height="1" fill={p.saddle} />
+        {pose === "run" ? (
+          <>
+            <rect x={baseX - 3} y={baseY - 2} width="3" height="2" fill={OUTLINE} />
+            <rect x={baseX - 2} y={baseY - 2} width="2" height="1" fill={p.bodyHi} />
+            <rect x={baseX - 3} y={baseY - 2} width="1" height="1" fill={p.shade} />
+          </>
+        ) : (
+          <>
+            <rect x={baseX - 2} y={baseY - 3} width="2" height="3" fill={OUTLINE} />
+            <rect x={baseX - 2} y={baseY - 3} width="1" height="2" fill={p.saddle} />
+            <rect x={baseX - 2 + tipShift} y={baseY - 5} width="2" height="3" fill={OUTLINE} />
+            <rect x={baseX - 2 + tipShift} y={baseY - 4} width="1" height="1" fill={p.bodyHi} />
+            <rect x={baseX - 2 + tipShift} y={baseY - 5} width="1" height="1" fill={p.shade} />
+          </>
+        )}
       </g>
     );
   }
+
   if (animal === "red-panda") {
+    const waveY = swish === 0 ? 0 : -1;
     return (
-      <g transform={`translate(${x}, ${y})`}>
-        <rect x="0" y="9" width="5" height="4" fill={OUTLINE} />
-        <rect x="1" y="10" width="4" height="2" fill={p.body} />
-        <rect x="1" y="10" width="1" height="2" fill={p.muzzle} />
-        <rect x="3" y="10" width="1" height="2" fill={p.saddle} />
-        <rect x="0" y="10" width="1" height="2" fill={p.shade} />
+      <g transform={`translate(0, ${offsetY + waveY})`}>
+        <rect x={baseX - 4} y={baseY - 2} width="6" height="4" fill={OUTLINE} />
+        <rect x={baseX - 3} y={baseY - 1} width="5" height="2" fill={p.body} />
+        <rect x={baseX - 3} y={baseY - 1} width="1" height="2" fill={p.muzzle} />
+        <rect x={baseX - 1} y={baseY - 1} width="1" height="2" fill={p.saddle} />
+        <rect x={baseX - 4} y={baseY - 1} width="1" height="2" fill={p.shade} />
       </g>
     );
   }
+
   if (animal === "bunny") {
     return (
-      <g transform={`translate(${x}, ${y})`}>
-        <rect x="2" y="11" width="3" height="3" fill={OUTLINE} />
-        <rect x="2" y="12" width="2" height="1" fill="#ffffff" />
+      <g transform={`translate(${swish === 1 ? -1 : 0}, ${offsetY})`}>
+        <rect x={baseX - 2} y={baseY - 1} width="4" height="3" fill={OUTLINE} />
+        <rect x={baseX - 1} y={baseY} width="2" height="1" fill="#ffffff" />
       </g>
     );
   }
+
   if (animal === "corgi") {
     return (
-      <g transform={`translate(${x}, ${y})`}>
-        <rect x="3" y="10" width="2" height="2" fill={OUTLINE} />
-        <rect x="3" y="11" width="1" height="1" fill={p.bodyHi} />
+      <g transform={`translate(0, ${offsetY + (swish !== 0 ? -1 : 0)})`}>
+        <rect x={baseX - 1} y={baseY - 2} width="3" height="2" fill={OUTLINE} />
+        <rect x={baseX - 1} y={baseY - 1} width="1" height="1" fill={p.bodyHi} />
       </g>
     );
   }
+
+  // Pug curly tail solidly attached to rump
   return (
-    <g transform={`translate(${x}, ${y})`}>
-      <rect x="2" y="10" width="3" height="3" fill={OUTLINE} />
-      <rect x="2" y="11" width="2" height="1" fill={p.body} />
-      <rect x="3" y="10" width="1" height="1" fill={p.bodyHi} />
+    <g transform={`translate(${swish === 1 ? -1 : 0}, ${offsetY})`}>
+      <rect x={baseX - 2} y={baseY - 2} width="4" height="3" fill={OUTLINE} />
+      <rect x={baseX - 1} y={baseY - 1} width="2" height="1" fill={p.body} />
+      <rect x={baseX - 1} y={baseY - 2} width="1" height="1" fill={p.bodyHi} />
     </g>
   );
 }
@@ -329,43 +356,70 @@ function AnimalTail({
 function AnimalEars({
   animal,
   offsetY,
+  earMode,
 }: {
   animal: CompanionAnimalId;
   offsetY: number;
+  earMode: number;
 }) {
   const p = ANIMAL_PALETTES[animal];
+
   if (animal === "bunny") {
+    const flopRight = earMode === 1;
     return (
       <g transform={`translate(0, ${offsetY})`}>
-        <rect x="9" y="-1" width="3" height="5" fill={OUTLINE} />
-        <rect x="10" y="0" width="1" height="4" fill={p.bodyHi} />
-        <rect x="10" y="1" width="1" height="2" fill={p.earInner} />
-        <rect x="13" y="-1" width="3" height="5" fill={OUTLINE} />
-        <rect x="14" y="0" width="1" height="4" fill={p.body} />
-        <rect x="14" y="1" width="1" height="2" fill={p.earInner} />
+        {/* Back tall ear */}
+        <rect x="9" y="-2" width="3" height="6" fill={OUTLINE} />
+        <rect x="10" y="-1" width="1" height="5" fill={p.bodyHi} />
+        <rect x="10" y="0" width="1" height="3" fill={p.earInner} />
+        {/* Front ear with playful flop idle frame */}
+        {flopRight ? (
+          <>
+            <rect x="13" y="1" width="4" height="3" fill={OUTLINE} />
+            <rect x="14" y="2" width="2" height="1" fill={p.earInner} />
+          </>
+        ) : (
+          <>
+            <rect x="13" y="-2" width="3" height="6" fill={OUTLINE} />
+            <rect x="14" y="-1" width="1" height="5" fill={p.body} />
+            <rect x="14" y="0" width="1" height="3" fill={p.earInner} />
+          </>
+        )}
       </g>
     );
   }
+
   if (animal === "cat") {
     return (
       <g transform={`translate(0, ${offsetY})`}>
-        <rect x="10" y="2" width="2" height="3" fill={OUTLINE} />
-        <rect x="11" y="3" width="1" height="1" fill={p.saddle} />
-        <rect x="14" y="2" width="2" height="3" fill={OUTLINE} />
-        <rect x="15" y="3" width="1" height="1" fill={p.shade} />
+        <rect x="10" y="1" width="3" height="3" fill={OUTLINE} />
+        <rect x="11" y="2" width="1" height="2" fill={p.saddle} />
+        <rect x="11" y="3" width="1" height="1" fill={p.earInner} />
+        <rect x="14" y="1" width="3" height="3" fill={OUTLINE} />
+        <rect x="15" y="2" width="1" height="2" fill={p.shade} />
+        <rect x="15" y="3" width="1" height="1" fill={p.earInner} />
       </g>
     );
   }
+
   if (animal === "corgi") {
+    // Alternating left / right ear bounce idle
+    const leftBounce = earMode === 1 ? -1 : 0;
+    const rightBounce = earMode === 2 ? -1 : 0;
     return (
       <g transform={`translate(0, ${offsetY})`}>
-        <rect x="9" y="1" width="3" height="4" fill={OUTLINE} />
-        <rect x="10" y="2" width="1" height="2" fill={p.earInner} />
-        <rect x="14" y="1" width="3" height="4" fill={OUTLINE} />
-        <rect x="15" y="2" width="1" height="2" fill={p.earInner} />
+        <g transform={`translate(0, ${leftBounce})`}>
+          <rect x="9" y="1" width="3" height="4" fill={OUTLINE} />
+          <rect x="10" y="2" width="1" height="2" fill={p.earInner} />
+        </g>
+        <g transform={`translate(0, ${rightBounce})`}>
+          <rect x="14" y="1" width="3" height="4" fill={OUTLINE} />
+          <rect x="15" y="2" width="1" height="2" fill={p.earInner} />
+        </g>
       </g>
     );
   }
+
   if (animal === "red-panda") {
     return (
       <g transform={`translate(0, ${offsetY})`}>
@@ -376,10 +430,41 @@ function AnimalEars({
       </g>
     );
   }
+
+  // Pug floppy ear
   return (
     <g transform={`translate(0, ${offsetY})`}>
-      <rect x="10" y="5" width="2" height="2" fill={p.muzzle} />
+      <rect x="10" y="5" width="2" height="2" fill={p.earInner} />
     </g>
+  );
+}
+
+/**
+ * Cute glossy dark-black pixel eye (2x2 with 1px white sparkle glint)
+ * clearly legible against every pet's face!
+ */
+function CutePetEye({
+  x,
+  y,
+  blink,
+  napping,
+  ringColor,
+}: {
+  x: number;
+  y: number;
+  blink: boolean;
+  napping: boolean;
+  ringColor?: string;
+}) {
+  if (napping || blink) {
+    return <rect x={x} y={y + 1} width="2" height="1" fill={EYE_BLACK} />;
+  }
+  return (
+    <>
+      {ringColor && <rect x={x - 1} y={y} width="3" height="2" fill={ringColor} />}
+      <rect x={x} y={y} width="2" height="2" fill={EYE_BLACK} />
+      <rect x={x} y={y} width="1" height="1" fill={EYE_GLINT} />
+    </>
   );
 }
 
@@ -413,6 +498,43 @@ export function CompanionSprite({
   const cheering = mood === "cheering";
   const isRunning = pose === "run";
 
+  // Distinct per-animal idle behaviors
+  const catGrooming =
+    !isRunning && !reducedMotion && !napping && animal === "cat" && [10, 11, 12, 13].includes(tick24);
+  const redPandaStanding =
+    !isRunning && !reducedMotion && !napping && animal === "red-panda" && [14, 15, 16, 17].includes(tick24);
+  const bunnyNoseTwitch =
+    !isRunning && !reducedMotion && !napping && animal === "bunny" && idleTick % 3 === 1;
+  const earMode = isRunning
+    ? 0
+    : animal === "bunny"
+      ? [8, 9, 10].includes(tick24)
+        ? 1
+        : 0
+      : animal === "corgi"
+        ? tick24 % 6 === 1
+          ? 1
+          : tick24 % 6 === 4
+            ? 2
+            : 0
+        : 0;
+
+  const tailSwish = reducedMotion || napping
+    ? 0
+    : animal === "cat"
+      ? [0, 1, 0, -1][Math.floor(tick24 / 2) % 4]
+      : animal === "corgi"
+        ? idleTick % 2 === 0
+          ? 1
+          : 0
+        : hovered || cheering
+          ? idleTick % 2 === 0
+            ? 1
+            : 0
+          : [0, 2, 4, 12, 14, 16, 20, 22].includes(tick24)
+            ? 1
+            : 0;
+
   const breathUp =
     !isRunning &&
     !reducedMotion &&
@@ -421,26 +543,47 @@ export function CompanionSprite({
       : hovered || cheering
         ? idleTick % 2 === 1
         : idleTick % 4 === 1 || idleTick % 4 === 2);
+
   const pant =
     !reducedMotion &&
     !napping &&
+    (animal === "pug" || animal === "corgi") &&
     (isRunning
       ? stride !== 2
       : hovered || cheering || [1, 2, 3, 5, 6, 13, 14, 15, 17, 18].includes(tick24));
-  const tailWag =
-    !reducedMotion &&
-    !napping &&
-    (hovered || cheering
-      ? idleTick % 2 === 0
-      : [0, 2, 4, 12, 14, 16, 20, 22].includes(tick24));
-  const blink = !isRunning && !reducedMotion && !hovered && !napping && [9, 19, 21].includes(tick24);
-  const earPerk = !isRunning && !reducedMotion && !napping && [7, 8, 16].includes(tick24);
 
-  const upperOffsetY = isRunning ? (stride === 1 ? -2 : stride === 2 ? -1 : 0) : breathUp ? -1 : 0;
-  const tailOffsetX = isRunning ? 0 : tailWag ? -1 : 0;
-  const tailOffsetY = isRunning ? (stride === 1 ? -1 : stride === 3 ? 1 : 0) : tailWag ? -1 : 0;
+  const blink =
+    !isRunning &&
+    !reducedMotion &&
+    !hovered &&
+    !napping &&
+    (catGrooming || [9, 19, 21].includes(tick24));
+
+  const earPerk =
+    !isRunning && !reducedMotion && !napping && animal === "pug" && [7, 8, 16].includes(tick24);
+
+  // Unique Bunny high-arc hop when running!
+  const hopY = isRunning
+    ? animal === "bunny"
+      ? stride === 1
+        ? -4
+        : stride === 2
+          ? -3
+          : 0
+      : stride === 1
+        ? -2
+        : stride === 2
+          ? -1
+          : 0
+    : redPandaStanding
+      ? -2
+      : breathUp
+        ? -1
+        : 0;
+
+  const tailOffsetY = isRunning ? (stride === 1 ? -1 : stride === 3 ? 1 : 0) : 0;
   const earOffsetY = isRunning ? (stride === 1 ? -1 : stride === 3 ? 1 : 0) : earPerk ? -1 : 0;
-  const hatOffsetY = animal === "bunny" ? -1 : 0;
+  const hatOffsetY = animal === "bunny" ? -2 : animal === "cat" || animal === "corgi" ? -1 : 0;
 
   const legRects: PixelRect[] = isRunning
     ? stride === 0
@@ -489,7 +632,7 @@ export function CompanionSprite({
     <svg
       width={width}
       height={height}
-      viewBox="0 -6 22 23"
+      viewBox="0 -7 22 24"
       shapeRendering="crispEdges"
       aria-hidden="true"
       className="block select-none transition-[width,height] duration-250 ease-out"
@@ -515,8 +658,8 @@ export function CompanionSprite({
       )}
 
       {isRunning ? (
-        <g transform={`translate(1, ${upperOffsetY})`}>
-          <AnimalTail animal={animal} x={0} y={tailOffsetY} />
+        <g transform={`translate(1, ${hopY})`}>
+          <AnimalTail animal={animal} pose="run" swish={tailSwish} offsetY={tailOffsetY} />
 
           {/* Running torso */}
           <rect x="3" y="8" width="12" height="5" fill={OUTLINE} />
@@ -538,20 +681,20 @@ export function CompanionSprite({
           <rect x="11" y="4" width="5" height="5" fill={p.body} />
           <rect x="12" y="4" width="3" height="2" fill={p.bodyHi} />
           <rect x="16" y="5" width="1" height="1" fill={p.body} />
-          <rect x="14" y="6" width="4" height="3" fill={p.muzzle} />
-          <rect x="16" y="7" width="2" height="2" fill={p.nose} />
+          <rect x="14" y="7" width="4" height="2" fill={p.muzzle} />
+          <rect x="17" y="7" width="1" height="1" fill={p.nose} />
 
-          <AnimalEars animal={animal} offsetY={earOffsetY} />
-          <rect x="14" y="6" width="1" height="1" fill={EYE} />
+          <AnimalEars animal={animal} offsetY={earOffsetY} earMode={earMode} />
+
+          {/* Expressive glossy black eye */}
+          <CutePetEye x={13} y={5} blink={false} napping={false} ringColor={p.eyeRing} />
 
           {studying && (
             <>
               <rect x="11" y="9" width="5" height="2" fill={BANDANA_MAIN} />
               <rect x="10" y="10" width="2" height="1" fill={BANDANA_SHADOW} />
-              <rect x="13" y="5" width="3" height="1" fill={GLASSES_RIM} />
-              <rect x="13" y="6" width="1" height="1" fill={GLASSES_RIM} />
+              <rect x="12" y="5" width="3" height="1" fill={GLASSES_RIM} />
               <rect x="15" y="6" width="1" height="1" fill={GLASSES_LENS} fillOpacity="0.8" />
-              <rect x="13" y="7" width="3" height="1" fill={GLASSES_RIM} />
             </>
           )}
 
@@ -566,7 +709,7 @@ export function CompanionSprite({
         </g>
       ) : (
         <>
-          <AnimalTail animal={animal} x={tailOffsetX} y={tailOffsetY} />
+          <AnimalTail animal={animal} pose="sit" swish={tailSwish} offsetY={0} />
 
           {/* Seated back & haunches grounded at y=16 */}
           <rect x="8" y="8" width="3" height="1" fill={OUTLINE} />
@@ -585,15 +728,38 @@ export function CompanionSprite({
           <rect x="8" y="14" width="3" height="2" fill={p.bodyHi} />
           <rect x="7" y="16" width="4" height="1" fill={OUTLINE} />
 
-          {/* Front legs */}
-          <rect x="11" y="13" width="5" height="3" fill={OUTLINE} />
-          <rect x="12" y="12" width="1" height="4" fill={p.body} />
-          <rect x="13" y="13" width="1" height="3" fill={p.shade} />
-          <rect x="14" y="12" width="1" height="4" fill={p.belly} />
-          <rect x="12" y="16" width="4" height="1" fill={OUTLINE} />
+          {/* Front legs (cat lifts paw during grooming; red panda raises paws when standing!) */}
+          {catGrooming ? (
+            <>
+              <rect x="11" y="13" width="4" height="3" fill={OUTLINE} />
+              <rect x="12" y="12" width="1" height="4" fill={p.body} />
+              <rect x="13" y="13" width="1" height="3" fill={p.shade} />
+              <rect x="12" y="16" width="3" height="1" fill={OUTLINE} />
+              {/* Raised grooming paw touching cheek */}
+              <rect x="15" y="8" width="2" height="3" fill={OUTLINE} />
+              <rect x="15" y="9" width="1" height="2" fill={p.bodyHi} />
+            </>
+          ) : redPandaStanding ? (
+            <>
+              <rect x="11" y="13" width="4" height="3" fill={OUTLINE} />
+              <rect x="12" y="12" width="2" height="4" fill={p.belly} />
+              <rect x="12" y="16" width="3" height="1" fill={OUTLINE} />
+              {/* Cute raised red panda arms! */}
+              <rect x="15" y="8" width="2" height="3" fill={OUTLINE} />
+              <rect x="15" y="9" width="1" height="2" fill={p.shade} />
+            </>
+          ) : (
+            <>
+              <rect x="11" y="13" width="5" height="3" fill={OUTLINE} />
+              <rect x="12" y="12" width="1" height="4" fill={p.body} />
+              <rect x="13" y="13" width="1" height="3" fill={p.shade} />
+              <rect x="14" y="12" width="1" height="4" fill={p.belly} />
+              <rect x="12" y="16" width="4" height="1" fill={OUTLINE} />
+            </>
+          )}
 
-          {/* Breathing chest & head */}
-          <g transform={`translate(0, ${upperOffsetY})`}>
+          {/* Breathing / standing chest & head */}
+          <g transform={`translate(0, ${hopY})`}>
             <rect x="10" y="9" width="6" height="4" fill={OUTLINE} />
             <rect x="11" y="8" width="4" height="5" fill={p.body} />
             <rect x="13" y="9" width="2" height="4" fill={p.belly} />
@@ -612,7 +778,7 @@ export function CompanionSprite({
             <rect x="12" y="4" width="3" height="2" fill={p.bodyHi} />
             <rect x="16" y="5" width="1" height="1" fill={p.body} />
 
-            {/* Calico spot / panda mask accents */}
+            {/* Species coat markings */}
             {animal === "cat" && <rect x="11" y="4" width="2" height="2" fill={p.saddle} />}
             {animal === "red-panda" && (
               <>
@@ -621,27 +787,40 @@ export function CompanionSprite({
               </>
             )}
 
-            {/* Muzzle & nose */}
-            <rect x="14" y="6" width="4" height="3" fill={p.muzzle} />
-            <rect x="16" y="7" width="2" height="2" fill={p.nose} />
+            {/* Muzzle & nose (kept low so the black eye sits cleanly on light fur!) */}
+            <rect x="14" y="7" width="4" height="2" fill={p.muzzle} />
+            <rect
+              x="17"
+              y={bunnyNoseTwitch ? 6 : 7}
+              width="1"
+              height="1"
+              fill={p.nose}
+            />
 
-            <AnimalEars animal={animal} offsetY={earOffsetY} />
-
-            {napping ? (
-              <rect x="14" y="6" width="2" height="1" fill={OUTLINE} />
-            ) : (
-              <rect x="14" y="6" width="1" height="1" fill={blink ? OUTLINE : EYE} />
+            {/* Rosy cute cheeks on cat, corgi, bunny */}
+            {(animal === "cat" || animal === "corgi" || animal === "bunny") && (
+              <rect x="12" y="7" width="1" height="1" fill={CHEEK_BLUSH} />
             )}
+
+            <AnimalEars animal={animal} offsetY={earOffsetY} earMode={earMode} />
+
+            {/* Glossy black cute eye clearly visible on ALL 5 animals */}
+            <CutePetEye
+              x={13}
+              y={5}
+              blink={blink}
+              napping={napping}
+              ringColor={p.eyeRing}
+            />
 
             {studying && (
               <>
                 <rect x="11" y="9" width="5" height="2" fill={BANDANA_MAIN} />
                 <rect x="10" y="10" width="2" height="1" fill={BANDANA_SHADOW} />
                 <rect x="12" y="11" width="2" height="1" fill={BANDANA_MAIN} />
-                <rect x="13" y="5" width="3" height="1" fill={GLASSES_RIM} />
-                <rect x="13" y="6" width="1" height="1" fill={GLASSES_RIM} />
+                <rect x="12" y="5" width="4" height="1" fill={GLASSES_RIM} />
                 <rect x="15" y="6" width="1" height="1" fill={GLASSES_LENS} fillOpacity="0.8" />
-                <rect x="13" y="7" width="3" height="1" fill={GLASSES_RIM} />
+                <rect x="12" y="7" width="4" height="1" fill={GLASSES_RIM} />
               </>
             )}
 
@@ -658,6 +837,95 @@ export function CompanionSprite({
         </>
       )}
     </svg>
+  );
+}
+
+/**
+ * Fluffy sculpted pixel clouds modeled on Picture 6 (fixed pixel scale, never stretched).
+ */
+function PixelCloud({
+  size = "md",
+  night,
+  className,
+}: {
+  size?: "sm" | "md" | "lg";
+  night: boolean;
+  className?: string;
+}) {
+  const cTop = night ? "#4f6285" : "#ffffff";
+  const cMid = night ? "#3b4c6b" : "#dceeff";
+  const cShade = night ? "#283652" : "#b5d6f5";
+  const cBase = night ? "#1f2b42" : "#97c1eb";
+  const scale = size === "lg" ? 1.25 : size === "sm" ? 0.85 : 1;
+
+  if (size === "sm") {
+    return (
+      <svg
+        width={Math.round(36 * scale)}
+        height={Math.round(14 * scale)}
+        viewBox="0 0 18 7"
+        shapeRendering="crispEdges"
+        className={className}
+      >
+        <rect x="6" y="0" width="5" height="1" fill={cTop} />
+        <rect x="4" y="1" width="9" height="2" fill={cTop} />
+        <rect x="2" y="2" width="13" height="2" fill={cMid} />
+        <rect x="3" y="2" width="9" height="1" fill={cTop} />
+        <rect x="1" y="4" width="16" height="1" fill={cShade} />
+        <rect x="0" y="5" width="18" height="1" fill={cBase} />
+        <rect x="2" y="6" width="14" height="1" fill={cBase} opacity="0.6" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg
+      width={Math.round(56 * scale)}
+      height={Math.round(22 * scale)}
+      viewBox="0 0 28 11"
+      shapeRendering="crispEdges"
+      className={className}
+    >
+      <rect x="11" y="0" width="6" height="1" fill={cTop} />
+      <rect x="9" y="1" width="10" height="2" fill={cTop} />
+      <rect x="5" y="3" width="17" height="2" fill={cTop} />
+      <rect x="14" y="2" width="6" height="2" fill={cTop} />
+      <rect x="3" y="4" width="21" height="2" fill={cMid} />
+      <rect x="6" y="4" width="12" height="1" fill={cTop} />
+      <rect x="2" y="6" width="24" height="2" fill={cShade} />
+      <rect x="4" y="6" width="9" height="1" fill={cMid} />
+      <rect x="16" y="6" width="7" height="1" fill={cMid} />
+      <rect x="1" y="8" width="26" height="1" fill={cBase} />
+      <rect x="3" y="9" width="22" height="1" fill={cBase} opacity="0.85" />
+    </svg>
+  );
+}
+
+function PixelCloudsOverlay({
+  reducedMotion,
+  night,
+}: {
+  reducedMotion: boolean;
+  night: boolean;
+}) {
+  return (
+    <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 z-[2] h-[44px] overflow-hidden">
+      <div
+        className={`absolute top-[4px] left-[7%] ${reducedMotion ? "" : "pug-cloud-drift-slow"}`}
+      >
+        <PixelCloud size="sm" night={night} />
+      </div>
+      <div
+        className={`absolute top-[7px] left-[38%] ${reducedMotion ? "" : "pug-cloud-drift-mid"}`}
+      >
+        <PixelCloud size="md" night={night} />
+      </div>
+      <div
+        className={`absolute top-[3px] right-[9%] ${reducedMotion ? "" : "pug-cloud-drift-slow"}`}
+      >
+        <PixelCloud size="sm" night={night} />
+      </div>
+    </div>
   );
 }
 
@@ -680,7 +948,6 @@ function PixelSunOverlay({
         shapeRendering="crispEdges"
         className="block"
       >
-        {/* Stepped pixel sun rays */}
         <g className={reducedMotion ? undefined : "pug-pixel-sun-pulse"} style={{ transformOrigin: "9px 9px" }}>
           <rect x="8" y="0" width="2" height="2" fill="#ffe785" />
           <rect x="8" y="16" width="2" height="2" fill="#ffe785" />
@@ -691,7 +958,6 @@ function PixelSunOverlay({
           <rect x="2" y="14" width="2" height="2" fill="#ffd15c" />
           <rect x="14" y="14" width="2" height="2" fill="#ffd15c" />
         </g>
-        {/* Crisp stepped pixel sun disc */}
         <rect x="6" y="4" width="6" height="10" fill="#f7b731" />
         <rect x="4" y="6" width="10" height="6" fill="#f7b731" />
         <rect x="5" y="5" width="8" height="8" fill="#ffd859" />
@@ -705,27 +971,15 @@ function PixelSunOverlay({
 function PixelRainOverlay({ reducedMotion }: { reducedMotion: boolean }) {
   return (
     <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-[6] overflow-hidden">
-      {/* Crisp pixel storm cloud strips across top */}
-      <svg
-        width="240"
-        height="26"
-        viewBox="0 0 120 13"
-        preserveAspectRatio="xMidYMin slice"
-        shapeRendering="crispEdges"
-        className="absolute inset-x-0 top-0 h-[26px] w-full opacity-90"
-      >
-        <rect x="6" y="2" width="22" height="5" fill="#3a4c61" />
-        <rect x="10" y="0" width="14" height="3" fill="#4f647d" />
-        <rect x="8" y="6" width="18" height="2" fill="#2c3a4b" />
-
-        <rect x="44" y="3" width="28" height="5" fill="#354659" />
-        <rect x="49" y="1" width="17" height="3" fill="#4b6078" />
-        <rect x="46" y="7" width="23" height="2" fill="#263342" />
-
-        <rect x="86" y="2" width="26" height="5" fill="#3a4c61" />
-        <rect x="92" y="0" width="14" height="3" fill="#526982" />
-        <rect x="88" y="6" width="22" height="2" fill="#2c3a4b" />
-      </svg>
+      <div className="absolute top-[2px] left-[4%] opacity-90">
+        <PixelCloud size="md" night />
+      </div>
+      <div className="absolute top-[1px] left-[39%] opacity-95">
+        <PixelCloud size="lg" night />
+      </div>
+      <div className="absolute top-[3px] right-[5%] opacity-90">
+        <PixelCloud size="md" night />
+      </div>
 
       {!reducedMotion && (
         <>
@@ -742,26 +996,127 @@ function PixelRainOverlay({ reducedMotion }: { reducedMotion: boolean }) {
               }}
             />
           ))}
-          {/* Blocky pixel splash droplets hitting the ground */}
-          <span
-            className="pug-pixel-splash absolute bottom-[4px] left-[14%] h-[2px] w-[6px]"
-            style={{ backgroundColor: "#dcf0ff", animationDelay: "0s" }}
-          />
-          <span
-            className="pug-pixel-splash absolute bottom-[6px] left-[38%] h-[2px] w-[6px]"
-            style={{ backgroundColor: "#dcf0ff", animationDelay: "-0.42s" }}
-          />
-          <span
-            className="pug-pixel-splash absolute bottom-[5px] left-[62%] h-[2px] w-[6px]"
-            style={{ backgroundColor: "#dcf0ff", animationDelay: "-0.19s" }}
-          />
-          <span
-            className="pug-pixel-splash absolute bottom-[4px] left-[84%] h-[2px] w-[6px]"
-            style={{ backgroundColor: "#dcf0ff", animationDelay: "-0.65s" }}
-          />
+          <span className="pug-pixel-splash absolute bottom-[4px] left-[14%] h-[2px] w-[6px]" style={{ backgroundColor: "#dcf0ff", animationDelay: "0s" }} />
+          <span className="pug-pixel-splash absolute bottom-[6px] left-[38%] h-[2px] w-[6px]" style={{ backgroundColor: "#dcf0ff", animationDelay: "-0.42s" }} />
+          <span className="pug-pixel-splash absolute bottom-[5px] left-[62%] h-[2px] w-[6px]" style={{ backgroundColor: "#dcf0ff", animationDelay: "-0.19s" }} />
+          <span className="pug-pixel-splash absolute bottom-[4px] left-[84%] h-[2px] w-[6px]" style={{ backgroundColor: "#dcf0ff", animationDelay: "-0.65s" }} />
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * Crisp 2x2-pixel grass tile faithfully modeled on Picture 3's dense organic curved blades.
+ * Uses userSpaceOnUse SVG <pattern> so blades stay razor-sharp at EVERY width (never stretched).
+ * Each column entry is [xPx, heightPx, curveDir (-1 left, 0 straight, 1 right), colorIdx].
+ */
+const GRASS_TILE_W = 128; // 64 pixel columns * 2px
+const GRASS_TILE_H = 26;  // 13 pixel rows * 2px
+
+const GRASS_BLADES_SPEC: ReadonlyArray<readonly [number, number, -1 | 0 | 1, 0 | 1 | 2 | 3 | 4]> = [
+  // Dense organic Picture-3 meadow rhythm: curved arching clumps + varied heights
+  [0, 5, -1, 1], [1, 8, -1, 2], [2, 10, -1, 0], [3, 6, 0, 3], [4, 4, 1, 4],
+  [5, 7, 1, 2], [6, 9, 1, 1], [7, 5, 0, 3], [8, 3, 0, 4],
+  [9, 6, -1, 0], [10, 4, 0, 2], [11, 7, 0, 3], [12, 11, 1, 1], [13, 8, 1, 4],
+  [14, 5, 1, 2], [15, 4, 0, 3], [16, 6, -1, 1], [17, 3, 0, 2],
+  [18, 7, -1, 0], [19, 9, -1, 2], [20, 6, 0, 4], [21, 5, 1, 3], [22, 8, 1, 1],
+  [23, 10, 1, 0], [24, 6, 1, 3], [25, 4, 0, 4], [26, 3, 0, 2],
+  [27, 5, -1, 1], [28, 8, -1, 0], [29, 12, -1, 2], [30, 9, 0, 3], [31, 6, 0, 4],
+  [32, 4, 1, 2], [33, 7, 1, 3], [34, 10, 1, 1], [35, 6, 1, 4], [36, 3, 0, 2],
+  [37, 5, -1, 0], [38, 7, -1, 3], [39, 9, -1, 1], [40, 5, 0, 4], [41, 4, 0, 2],
+  [42, 6, 1, 3], [43, 11, 1, 0], [44, 8, 1, 2], [45, 5, 1, 4], [46, 3, 0, 1],
+  [47, 6, -1, 2], [48, 9, -1, 3], [49, 10, -1, 0], [50, 7, 0, 4], [51, 4, 0, 2],
+  [52, 5, 1, 1], [53, 8, 1, 3], [54, 6, 1, 4], [55, 4, 0, 2],
+  [56, 7, -1, 0], [57, 11, -1, 1], [58, 8, -1, 3], [59, 5, 0, 4], [60, 4, 1, 2],
+  [61, 6, 1, 3], [62, 9, 1, 0], [63, 5, 1, 1],
+];
+
+function GrassPatternContents({
+  colors,
+  windShift,
+  showFlowers,
+  flowerA,
+  flowerB,
+}: {
+  colors: readonly [string, string, string, string, string];
+  windShift: 0 | 1;
+  showFlowers: boolean;
+  flowerA: string;
+  flowerB: string;
+}) {
+  const px = 2;
+  const rows = GRASS_TILE_H / px; // 13
+  return (
+    <g shapeRendering="crispEdges">
+      {/* Ground bed base (varied 2-row lush meadow edge, no harsh dark bar) */}
+      <rect x={0} y={(rows - 2) * px} width={GRASS_TILE_W} height={px * 2} fill={colors[2]} />
+      <rect x={0} y={(rows - 1) * px} width={GRASS_TILE_W} height={px} fill={colors[3]} />
+
+      {/* Organic pixel-dithered base tufts */}
+      {GRASS_BLADES_SPEC.map(([col, h, dir, ci]) => {
+        const baseColor = colors[ci];
+        const shadeColor = colors[Math.max(0, ci - 1) as 0 | 1 | 2 | 3 | 4];
+        const tipColor = ci === 0 ? colors[1] : colors[Math.min(4, ci + 1) as 0 | 1 | 2 | 3 | 4];
+        const x0 = col * px;
+        const baseH = Math.max(2, Math.floor(h * 0.45));
+        const midH = Math.max(1, Math.floor(h * 0.35));
+        const tipY = Math.max(0, rows - h);
+        const shift1 = dir + (h >= 7 ? windShift : 0);
+        const shift2 = dir * (h >= 9 ? 2 : 1) + (h >= 5 ? windShift : 0);
+        const baseY = (rows - baseH) * px;
+        const midY = Math.max(0, (rows - baseH - midH) * px);
+        const tipYpx = tipY * px;
+        const wraps = (x: number) => ((x % GRASS_TILE_W) + GRASS_TILE_W) % GRASS_TILE_W;
+
+        return (
+          <g key={col}>
+            {/* Rooted base pixel column */}
+            <rect x={x0} y={baseY} width={px} height={baseH * px} fill={ci >= 3 ? baseColor : shadeColor} />
+            {/* Mid blade curving naturally left or right */}
+            {h >= 4 && (
+              <rect
+                x={wraps(x0 + shift1 * px)}
+                y={midY}
+                width={px}
+                height={Math.max(px, baseY - midY)}
+                fill={baseColor}
+              />
+            )}
+            {/* Delicate single-pixel curved blade tip */}
+            {h >= 6 && (
+              <rect
+                x={wraps(x0 + shift2 * px)}
+                y={tipYpx}
+                width={px}
+                height={Math.max(px, midY - tipYpx)}
+                fill={tipColor}
+              />
+            )}
+            {/* Occasional extra sunlit sparkle pixel along the lower tuft */}
+            {ci === 4 && (
+              <rect x={wraps(x0 + px)} y={(rows - 2) * px} width={px} height={px} fill={colors[4]} />
+            )}
+            {/* Dark valley shadow pixel between dense clumps for crisp depth */}
+            {ci === 0 && (
+              <rect x={x0} y={(rows - 1) * px} width={px} height={px} fill={colors[0]} />
+            )}
+          </g>
+        );
+      })}
+
+      {/* Tiny 2x2 pixel wildflowers nestled inside the blades */}
+      {showFlowers && (
+        <>
+          <rect x={14} y={(rows - 4) * px} width={px} height={px} fill={flowerA} />
+          <rect x={42} y={(rows - 5) * px} width={px} height={px} fill={flowerB} />
+          <rect x={44} y={(rows - 5) * px} width={px} height={px} fill={MEADOW_FLOWER_GOLD} />
+          <rect x={82} y={(rows - 4) * px} width={px} height={px} fill={flowerA} />
+          <rect x={110} y={(rows - 5) * px} width={px} height={px} fill={MEADOW_FLOWER_WHITE} />
+          <rect x={112} y={(rows - 4) * px} width={px} height={px} fill={MEADOW_FLOWER_GOLD} />
+        </>
+      )}
+    </g>
   );
 }
 
@@ -774,150 +1129,96 @@ function LivelyPixelGrassLayer({
   reducedMotion: boolean;
   bloomCount: number;
 }) {
-  const dark =
-    tone === "sakura"
-      ? "#3f7052"
-      : tone === "night"
-        ? "#18332c"
-        : tone === "snow"
-          ? "#8fa8ba"
-          : tone === "sand"
-            ? "#5b8e60"
-            : MEADOW_GRASS_DARK;
-  const mid =
-    tone === "sakura"
-      ? "#6da86f"
-      : tone === "night"
-        ? "#2a5443"
-        : tone === "snow"
-          ? "#c7dae8"
-          : tone === "sand"
-            ? "#85b874"
-            : MEADOW_GRASS_MID;
-  const bright =
-    tone === "sakura"
-      ? "#b5e08e"
-      : tone === "night"
-        ? "#40785a"
-        : tone === "snow"
-          ? "#eef6fc"
-          : tone === "sand"
-            ? "#b4d98c"
-            : MEADOW_GRASS_BRIGHT;
-  const tip =
-    tone === "snow"
-      ? "#ffffff"
-      : tone === "night"
-        ? "#63a378"
-        : MEADOW_GRASS_TIP;
+  const uid = useId().replace(/:/g, "");
+  // Exact Picture-3 lush 5-shade pixel grass ramp + harmonized scene palettes
+  const palette: readonly [string, string, string, string, string] =
+    tone === "night"
+      ? ["#0f2422", "#1a3c34", "#275845", "#3c7a59", "#64a678"]
+      : tone === "snow"
+        ? ["#6c8da8", "#8fb0c9", "#bdd5e6", "#dfeef7", "#ffffff"]
+        : tone === "sand"
+          ? ["#24543a", "#387847", "#56a052", "#84c45e", "#b8e482"]
+          : tone === "sakura"
+            ? ["#1c5230", "#2f753d", "#4ea049", "#7ec752", "#b4e372"]
+            : ["#154728", "#246c36", "#429840", "#72be46", "#aae05e"];
 
-  const swayA = reducedMotion ? undefined : "pug-grass-wave-a";
-  const swayB = reducedMotion ? undefined : "pug-grass-wave-b";
-  const swayC = reducedMotion ? undefined : "pug-grass-wave-c";
-
-  const tufts = [3, 12, 22, 32, 42, 52, 62, 72, 82, 92, 102, 112];
+  const flowerA = tone === "sakura" ? "#ffc2d1" : MEADOW_FLOWER_WHITE;
+  const flowerB = tone === "sakura" ? "#ff9eb5" : MEADOW_FLOWER_PINK;
+  const pat0 = `pg0-${uid}`;
+  const pat1 = `pg1-${uid}`;
+  const showFlowers = tone !== "snow" && (bloomCount > 0 || tone === "meadow" || tone === "sakura");
 
   return (
     <svg
-      width="240"
-      height="32"
-      viewBox="0 0 120 16"
-      preserveAspectRatio="xMidYMax slice"
+      width="100%"
+      height={GRASS_TILE_H}
       shapeRendering="crispEdges"
-      className="pointer-events-none absolute inset-x-0 bottom-0 z-[4] h-[30px] w-full"
+      className="pointer-events-none absolute inset-x-0 bottom-0 z-[4] block w-full"
+      style={{ height: `${GRASS_TILE_H}px` }}
     >
-      {/* Back denser midground pixel turf strip */}
-      <rect x="0" y="14" width="120" height="2" fill={dark} />
-      {tufts.map((tx, idx) => {
-        const cls = idx % 3 === 0 ? swayA : idx % 3 === 1 ? swayB : swayC;
-        return (
-          <g
-            key={`mg-${tx}`}
-            className={cls}
-            style={{ transformOrigin: `${tx + 2}px 16px` }}
+      <defs>
+        <pattern
+          id={pat0}
+          width={GRASS_TILE_W}
+          height={GRASS_TILE_H}
+          patternUnits="userSpaceOnUse"
+        >
+          <GrassPatternContents
+            colors={palette}
+            windShift={0}
+            showFlowers={showFlowers}
+            flowerA={flowerA}
+            flowerB={flowerB}
+          />
+        </pattern>
+        {!reducedMotion && (
+          <pattern
+            id={pat1}
+            width={GRASS_TILE_W}
+            height={GRASS_TILE_H}
+            patternUnits="userSpaceOnUse"
           >
-            <rect x={tx} y="11" width="1" height="5" fill={dark} />
-            <rect x={tx + 2} y="9" width="1" height="7" fill={mid} />
-            <rect x={tx + 4} y="10" width="1" height="6" fill={bright} />
-            {idx % 2 === 0 && <rect x={tx + 2} y="8" width="1" height="1" fill={tip} />}
-            <rect x={tx + 6} y="11" width="1" height="5" fill={mid} />
-            <rect x={tx + 7} y="12" width="1" height="4" fill={dark} />
-          </g>
-        );
-      })}
+            <GrassPatternContents
+              colors={palette}
+              windShift={1}
+              showFlowers={showFlowers}
+              flowerA={flowerA}
+              flowerB={flowerB}
+            />
+          </pattern>
+        )}
+      </defs>
 
-      {/* Foreground lively flower & tall blade accents */}
-      <g className={swayB} style={{ transformOrigin: "14px 16px" }}>
-        <rect x="13" y="10" width="1" height="6" fill={mid} />
-        <rect x="12" y="9" width="1" height="1" fill={tone === "sakura" ? "#ffc2d1" : MEADOW_FLOWER_WHITE} />
-        <rect x="14" y="9" width="1" height="1" fill={tone === "sakura" ? "#ffc2d1" : MEADOW_FLOWER_WHITE} />
-        <rect x="13" y="8" width="1" height="1" fill={MEADOW_FLOWER_GOLD} />
-      </g>
-      <g className={swayC} style={{ transformOrigin: "40px 16px" }}>
-        <rect x="39" y="9" width="1" height="7" fill={bright} />
-        <rect x="38" y="8" width="3" height="1" fill={tone === "snow" ? MEADOW_FLOWER_BLUE : MEADOW_FLOWER_PINK} />
-        <rect x="39" y="7" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-      </g>
-      <g className={swayA} style={{ transformOrigin: "68px 16px" }}>
-        <rect x="67" y="10" width="1" height="6" fill={mid} />
-        <rect x="66" y="9" width="1" height="1" fill={MEADOW_FLOWER_GOLD} />
-        <rect x="68" y="9" width="1" height="1" fill={MEADOW_FLOWER_GOLD} />
-        <rect x="67" y="8" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-      </g>
-      <g className={swayB} style={{ transformOrigin: "96px 16px" }}>
-        <rect x="95" y="9" width="1" height="7" fill={bright} />
-        <rect x="94" y="8" width="1" height="1" fill={tone === "sakura" ? "#ffb3c6" : MEADOW_FLOWER_LILAC} />
-        <rect x="96" y="8" width="1" height="1" fill={tone === "sakura" ? "#ffb3c6" : MEADOW_FLOWER_WHITE} />
-        <rect x="95" y="7" width="1" height="1" fill={MEADOW_FLOWER_GOLD} />
-      </g>
-
-      {/* Session-earned blooms */}
-      {bloomCount >= 1 && (
-        <g className={swayA} style={{ transformOrigin: "26px 16px" }}>
-          <rect x="26" y="11" width="1" height="5" fill={mid} />
-          <rect x="25" y="10" width="1" height="1" fill={MEADOW_FLOWER_PINK} />
-          <rect x="27" y="10" width="1" height="1" fill={MEADOW_FLOWER_PINK} />
-          <rect x="26" y="9" width="1" height="1" fill={MEADOW_FLOWER_GOLD} />
-        </g>
-      )}
-      {bloomCount >= 2 && (
-        <g className={swayC} style={{ transformOrigin: "56px 16px" }}>
-          <rect x="56" y="10" width="1" height="6" fill={bright} />
-          <rect x="55" y="9" width="3" height="1" fill={MEADOW_FLOWER_GOLD} />
-          <rect x="56" y="8" width="1" height="1" fill="#fff5b8" />
-        </g>
-      )}
-      {bloomCount >= 3 && (
-        <g>
-          <rect x="76" y="12" width="2" height="4" fill="#e9dfc7" />
-          <rect x="75" y="10" width="4" height="2" fill="#b84a5a" />
-          <rect x="76" y="10" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-        </g>
-      )}
-      {bloomCount >= 4 && (
-        <g className={swayB} style={{ transformOrigin: "106px 16px" }}>
-          <rect x="106" y="11" width="1" height="5" fill={mid} />
-          <rect x="105" y="9" width="3" height="2" fill={MEADOW_FLOWER_BLUE} />
-          <rect x="106" y="9" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-        </g>
-      )}
-      {bloomCount >= 5 && (
-        <g className={swayA} style={{ transformOrigin: "48px 16px" }}>
-          <rect x="48" y="10" width="1" height="6" fill={bright} />
-          <rect x="47" y="9" width="3" height="1" fill={MEADOW_FLOWER_LILAC} />
-          <rect x="48" y="8" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-        </g>
-      )}
-      {bloomCount >= 6 && (
-        <g>
-          <rect x="88" y="10" width="1" height="6" fill={OUTLINE} />
-          <rect x="87" y="8" width="3" height="3" fill={OUTLINE} />
-          <rect x="88" y="9" width="1" height="1" fill="#ffe785" />
-        </g>
+      <rect
+        x="0"
+        y="0"
+        width="100%"
+        height={GRASS_TILE_H}
+        fill={`url(#${pat0})`}
+        className={reducedMotion ? undefined : "pug-grass-f0-a"}
+      />
+      {!reducedMotion && (
+        <rect
+          x="0"
+          y="0"
+          width="100%"
+          height={GRASS_TILE_H}
+          fill={`url(#${pat1})`}
+          className="pug-grass-f1-a"
+        />
       )}
     </svg>
   );
 }
+
+const SCENE_IMAGE_MAP: Partial<Record<CompanionBackgroundId, string>> = {
+  meadow: "/pug-meadow.jpg",
+  sakura: "/scenes/sakura.webp",
+  desk: "/scenes/desk.webp",
+  "night-camp": "/scenes/night-camp.webp",
+  "snow-cabin": "/scenes/snow-cabin.webp",
+  boardwalk: "/scenes/boardwalk.webp",
+};
 
 export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
   background = "meadow",
@@ -940,14 +1241,16 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
   phase: "init" | "run-right" | "rest-right" | "run-left" | "rest-left";
   bloomCount: number;
 }) {
-  const showSun =
-    meadowWeather === "warm" ||
-    (!isNightSky &&
-      meadowWeather === "clear" &&
-      background !== "night-camp" &&
-      background !== "desk");
-  const showSunFinal = showSun && !(background === "night-camp" || background === "desk");
   const effectiveNight = isNightSky || background === "night-camp";
+  const showSun =
+    meadowWeather === "warm" &&
+    background !== "night-camp" &&
+    background !== "desk";
+  const showClouds =
+    meadowWeather !== "rain" &&
+    background !== "desk" &&
+    background !== "night-camp";
+  const sceneSrc = SCENE_IMAGE_MAP[background] ?? "/pug-meadow.jpg";
 
   return (
     <div
@@ -955,204 +1258,53 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
       className={`pug-meadow-sky-${meadowMood} pug-meadow-weather-${meadowWeather} pointer-events-none absolute inset-0 z-0 overflow-hidden select-none`}
       style={suspended ? { animationPlayState: "paused" } : undefined}
     >
-      {/* Background Scene Art */}
-      {background === "meadow" && (
-        <div
-          className="h-full w-full"
+      {/* Lush 16-bit panoramic pixel-art scene image */}
+      <div
+        className="h-full w-full"
+        style={{
+          transform: `translate3d(${
+            reducedMotion
+              ? 0
+              : phase === "run-right" || phase === "rest-right"
+                ? -6
+                : 6
+          }px, 0, 0)`,
+          transition: isRunning
+            ? "transform 1650ms cubic-bezier(0.32, 0.04, 0.24, 1)"
+            : "transform 700ms ease-out",
+        }}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={sceneSrc}
+          alt=""
+          width={384}
+          height={160}
+          className={`h-full w-full object-cover ${
+            background === "meadow" ? "pug-meadow-breeze object-bottom" : "object-center"
+          }`}
           style={{
-            transform: `translate3d(${
-              reducedMotion
-                ? 0
-                : phase === "run-right" || phase === "rest-right"
-                  ? -6
-                  : 6
-            }px, 0, 0)`,
-            transition: isRunning
-              ? "transform 1650ms cubic-bezier(0.32, 0.04, 0.24, 1)"
-              : "transform 700ms ease-out",
+            imageRendering: "pixelated",
+            animationPlayState: suspended ? "paused" : "running",
           }}
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/pug-meadow.jpg"
-            alt=""
-            width={512}
-            height={286}
-            className="pug-meadow-breeze h-full w-full object-cover object-bottom"
-            style={{
-              imageRendering: "pixelated",
-              animationPlayState: suspended ? "paused" : "running",
-            }}
-          />
-        </div>
+        />
+      </div>
+
+      {/* Subtle sculpted pixel clouds (Picture 6 style) */}
+      {showClouds && background === "meadow" && (
+        <PixelCloudsOverlay reducedMotion={reducedMotion} night={effectiveNight} />
       )}
 
-      {background === "sakura" && (
-        <svg
-          viewBox="0 0 160 64"
-          preserveAspectRatio="xMidYMid slice"
-          shapeRendering="crispEdges"
-          className="h-full w-full"
-        >
-          <rect x="0" y="0" width="160" height="22" fill={effectiveNight ? "#242640" : "#ffdbe8"} />
-          <rect x="0" y="22" width="160" height="22" fill={effectiveNight ? "#353354" : "#ffedf3"} />
-          <rect x="0" y="44" width="160" height="20" fill={effectiveNight ? "#24473a" : "#7cb875"} />
-          <rect x="0" y="54" width="160" height="10" fill={effectiveNight ? "#1a332a" : "#5a9c5f"} />
-          {/* Stone path */}
-          <rect x="0" y="57" width="160" height="5" fill={effectiveNight ? "#4f4b57" : "#dfd3c3"} />
-          <rect x="18" y="58" width="10" height="2" fill={effectiveNight ? "#696370" : "#efe6d8"} />
-          <rect x="54" y="59" width="12" height="2" fill={effectiveNight ? "#696370" : "#efe6d8"} />
-          <rect x="96" y="58" width="14" height="2" fill={effectiveNight ? "#696370" : "#efe6d8"} />
-          {/* Left Sakura Tree */}
-          <rect x="20" y="26" width="6" height="28" fill="#5e3d35" />
-          <rect x="10" y="10" width="26" height="18" fill="#f294b1" />
-          <rect x="14" y="6" width="18" height="10" fill="#ffb8ce" />
-          <rect x="18" y="8" width="10" height="6" fill="#ffd9e5" />
-          {/* Right Sakura Tree */}
-          <rect x="122" y="24" width="7" height="30" fill="#5e3d35" />
-          <rect x="108" y="6" width="34" height="20" fill="#f294b1" />
-          <rect x="114" y="2" width="22" height="12" fill="#ffb8ce" />
-          <rect x="120" y="5" width="12" height="7" fill="#ffd9e5" />
-        </svg>
-      )}
-
-      {background === "desk" && (
-        <svg
-          viewBox="0 0 160 64"
-          preserveAspectRatio="xMidYMid slice"
-          shapeRendering="crispEdges"
-          className="h-full w-full"
-        >
-          {/* Cozy wood-paneled room */}
-          <rect x="0" y="0" width="160" height="46" fill={effectiveNight ? "#2a2328" : "#efe2d0"} />
-          <rect x="0" y="46" width="160" height="18" fill={effectiveNight ? "#3d2d28" : "#a8764c"} />
-          <rect x="0" y="46" width="160" height="2" fill={effectiveNight ? "#594139" : "#c79465"} />
-          {/* Window */}
-          <rect x="66" y="6" width="32" height="26" fill={OUTLINE} />
-          <rect x="68" y="8" width="28" height="22" fill={effectiveNight ? "#1c2842" : "#a6d5f7"} />
-          <rect x="81" y="8" width="2" height="22" fill="#593f34" />
-          <rect x="68" y="18" width="28" height="2" fill="#593f34" />
-          {/* Bookshelf left */}
-          <rect x="12" y="6" width="34" height="40" fill="#5c3e30" />
-          <rect x="15" y="10" width="28" height="10" fill="#3a271f" />
-          <rect x="17" y="12" width="4" height="8" fill="#c45c6e" />
-          <rect x="22" y="11" width="3" height="9" fill="#5a9c5f" />
-          <rect x="26" y="13" width="5" height="7" fill="#f4be5e" />
-          <rect x="33" y="11" width="4" height="9" fill="#6387b8" />
-          <rect x="15" y="24" width="28" height="10" fill="#3a271f" />
-          <rect x="18" y="26" width="5" height="8" fill="#7c63a8" />
-          <rect x="25" y="25" width="4" height="9" fill="#e0924d" />
-          <rect x="31" y="27" width="6" height="7" fill="#d97f90" />
-          {/* Desk lamp right */}
-          <rect x="126" y="42" width="12" height="4" fill="#3b3235" />
-          <rect x="131" y="24" width="2" height="18" fill="#5e5154" />
-          <rect x="122" y="18" width="14" height="7" fill="#c48e47" />
-          <rect x="124" y="23" width="10" height="2" fill="#ffe785" />
-          {/* Potted pixel plant */}
-          <rect x="108" y="38" width="8" height="8" fill="#b86b4b" />
-          <rect x="107" y="37" width="10" height="2" fill="#cf7f5b" />
-          <rect x="110" y="31" width="4" height="6" fill="#5a9c5f" />
-          <rect x="108" y="29" width="3" height="4" fill="#8fd66e" />
-          <rect x="113" y="28" width="3" height="4" fill="#8fd66e" />
-        </svg>
-      )}
-
-      {background === "night-camp" && (
-        <svg
-          viewBox="0 0 160 64"
-          preserveAspectRatio="xMidYMax slice"
-          shapeRendering="crispEdges"
-          className="h-full w-full"
-        >
-          <rect x="0" y="0" width="160" height="20" fill="#101829" />
-          <rect x="0" y="20" width="160" height="22" fill="#1b2a42" />
-          <rect x="0" y="42" width="160" height="22" fill="#17302a" />
-          {/* Pine tree silhouettes */}
-          <rect x="14" y="28" width="14" height="14" fill="#0f211e" />
-          <rect x="17" y="20" width="8" height="10" fill="#0f211e" />
-          <rect x="19" y="14" width="4" height="6" fill="#0f211e" />
-          <rect x="124" y="26" width="18" height="16" fill="#0f211e" />
-          <rect x="128" y="16" width="10" height="12" fill="#0f211e" />
-          <rect x="131" y="10" width="4" height="6" fill="#0f211e" />
-          {/* Tent */}
-          <rect x="40" y="36" width="22" height="14" fill="#7d3947" />
-          <rect x="44" y="30" width="14" height="6" fill="#9c4a5a" />
-          <rect x="48" y="38" width="6" height="12" fill="#2b1b22" />
-          {/* Pixel campfire */}
-          <rect x="86" y="50" width="14" height="3" fill="#5c3e30" />
-          <rect x="89" y="48" width="8" height="3" fill="#3a271f" />
-          <g className={reducedMotion ? undefined : "pug-pixel-flame"} style={{ transformOrigin: "93px 49px" }}>
-            <rect x="90" y="42" width="6" height="7" fill="#eb7331" />
-            <rect x="91" y="39" width="4" height="5" fill="#f7b731" />
-            <rect x="92" y="43" width="2" height="4" fill="#fff2a6" />
-          </g>
-        </svg>
-      )}
-
-      {background === "snow-cabin" && (
-        <svg
-          viewBox="0 0 160 64"
-          preserveAspectRatio="xMidYMax slice"
-          shapeRendering="crispEdges"
-          className="h-full w-full"
-        >
-          <rect x="0" y="0" width="160" height="24" fill={effectiveNight ? "#1a2538" : "#9ec2de"} />
-          <rect x="0" y="24" width="160" height="20" fill={effectiveNight ? "#2b3a54" : "#cfe4f2"} />
-          <rect x="0" y="44" width="160" height="20" fill={effectiveNight ? "#a3b8cc" : "#eef6fc"} />
-          <rect x="0" y="54" width="160" height="10" fill={effectiveNight ? "#8399b0" : "#d8e9f5"} />
-          {/* Cabin */}
-          <rect x="94" y="28" width="34" height="20" fill="#734b38" />
-          <rect x="90" y="24" width="42" height="5" fill="#e6f2fa" />
-          <rect x="96" y="18" width="30" height="7" fill="#ffffff" />
-          <rect x="102" y="34" width="8" height="8" fill="#ffe085" />
-          <rect x="105" y="34" width="2" height="8" fill="#734b38" />
-          <rect x="116" y="35" width="7" height="13" fill="#4f3225" />
-          {/* Snow pines */}
-          <rect x="20" y="22" width="14" height="22" fill="#325954" />
-          <rect x="22" y="16" width="10" height="8" fill="#eef6fc" />
-          <rect x="44" y="28" width="12" height="16" fill="#274743" />
-          <rect x="46" y="23" width="8" height="6" fill="#eef6fc" />
-        </svg>
-      )}
-
-      {background === "boardwalk" && (
-        <svg
-          viewBox="0 0 160 64"
-          preserveAspectRatio="xMidYMid slice"
-          shapeRendering="crispEdges"
-          className="h-full w-full"
-        >
-          <rect x="0" y="0" width="160" height="22" fill={effectiveNight ? "#1a2845" : "#87c9f2"} />
-          <rect x="0" y="22" width="160" height="14" fill={effectiveNight ? "#2a3e63" : "#cdebfb"} />
-          {/* Animated ocean band */}
-          <rect x="0" y="36" width="160" height="14" fill={effectiveNight ? "#1e4b6b" : "#3a8fbf"} />
-          <g className={reducedMotion ? undefined : "pug-pixel-wave-shift"}>
-            <rect x="4" y="38" width="14" height="2" fill="#8fd6f2" />
-            <rect x="38" y="42" width="18" height="2" fill="#8fd6f2" />
-            <rect x="78" y="39" width="16" height="2" fill="#8fd6f2" />
-            <rect x="118" y="43" width="20" height="2" fill="#8fd6f2" />
-          </g>
-          {/* Sandy beach + wooden boardwalk */}
-          <rect x="0" y="49" width="160" height="15" fill={effectiveNight ? "#7d6b52" : "#edd29d"} />
-          <rect x="0" y="54" width="160" height="10" fill={effectiveNight ? "#594333" : "#9c6d49"} />
-          <rect x="10" y="46" width="3" height="10" fill="#6e4b30" />
-          <rect x="50" y="46" width="3" height="10" fill="#6e4b30" />
-          <rect x="90" y="46" width="3" height="10" fill="#6e4b30" />
-          <rect x="130" y="46" width="3" height="10" fill="#6e4b30" />
-          <rect x="0" y="47" width="160" height="2" fill="#b8845c" />
-        </svg>
-      )}
-
-      {/* Pixel sun (crisp stepped pixels + rays, zero blurry radial gradient) */}
-      {showSunFinal && (
+      {/* Pixel sun when Warm weather is active */}
+      {showSun && (
         <PixelSunOverlay reducedMotion={reducedMotion} warmWeather={meadowWeather === "warm"} />
       )}
 
       {/* Subtle theme veil */}
       <div className="pug-meadow-atmosphere" />
 
-      {/* Night / twilight pixel moon & twinkling stars */}
-      {effectiveNight && background !== "desk" && (
+      {/* Night pixel moon & twinkling stars for meadow night mood */}
+      {effectiveNight && background === "meadow" && (
         <svg
           width="240"
           height="42"
@@ -1172,7 +1324,7 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
         </svg>
       )}
 
-      {/* Super-lively multi-layer pixel grass */}
+      {/* Picture-3 organic curved pixel grass tufts with 2-frame stepped wind */}
       {background !== "desk" && (
         <LivelyPixelGrassLayer
           tone={
@@ -1229,7 +1381,7 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
         </div>
       )}
 
-      {/* Pixel pollen motes (day/sunset) or glowing fireflies (night) */}
+      {/* Pixel pollen motes or fireflies */}
       {background !== "snow-cabin" && (
         <>
           <span
@@ -1256,7 +1408,7 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
         </>
       )}
 
-      {/* Crisp pixel butterfly in clear daytime meadow/sakura */}
+      {/* Pixel butterfly on clear day meadow/sakura */}
       {(background === "meadow" || background === "sakura") &&
         !effectiveNight &&
         meadowWeather !== "rain" && (
@@ -1277,7 +1429,7 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
           </div>
         )}
 
-      {/* Crisp pixelated rain clouds + blocky drops + ground splashes */}
+      {/* Blocky pixel rain clouds + drops + splashes */}
       {meadowWeather === "rain" && <PixelRainOverlay reducedMotion={reducedMotion} />}
     </div>
   );

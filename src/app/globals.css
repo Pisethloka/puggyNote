@@ -963,31 +963,65 @@
   background: transparent;
 }
 
-.pug-grass-wave-a {
-  animation: pug-grass-wave 2.1s steps(4, end) infinite;
+/* Stepped 2-frame pixel wind toggle (zero skewX distortion) */
+.pug-grass-f0-a {
+  animation: pug-grass-show-0 1.4s steps(1, end) infinite;
+}
+.pug-grass-f1-a {
+  animation: pug-grass-show-1 1.4s steps(1, end) infinite;
+}
+.pug-grass-f0-b {
+  animation: pug-grass-show-0 1.75s steps(1, end) -0.55s infinite;
+}
+.pug-grass-f1-b {
+  animation: pug-grass-show-1 1.75s steps(1, end) -0.55s infinite;
+}
+.pug-grass-f0-c {
+  animation: pug-grass-show-0 1.55s steps(1, end) -1.05s infinite;
+}
+.pug-grass-f1-c {
+  animation: pug-grass-show-1 1.55s steps(1, end) -1.05s infinite;
 }
 
-.pug-grass-wave-b {
-  animation: pug-grass-wave 2.5s steps(4, end) -0.9s infinite;
-}
-
-.pug-grass-wave-c {
-  animation: pug-grass-wave 1.85s steps(3, end) -0.45s infinite;
-}
-
-@keyframes pug-grass-wave {
+@keyframes pug-grass-show-0 {
   0%,
-  100% {
-    transform: skewX(0deg);
+  49.9% {
+    opacity: 1;
   }
-  25% {
-    transform: skewX(11deg);
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes pug-grass-show-1 {
+  0%,
+  49.9% {
+    opacity: 0;
+  }
+  50%,
+  100% {
+    opacity: 1;
+  }
+}
+
+.pug-cloud-drift-slow {
+  animation: pug-cloud-drift 28s linear infinite;
+}
+
+.pug-cloud-drift-mid {
+  animation: pug-cloud-drift 21s linear -9s infinite;
+}
+
+@keyframes pug-cloud-drift {
+  0% {
+    transform: translate3d(-18px, 0, 0);
   }
   50% {
-    transform: skewX(3deg);
+    transform: translate3d(18px, 0, 0);
   }
-  75% {
-    transform: skewX(-10deg);
+  100% {
+    transform: translate3d(-18px, 0, 0);
   }
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ThemeId } from "@/types/notes";
 import {
   COMPANION_ANIMALS,
@@ -57,6 +57,14 @@ export function CompanionWardrobePanel({
   const [previewWeather, setPreviewWeather] = useState<MeadowWeather>("clear");
   const [nameDraft, setNameDraft] = useState(profile.displayName);
   const [shopError, setShopError] = useState<string | null>(null);
+  const [previewTick, setPreviewTick] = useState(0);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setPreviewTick((t) => (t + 1) % 24);
+    }, 460);
+    return () => window.clearInterval(id);
+  }, []);
 
   const checkIn = getNextCheckInPreview(profile);
   const mood = themeToMood(theme);
@@ -285,12 +293,12 @@ export function CompanionWardrobePanel({
               animal={profile.equippedAnimal}
               hat={profile.equippedHat}
               pose="sit"
-              idleTick={2}
+              idleTick={previewTick}
               hovered={false}
               reducedMotion={false}
               mood="idle"
               width={96}
-              height={100}
+              height={104}
             />
           </div>
           <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5">
