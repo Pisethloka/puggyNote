@@ -3,6 +3,13 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { WorkspaceData } from "@/types/notes";
 import {
+  loadCloudSyncConfig,
+  runCloudSyncNow,
+  saveCloudSyncConfig,
+  type CloudSyncConfig,
+  type CloudSyncMode,
+} from "@/lib/cloud-sync";
+import {
   CloseGlyph,
   CopyGlyph,
   DownloadGlyph,
@@ -47,6 +54,11 @@ export function SyncDialog({ onMerged, onClose }: SyncDialogProps) {
   const [syncingPeer, setSyncingPeer] = useState(false);
   const [mergingZip, setMergingZip] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [activeTab, setActiveTab] = useState<"lan" | "cloud">("lan");
+  const [cloudConfig, setCloudConfig] = useState<CloudSyncConfig>(() =>
+    loadCloudSyncConfig()
+  );
+  const [cloudBusy, setCloudBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -184,13 +196,41 @@ export function SyncDialog({ onMerged, onClose }: SyncDialogProps) {
     }
   };
 
+  const handleCloudSyncSaveAndRun = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCloudBusy(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    const toSave: CloudSyncConfig = {
+      ...cloudConfig,
+      enabled: true,
+      lastError: null,
+    };
+    saveCloudSyncConfig(toSave);
+    setCloudConfig(toSave);
+    try {
+      const result = await runCloudSyncNow(toSave);
+      setCloudConfig(result.config);
+      if (result.workspace) onMerged(result.workspace);
+      setStatusMessage(result.summary);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Cloud sync failed.";
+      const failed: CloudSyncConfig = { ...toSave, lastError: msg };
+      saveCloudSyncConfig(failed);
+      setCloudConfig(failed);
+      setErrorMessage(msg);
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={{ backgroundColor: "rgba(10, 12, 16, 0.56)" }}
       role="dialog"
       aria-modal="true"
-      aria-label="Local Wi-Fi Sync"
+      aria-label="Sync and Cloud Backup"
     >
       <div
         className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl border p-4 shadow-2xl"
@@ -203,7 +243,7 @@ export function SyncDialog({ onMerged, onClose }: SyncDialogProps) {
         <div className="mb-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <WifiSyncGlyph size={18} className="text-[var(--accent)]" />
-            <h2 className="text-base font-semibold">Local Wi-Fi Sync</h2>
+            <h2 className="text-base font-semibold">Sync Devices</h2>
           </div>
           <button
             type="button"
@@ -219,6 +259,255 @@ export function SyncDialog({ onMerged, onClose }: SyncDialogProps) {
           </button>
         </div>
 
+        {/* Tab switcher: Local Wi-Fi vs Auto Cloud / Background */}
+        <div
+          className="mb-3 grid grid-cols-2 gap-1 rounded-xl border p-1"
+          style={{
+            backgroundColor: "var(--bg-canvas)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          {(
+            [
+              { id: "lan", label: "Local Wi-Fi" },
+              { id: "cloud", label: "Auto Cloud / Background" },
+            ] as const
+          ).map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  setErrorMessage(null);
+                  setStatusMessage(null);
+                }}
+                className="min-h-[38px] rounded-lg border text-xs font-semibold transition-colors"
+                style={{
+                  borderColor: active ? "var(--accent)" : "transparent",
+                  backgroundColor: active
+                    ? "var(--surface-selected)"
+                    : "transparent",
+                  color: active ? "var(--accent)" : "var(--text-secondary)",
+                }}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {activeTab === "cloud" ? (
+          <form onSubmit={handleCloudSyncSaveAndRun} className="space-y-3">
+            <p className="text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+              Automatically sync your tablet, phone, and PC in the background using newest-wins merge via any WebDAV cloud (Nextcloud, Koofr, Synology, InfiniCLOUD) or a remembered home Wi-Fi peer.
+            </p>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  { id: "webdav", label: "WebDAV Cloud" },
+                  { id: "peer", label: "Home Wi-Fi Peer" },
+                ] as Array<{ id: CloudSyncMode; label: string }>
+              ).map((m) => {
+                const active = cloudConfig.mode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      setCloudConfig((prev) => ({ ...prev, mode: m.id }))
+                    }
+                    className="min-h-[38px] rounded-xl border text-xs font-semibold"
+                    style={{
+                      borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                      backgroundColor: active
+                        ? "var(--surface-selected)"
+                        : "var(--bg-canvas)",
+                      color: active ? "var(--accent)" : "var(--text-secondary)",
+                    }}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {cloudConfig.mode === "webdav" ? (
+              <div
+                className="space-y-2 rounded-xl border p-3"
+                style={{
+                  backgroundColor: "var(--bg-canvas)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <input
+                  type="url"
+                  value={cloudConfig.webdavUrl}
+                  onChange={(e) =>
+                    setCloudConfig((prev) => ({ ...prev, webdavUrl: e.target.value }))
+                  }
+                  placeholder="https://cloud.example.com/dav/puggyNote"
+                  aria-label="WebDAV folder URL"
+                  className="min-h-[42px] w-full rounded-xl border px-3 text-xs outline-none"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                />
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    value={cloudConfig.username}
+                    onChange={(e) =>
+                      setCloudConfig((prev) => ({ ...prev, username: e.target.value }))
+                    }
+                    placeholder="Username"
+                    aria-label="WebDAV username"
+                    className="min-h-[42px] rounded-xl border px-3 text-xs outline-none"
+                    style={{
+                      backgroundColor: "var(--bg-elevated)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                  />
+                  <input
+                    type="password"
+                    value={cloudConfig.password}
+                    onChange={(e) =>
+                      setCloudConfig((prev) => ({ ...prev, password: e.target.value }))
+                    }
+                    placeholder="App password / token"
+                    aria-label="WebDAV password or app token"
+                    className="min-h-[42px] rounded-xl border px-3 text-xs outline-none"
+                    style={{
+                      backgroundColor: "var(--bg-elevated)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div
+                className="grid grid-cols-1 gap-2 rounded-xl border p-3 sm:grid-cols-3"
+                style={{
+                  backgroundColor: "var(--bg-canvas)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <input
+                  type="text"
+                  value={cloudConfig.peerUrl}
+                  onChange={(e) =>
+                    setCloudConfig((prev) => ({ ...prev, peerUrl: e.target.value }))
+                  }
+                  placeholder="192.168.1.42:45821"
+                  aria-label="Remembered peer IP address and port"
+                  className="min-h-[42px] rounded-xl border px-3 text-xs outline-none sm:col-span-2"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={cloudConfig.peerPin}
+                  onChange={(e) =>
+                    setCloudConfig((prev) => ({
+                      ...prev,
+                      peerPin: e.target.value.replace(/\D/g, "").slice(0, 6),
+                    }))
+                  }
+                  placeholder="6-digit PIN"
+                  aria-label="Remembered peer PIN"
+                  className="min-h-[42px] rounded-xl border px-3 text-center font-mono text-sm tracking-widest outline-none"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                />
+              </div>
+            )}
+
+            <div
+              className="space-y-2 rounded-xl border p-3 text-xs"
+              style={{
+                backgroundColor: "var(--bg-canvas)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>Enable background auto-sync</span>
+                <input
+                  type="checkbox"
+                  checked={cloudConfig.enabled}
+                  onChange={(e) => {
+                    const next = { ...cloudConfig, enabled: e.target.checked };
+                    setCloudConfig(next);
+                    saveCloudSyncConfig(next);
+                  }}
+                  className="h-4 w-4 accent-[var(--accent)]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>Auto-sync after note edits</span>
+                <input
+                  type="checkbox"
+                  checked={cloudConfig.autoOnSave}
+                  onChange={(e) => {
+                    const next = { ...cloudConfig, autoOnSave: e.target.checked };
+                    setCloudConfig(next);
+                    saveCloudSyncConfig(next);
+                  }}
+                  className="h-4 w-4 accent-[var(--accent)]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>Auto-sync when opening or resuming app</span>
+                <input
+                  type="checkbox"
+                  checked={cloudConfig.autoOnResume}
+                  onChange={(e) => {
+                    const next = { ...cloudConfig, autoOnResume: e.target.checked };
+                    setCloudConfig(next);
+                    saveCloudSyncConfig(next);
+                  }}
+                  className="h-4 w-4 accent-[var(--accent)]"
+                />
+              </label>
+            </div>
+
+            {cloudConfig.lastSyncedAt && (
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                Last sync: {new Date(cloudConfig.lastSyncedAt).toLocaleString()}
+                {cloudConfig.lastSummary ? ` (${cloudConfig.lastSummary})` : ""}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={cloudBusy}
+              className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl text-xs font-semibold disabled:opacity-50"
+              style={{
+                backgroundColor: "var(--accent)",
+                color: "#ffffff",
+              }}
+            >
+              <SyncGlyph size={14} />
+              <span>{cloudBusy ? "Syncing..." : "Save & Sync Now"}</span>
+            </button>
+          </form>
+        ) : (
+          <>
         <p className="mb-3 text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
           Sync notes, handwriting, PDFs, and voice recordings offline over your home Wi-Fi using newest-wins conflict merge. Existing local notes are preserved.
         </p>
@@ -389,6 +678,8 @@ export function SyncDialog({ onMerged, onClose }: SyncDialogProps) {
             <span>{mergingZip ? "Merging..." : "Merge Sync ZIP"}</span>
           </button>
         </div>
+          </>
+        )}
 
         {statusMessage && (
           <p

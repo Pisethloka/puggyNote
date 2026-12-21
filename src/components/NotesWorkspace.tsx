@@ -31,9 +31,11 @@ import {
   createEmptyPenNoteContent,
   createEmptyPenNoteDocument,
   extractPenNotePlainText,
+  findFirstMatchingPenPage,
   isPenNoteContent,
   serializePenNoteContent,
 } from "@/lib/sketch";
+import { loadCloudSyncConfig, runCloudSyncNow } from "@/lib/cloud-sync";
 
 const PEN_PLAIN_TEXT_CACHE_MAX = 300;
 const PEN_PLAIN_TEXT_CACHE = new Map<string, string>();
@@ -229,6 +231,36 @@ export function NotesWorkspace() {
     setEntranceActive(false);
   }, []);
 
+  const lastBgSyncRef = useRef<number>(0);
+  const bgSyncRunningRef = useRef<boolean>(false);
+  const saveBgSyncTimerRef = useRef<number | null>(null);
+  const applyWorkspaceRef = useRef<(ws: WorkspaceData) => void>(() => {});
+  const createNoteForIntentRef = useRef<(title?: string) => Promise<void>>(async () => {});
+
+  const triggerBackgroundSync = useCallback(async () => {
+    if (bgSyncRunningRef.current) return;
+    const now = Date.now();
+    if (now - lastBgSyncRef.current < 20_000) return;
+    const cfg = loadCloudSyncConfig();
+    if (!cfg.enabled) return;
+    if (cfg.mode === "webdav" && !cfg.webdavUrl.trim()) return;
+    if (cfg.mode === "peer" && (!cfg.peerUrl.trim() || !/^\d{6}$/.test(cfg.peerPin.trim()))) {
+      return;
+    }
+    bgSyncRunningRef.current = true;
+    lastBgSyncRef.current = now;
+    try {
+      const res = await runCloudSyncNow(cfg);
+      if (res.workspace) {
+        applyWorkspaceRef.current(res.workspace);
+      }
+    } catch {
+      // Silent retry on next save or resume
+    } finally {
+      bgSyncRunningRef.current = false;
+    }
+  }, []);
+
   useEffect(() => {
     const onMultiWindow = (ev: Event) => {
       const detail = (ev as CustomEvent<{ active?: boolean }>).detail;
@@ -238,6 +270,118 @@ export function NotesWorkspace() {
     window.addEventListener("puggy:multiwindow", onMultiWindow);
     return () => window.removeEventListener("puggy:multiwindow", onMultiWindow);
   }, []);
+
+  useEffect(() => {
+    const onVis = () => {
+      if (!document.hidden && loadCloudSyncConfig().autoOnResume) {
+        void triggerBackgroundSync();
+      }
+    };
+    const t = window.setTimeout(() => {
+      if (loadCloudSyncConfig().autoOnResume) {
+        void triggerBackgroundSync();
+      }
+    }, 3500);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.clearTimeout(t);
+      document.removeEventListener("visibilitychange", onVis);
+      if (saveBgSyncTimerRef.current !== null) {
+        window.clearTimeout(saveBgSyncTimerRef.current);
+      }
+    };
+  }, [triggerBackgroundSync]);
+
+  // Handle Android Launcher Shortcuts (new_note / search / focus) and Share Intents
+  useEffect(() => {
+    const processPendingIntent = async () => {
+      const bridge = (window as unknown as {
+        PuggyAndroid?: { consumePendingAndroidIntent?: () => string };
+      }).PuggyAndroid;
+      if (!bridge?.consumePendingAndroidIntent) return;
+      let raw = "";
+      try {
+        raw = bridge.consumePendingAndroidIntent();
+      } catch {
+        return;
+      }
+      if (!raw) return;
+      try {
+        const payload = JSON.parse(raw) as {
+          action?: string;
+          filename?: string;
+          mimeType?: string;
+          base64?: string;
+          text?: string;
+        };
+        if (payload.action === "new_note") {
+          await createNoteForIntentRef.current();
+          return;
+        }
+        if (payload.action === "search") {
+          setActiveNoteId(null);
+          setCompactSearchOpen(true);
+          window.setTimeout(() => {
+            const input = document.querySelector<HTMLInputElement>('input[type="search"]');
+            input?.focus();
+          }, 120);
+          return;
+        }
+        if (payload.action === "focus") {
+          setActiveNoteId(null);
+          setViewMode("browse");
+          try {
+            localStorage.setItem("puggy-companion-collapsed", "0");
+            window.dispatchEvent(new Event("puggy-companion-collapse-change"));
+          } catch {
+            // Ignore
+          }
+          if (!focusTimer.running) focusTimer.toggle();
+          return;
+        }
+        if (
+          payload.action === "share_image" ||
+          payload.action === "share_pdf" ||
+          payload.action === "share_text"
+        ) {
+          const kind =
+            payload.action === "share_pdf"
+              ? "pdf"
+              : payload.action === "share_image"
+                ? "image"
+                : "text";
+          const currentOpen = activeNoteId ? notes.find((n) => n.id === activeNoteId) : null;
+          if (!currentOpen || !isPenNoteContent(currentOpen.content)) {
+            await createNoteForIntentRef.current(
+              payload.filename?.replace(/\.[^.]+$/, "") || "Shared Note"
+            );
+          }
+          window.setTimeout(() => {
+            window.dispatchEvent(
+              new CustomEvent("puggy:insert-shared-media", {
+                detail: {
+                  kind,
+                  filename: payload.filename,
+                  mimeType: payload.mimeType,
+                  base64: payload.base64,
+                  text: payload.text,
+                },
+              })
+            );
+          }, 420);
+        }
+      } catch {
+        // Ignore malformed intent payload
+      }
+    };
+    const onIntent = () => void processPendingIntent();
+    const timer = window.setTimeout(() => void processPendingIntent(), 500);
+    window.addEventListener("puggy:android-intent", onIntent);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("puggy:android-intent", onIntent);
+    };
+  }, [activeNoteId, focusTimer, notes]);
 
   useEffect(() => {
     return installGlobalClickMotion();
@@ -952,9 +1096,29 @@ export function NotesWorkspace() {
       if (updates.folderId !== undefined) {
         await refreshWorkspaceSilent();
       }
+      const syncCfg = loadCloudSyncConfig();
+      if (syncCfg.enabled && syncCfg.autoOnSave) {
+        if (saveBgSyncTimerRef.current !== null) {
+          window.clearTimeout(saveBgSyncTimerRef.current);
+        }
+        saveBgSyncTimerRef.current = window.setTimeout(() => {
+          saveBgSyncTimerRef.current = null;
+          void triggerBackgroundSync();
+        }, 30_000);
+      }
     },
-    [refreshWorkspaceSilent]
+    [refreshWorkspaceSilent, triggerBackgroundSync]
   );
+
+  useEffect(() => {
+    applyWorkspaceRef.current = applyWorkspace;
+    createNoteForIntentRef.current = async (title?: string) => {
+      await handleCreateNote(viewMode === "browse" ? currentFolderId : null, {
+        ...(title ? { title } : {}),
+        content: createEmptyPenNoteContent("ruled"),
+      });
+    };
+  }, [applyWorkspace, currentFolderId, handleCreateNote, viewMode]);
 
   const handleCreateCalendarTask = useCallback(
     async (input: {
@@ -3321,6 +3485,12 @@ export function NotesWorkspace() {
                     note={activeNote}
                     allNotes={notes}
                     folders={folders}
+                    initialPageIndex={
+                      searchQuery.trim()
+                        ? findFirstMatchingPenPage(activeNote.content, searchQuery.trim())
+                        : 0
+                    }
+                    initialSearchQuery={searchQuery.trim()}
                     compactFocusMode={splitFocusActive}
                     onToggleCompactFocus={() =>
                       setSplitFocusOverride((prev) => !(prev ?? inMultiWindow))

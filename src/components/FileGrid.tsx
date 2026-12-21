@@ -12,6 +12,8 @@ import type { DragPayload } from "@/components/Sidebar";
 import { resolveNoteCoverUrl } from "@/lib/note-covers";
 import {
   SKETCH_COLORS,
+  STICKY_NOTE_COLORS,
+  getPaperLineColors,
   type PenNoteSvgPreview,
   type SketchColorValue,
   extractPenNoteSvgPreview,
@@ -115,6 +117,13 @@ function PenPagePreviewSvg({ preview }: { preview: PenNoteSvgPreview }) {
   const { width, height, bg } = preview;
   const backImages = preview.images.filter((im) => im.layer !== "front");
   const frontImages = preview.images.filter((im) => im.layer === "front");
+  const { lineColor, accentColor } = getPaperLineColors(
+    preview.paperColor,
+    "var(--border-control)",
+    "var(--accent)"
+  );
+  const templateLineOpacity = preview.paperColor ? 0.85 : 0.3;
+  const templateAccentOpacity = preview.paperColor ? 0.92 : 0.38;
 
   const renderTemplate = () => {
     if (preview.pdfBgAttId || bg === "plain") return null;
@@ -130,8 +139,8 @@ function PenPagePreviewSvg({ preview }: { preview: PenNoteSvgPreview }) {
       return (
         <g>
           <g
-            stroke="var(--border-control)"
-            strokeOpacity="0.30"
+            stroke={lineColor}
+            strokeOpacity={templateLineOpacity}
             strokeWidth={strokeWidth}
           >
             {lines.map((y) => (
@@ -143,8 +152,8 @@ function PenPagePreviewSvg({ preview }: { preview: PenNoteSvgPreview }) {
             y1="0"
             x2="74.5"
             y2={height}
-            stroke="var(--accent)"
-            strokeOpacity="0.34"
+            stroke={accentColor}
+            strokeOpacity={templateAccentOpacity}
             strokeWidth="2.8"
           />
         </g>
@@ -160,8 +169,8 @@ function PenPagePreviewSvg({ preview }: { preview: PenNoteSvgPreview }) {
       for (let y = step; y < height; y += step) ys.push(y);
       return (
         <g
-          stroke="var(--border-control)"
-          strokeOpacity="0.28"
+          stroke={lineColor}
+          strokeOpacity={templateLineOpacity}
           strokeWidth={strokeWidth}
         >
           {xs.map((x) => (
@@ -182,12 +191,12 @@ function PenPagePreviewSvg({ preview }: { preview: PenNoteSvgPreview }) {
       for (let y = headerY + 36; y < footerY; y += 36) lines.push(y);
       return (
         <g>
-          <g stroke="var(--border-control)" strokeOpacity="0.28" strokeWidth="2.0">
+          <g stroke={lineColor} strokeOpacity={templateLineOpacity} strokeWidth="2.0">
             {lines.map((y) => (
               <line key={y} x1={cueX} y1={y} x2={width} y2={y} />
             ))}
           </g>
-          <g stroke="var(--accent)" strokeOpacity="0.45" strokeWidth="3.2">
+          <g stroke={accentColor} strokeOpacity={templateAccentOpacity} strokeWidth="3.2">
             <line x1="0" y1={headerY} x2={width} y2={headerY} />
             <line x1={cueX} y1={headerY} x2={cueX} y2={footerY} />
             <line x1="0" y1={footerY} x2={width} y2={footerY} />
@@ -208,7 +217,7 @@ function PenPagePreviewSvg({ preview }: { preview: PenNoteSvgPreview }) {
         y += staffHeight + staffGap;
       }
       return (
-        <g stroke="var(--border-control)" strokeOpacity="0.38" strokeWidth="2.4">
+        <g stroke={lineColor} strokeOpacity={templateLineOpacity} strokeWidth="2.4">
           {staves.map((topY) => (
             <g key={topY}>
               {[0, 1, 2, 3, 4].map((idx) => {
@@ -324,6 +333,24 @@ function PenPagePreviewSvg({ preview }: { preview: PenNoteSvgPreview }) {
               </tspan>
             ))}
           </text>
+        );
+      })}
+      {preview.stickies.map((sn, idx) => {
+        const pal =
+          STICKY_NOTE_COLORS.find((c) => c.id === sn.color) ??
+          STICKY_NOTE_COLORS[0];
+        return (
+          <rect
+            key={`sn-${idx}`}
+            x={sn.x}
+            y={sn.y}
+            width={sn.collapsed ? 46 : sn.w}
+            height={sn.collapsed ? 46 : sn.h}
+            rx={sn.collapsed ? 10 : 14}
+            fill={pal.bg}
+            stroke={pal.border}
+            strokeWidth="3"
+          />
         );
       })}
     </svg>
@@ -1538,7 +1565,7 @@ function FileGridInner({
                                   : "var(--border-subtle)",
                                 backgroundColor: penPreview.pdfBgAttId
                                   ? "#ffffff"
-                                  : "var(--pen-paper)",
+                                  : penPreview.paperColor || "var(--pen-paper)",
                                 boxShadow: isSelected
                                   ? "0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--accent), 0 8px 18px -6px rgba(0,0,0,0.28)"
                                   : "0 8px 18px -8px rgba(0,0,0,0.24), 0 2px 5px rgba(0,0,0,0.12)",

@@ -1,4 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">"puggyNote"</string>
     <string name="main_activity_title">"puggyNote"</string>
+    <string name="shortcut_new_note_short">New Note</string>
+    <string name="shortcut_new_note_long">Create a new pen note</string>
+    <string name="shortcut_search_short">Search</string>
+    <string name="shortcut_search_long">Search all notes</string>
+    <string name="shortcut_focus_short">Focus</string>
+    <string name="shortcut_focus_long">Start a study focus session</string>
+    <string name="widget_description">Quickly start a new note, search, or begin a Focus session in puggyNote</string>
+    <string name="widget_new_note">New Note</string>
+    <string name="widget_search">Search</string>
+    <string name="widget_focus">Focus</string>
 </resources>

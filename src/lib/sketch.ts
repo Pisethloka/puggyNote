@@ -75,14 +75,38 @@ export interface SketchTextItem {
   align?: "left" | "center" | "right";
 }
 
+export type PenScrollDirection = "vertical" | "horizontal" | "book";
+export type PenPageOrientation = "portrait" | "landscape";
+export type SketchStickyColor =
+  | "butter"
+  | "blush"
+  | "mint"
+  | "sky"
+  | "lavender";
+
+export interface SketchStickyNote {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  color: SketchStickyColor;
+  text: string;
+  collapsed?: boolean;
+}
+
 export interface SketchPage {
   id: string;
   w?: number;
   h: number;
   bg?: SketchPaperBg;
+  paperColor?: string;
+  bookmarked?: boolean;
+  bookmarkLabel?: string;
   pdfBg?: SketchPdfBgRef;
   images?: SketchImageItem[];
   texts?: SketchTextItem[];
+  stickies?: SketchStickyNote[];
   strokes: SketchStroke[];
 }
 
@@ -92,6 +116,7 @@ export interface SketchAudioMemo {
   filename: string;
   durationMs: number;
   createdAt: string;
+  transcript?: string;
 }
 
 export interface SketchFavoriteSlot {
@@ -116,6 +141,10 @@ export interface PenNoteDocument {
   h: number;
   bg: SketchPaperBg;
   cover?: string;
+  pageOrientation?: PenPageOrientation;
+  scrollDirection?: PenScrollDirection;
+  paperColor?: string;
+  invertPdfDark?: boolean;
   pages: SketchPage[];
   ocrText?: string;
   audio?: SketchAudioMemo[];
@@ -164,8 +193,62 @@ export const SKETCH_DEFAULT_HEIGHT = 340;
 
 export const PEN_NOTE_DEFAULT_WIDTH = 960;
 export const PEN_NOTE_DEFAULT_HEIGHT = 1358;
+export const PEN_NOTE_LANDSCAPE_WIDTH = 1358;
+export const PEN_NOTE_LANDSCAPE_HEIGHT = 960;
 export const PEN_NOTE_MIN_HEIGHT = 800;
 export const PEN_NOTE_STEP_HEIGHT = 600;
+
+export const STICKY_NOTE_COLORS: Array<{
+  id: SketchStickyColor;
+  label: string;
+  bg: string;
+  border: string;
+  ink: string;
+}> = [
+  { id: "butter", label: "Butter", bg: "#fef3c7", border: "#d4b04c", ink: "#1c1b1a" },
+  { id: "blush", label: "Blush", bg: "#fce7f3", border: "#d485ae", ink: "#1c1b1a" },
+  { id: "mint", label: "Mint", bg: "#dcfce7", border: "#6db486", ink: "#1c1b1a" },
+  { id: "sky", label: "Sky", bg: "#e0f2fe", border: "#6da5cf", ink: "#1c1b1a" },
+  { id: "lavender", label: "Lavender", bg: "#ede9fe", border: "#9887d8", ink: "#1c1b1a" },
+];
+
+export const PAGE_COLOR_PRESETS: Array<{ label: string; value: string }> = [
+  { label: "White", value: "#ffffff" },
+  { label: "Cream", value: "#fbf7ee" },
+  { label: "Sage", value: "#eef5ef" },
+  { label: "Mist", value: "#eef3f8" },
+  { label: "Charcoal", value: "#1c212b" },
+  { label: "Black", value: "#000000" },
+];
+
+export function isDarkHexColor(hex: string): boolean {
+  if (!isHexColor(hex)) return false;
+  const r = Number.parseInt(hex.slice(1, 3), 16);
+  const g = Number.parseInt(hex.slice(3, 5), 16);
+  const b = Number.parseInt(hex.slice(5, 7), 16);
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return lum < 128;
+}
+
+export function getPaperLineColors(
+  paperHex: string | undefined,
+  fallbackBorder: string,
+  fallbackAccent: string
+): { lineColor: string; accentColor: string } {
+  if (!paperHex || !isHexColor(paperHex)) {
+    return { lineColor: fallbackBorder, accentColor: fallbackAccent };
+  }
+  if (isDarkHexColor(paperHex)) {
+    return {
+      lineColor: "rgba(255, 255, 255, 0.28)",
+      accentColor: "rgba(232, 155, 169, 0.62)",
+    };
+  }
+  return {
+    lineColor: "rgba(45, 42, 38, 0.28)",
+    accentColor: "rgba(131, 63, 77, 0.50)",
+  };
+}
 
 const PEN_NOTE_FENCE_RE = /^\s*```pen-note\s*\r?\n([\s\S]*?)\r?\n```\s*$/i;
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
@@ -474,12 +557,55 @@ export function serializeSketchPayload(doc: SketchDocument): string {
   return JSON.stringify(clean);
 }
 
+const VALID_STICKY_COLORS = new Set<SketchStickyColor>([
+  "butter",
+  "blush",
+  "mint",
+  "sky",
+  "lavender",
+]);
+const VALID_SCROLL_DIRS = new Set<PenScrollDirection>([
+  "vertical",
+  "horizontal",
+  "book",
+]);
+const VALID_ORIENTATIONS = new Set<PenPageOrientation>(["portrait", "landscape"]);
+
+function sanitizeStickyNote(raw: unknown): SketchStickyNote | null {
+  if (!raw || typeof raw !== "object") return null;
+  const s = raw as Partial<SketchStickyNote>;
+  if (typeof s.id !== "string" || !s.id.trim()) return null;
+  const x = Number.isFinite(Number(s.x)) ? Math.max(0, round1(Number(s.x))) : 80;
+  const y = Number.isFinite(Number(s.y)) ? Math.max(0, round1(Number(s.y))) : 80;
+  const w = Number.isFinite(Number(s.w))
+    ? Math.max(150, Math.min(480, Math.round(Number(s.w))))
+    : 240;
+  const h = Number.isFinite(Number(s.h))
+    ? Math.max(110, Math.min(420, Math.round(Number(s.h))))
+    : 170;
+  const color: SketchStickyColor = VALID_STICKY_COLORS.has(s.color as SketchStickyColor)
+    ? (s.color as SketchStickyColor)
+    : "butter";
+  const text = typeof s.text === "string" ? s.text.slice(0, 4000) : "";
+  return {
+    id: s.id.trim().slice(0, 80),
+    x,
+    y,
+    w,
+    h,
+    color,
+    text,
+    ...(s.collapsed ? { collapsed: true } : {}),
+  };
+}
+
 function sanitizeFavorites(raw: unknown): SketchFavoriteSlot[] {
   if (!Array.isArray(raw) || raw.length === 0) {
     return DEFAULT_FAVORITE_SLOTS.map((slot) => ({ ...slot }));
   }
+  const limit = Math.min(5, Math.max(1, raw.length));
   const slots: SketchFavoriteSlot[] = [];
-  for (let i = 0; i < 3; i += 1) {
+  for (let i = 0; i < limit; i += 1) {
     const candidate = raw[i] as Partial<SketchFavoriteSlot> | undefined;
     const def = DEFAULT_FAVORITE_SLOTS[i] ?? DEFAULT_FAVORITE_SLOTS[0];
     if (!candidate || typeof candidate !== "object") {
@@ -521,7 +647,18 @@ function sanitizeAudioList(raw: unknown): SketchAudioMemo[] | undefined {
       typeof m.createdAt === "string" && m.createdAt.trim()
         ? m.createdAt
         : new Date().toISOString();
-    memos.push({ id: m.id.trim(), url, filename, durationMs, createdAt });
+    const transcript =
+      typeof m.transcript === "string" && m.transcript.trim()
+        ? m.transcript.trim().slice(0, 20000)
+        : undefined;
+    memos.push({
+      id: m.id.trim(),
+      url,
+      filename,
+      durationMs,
+      createdAt,
+      ...(transcript ? { transcript } : {}),
+    });
   }
   return memos.length > 0 ? memos : undefined;
 }
@@ -581,6 +718,20 @@ export function parsePenNoteContent(content: string): PenNoteDocument {
               .map((tx) => sanitizeTextItem(tx))
               .filter((tx): tx is SketchTextItem => tx !== null)
           : [];
+        const stickies = Array.isArray(rawPage.stickies)
+          ? rawPage.stickies
+              .map((sn) => sanitizeStickyNote(sn))
+              .filter((sn): sn is SketchStickyNote => sn !== null)
+          : [];
+        const paperColor =
+          typeof rawPage.paperColor === "string" && isHexColor(rawPage.paperColor.trim())
+            ? rawPage.paperColor.trim().toLowerCase()
+            : undefined;
+        const bookmarked = Boolean(rawPage.bookmarked);
+        const bookmarkLabel =
+          typeof rawPage.bookmarkLabel === "string" && rawPage.bookmarkLabel.trim()
+            ? rawPage.bookmarkLabel.trim().slice(0, 60)
+            : undefined;
         pages.push({
           id:
             typeof rawPage.id === "string" && rawPage.id.trim()
@@ -589,9 +740,13 @@ export function parsePenNoteContent(content: string): PenNoteDocument {
           w: pageW,
           h: pageH,
           bg: pageBg,
+          ...(paperColor ? { paperColor } : {}),
+          ...(bookmarked ? { bookmarked: true } : {}),
+          ...(bookmarkLabel ? { bookmarkLabel } : {}),
           ...(pdfBg ? { pdfBg } : {}),
           ...(images.length > 0 ? { images } : {}),
           ...(texts.length > 0 ? { texts } : {}),
+          ...(stickies.length > 0 ? { stickies } : {}),
           strokes,
         });
       });
@@ -626,6 +781,17 @@ export function parsePenNoteContent(content: string): PenNoteDocument {
     const audio = sanitizeAudioList(parsed.audio);
     const cover = sanitizeNoteCover(parsed.cover);
     const favorites = sanitizeFavorites(parsed.favorites);
+    const pageOrientation = VALID_ORIENTATIONS.has(parsed.pageOrientation as PenPageOrientation)
+      ? (parsed.pageOrientation as PenPageOrientation)
+      : undefined;
+    const scrollDirection = VALID_SCROLL_DIRS.has(parsed.scrollDirection as PenScrollDirection)
+      ? (parsed.scrollDirection as PenScrollDirection)
+      : undefined;
+    const paperColor =
+      typeof parsed.paperColor === "string" && isHexColor(parsed.paperColor.trim())
+        ? parsed.paperColor.trim().toLowerCase()
+        : undefined;
+    const invertPdfDark = parsed.invertPdfDark === true ? true : undefined;
 
     return {
       v: 2,
@@ -633,6 +799,10 @@ export function parsePenNoteContent(content: string): PenNoteDocument {
       h: defaultH,
       bg: defaultBg,
       ...(cover ? { cover } : {}),
+      ...(pageOrientation ? { pageOrientation } : {}),
+      ...(scrollDirection ? { scrollDirection } : {}),
+      ...(paperColor ? { paperColor } : {}),
+      ...(invertPdfDark ? { invertPdfDark } : {}),
       pages,
       ...(ocrText ? { ocrText } : {}),
       ...(audio ? { audio } : {}),
@@ -673,26 +843,57 @@ export function serializePenNoteContent(doc: PenNoteDocument): string {
           .map((tx) => sanitizeTextItem(tx))
           .filter((tx): tx is SketchTextItem => tx !== null)
       : [];
+    const stickies = Array.isArray(pg.stickies)
+      ? pg.stickies
+          .map((sn) => sanitizeStickyNote(sn))
+          .filter((sn): sn is SketchStickyNote => sn !== null)
+      : [];
+    const cleanPaperColor =
+      typeof pg.paperColor === "string" && isHexColor(pg.paperColor.trim())
+        ? pg.paperColor.trim().toLowerCase()
+        : undefined;
+    const bookmarkLabel =
+      typeof pg.bookmarkLabel === "string" && pg.bookmarkLabel.trim()
+        ? pg.bookmarkLabel.trim().slice(0, 60)
+        : undefined;
     const out: SketchPage = {
       id: pg.id?.trim() || `p${idx + 1}`,
       w: cleanW,
       h: cleanH,
       bg: cleanBg,
+      ...(cleanPaperColor ? { paperColor: cleanPaperColor } : {}),
+      ...(pg.bookmarked ? { bookmarked: true } : {}),
+      ...(bookmarkLabel ? { bookmarkLabel } : {}),
       ...(pg.pdfBg?.attId ? { pdfBg: pg.pdfBg } : {}),
       ...(images.length > 0 ? { images } : {}),
       ...(texts.length > 0 ? { texts } : {}),
+      ...(stickies.length > 0 ? { stickies } : {}),
       strokes,
     };
     return out;
   });
 
   const cover = sanitizeNoteCover(doc.cover);
+  const pageOrientation = VALID_ORIENTATIONS.has(doc.pageOrientation as PenPageOrientation)
+    ? doc.pageOrientation
+    : undefined;
+  const scrollDirection = VALID_SCROLL_DIRS.has(doc.scrollDirection as PenScrollDirection)
+    ? doc.scrollDirection
+    : undefined;
+  const docPaperColor =
+    typeof doc.paperColor === "string" && isHexColor(doc.paperColor.trim())
+      ? doc.paperColor.trim().toLowerCase()
+      : undefined;
   const payload: PenNoteDocument = {
     v: 2,
     w: defaultW,
     h: defaultH,
     bg: defaultBg,
     ...(cover ? { cover } : {}),
+    ...(pageOrientation ? { pageOrientation } : {}),
+    ...(scrollDirection ? { scrollDirection } : {}),
+    ...(docPaperColor ? { paperColor: docPaperColor } : {}),
+    ...(doc.invertPdfDark ? { invertPdfDark: true } : {}),
     pages,
     ...(doc.ocrText && doc.ocrText.trim() ? { ocrText: doc.ocrText.trim() } : {}),
     ...(doc.audio && doc.audio.length > 0 ? { audio: doc.audio } : {}),
@@ -712,10 +913,26 @@ export function extractPenNotePlainText(content: string): string {
   const doc = parsePenNoteContent(content);
   const chunks: string[] = [];
   for (const pg of doc.pages) {
+    if (pg.bookmarkLabel && pg.bookmarkLabel.trim()) {
+      chunks.push(pg.bookmarkLabel.trim());
+    }
     if (pg.texts && pg.texts.length > 0) {
       for (const tx of pg.texts) {
         const trimmed = tx.text.trim();
         if (trimmed) chunks.push(trimmed);
+      }
+    }
+    if (pg.stickies && pg.stickies.length > 0) {
+      for (const sn of pg.stickies) {
+        const trimmed = sn.text.trim();
+        if (trimmed) chunks.push(trimmed);
+      }
+    }
+  }
+  if (doc.audio && doc.audio.length > 0) {
+    for (const memo of doc.audio) {
+      if (memo.transcript && memo.transcript.trim()) {
+        chunks.push(memo.transcript.trim());
       }
     }
   }
@@ -723,6 +940,20 @@ export function extractPenNotePlainText(content: string): string {
     chunks.push(doc.ocrText.trim());
   }
   return chunks.join("\n\n");
+}
+
+export function findFirstMatchingPenPage(content: string, rawQuery: string): number {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q || !isPenNoteContent(content)) return 0;
+  const doc = parsePenNoteContent(content);
+  for (let i = 0; i < doc.pages.length; i += 1) {
+    const pg = doc.pages[i];
+    if (pg.bookmarkLabel?.toLowerCase().includes(q)) return i;
+    if (pg.pdfBg?.label?.toLowerCase().includes(q)) return i;
+    if (pg.texts?.some((tx) => tx.text.toLowerCase().includes(q))) return i;
+    if (pg.stickies?.some((sn) => sn.text.toLowerCase().includes(q))) return i;
+  }
+  return 0;
 }
 
 export function extractPenNoteMeta(content: string): {
@@ -747,6 +978,7 @@ export interface PenNoteSvgPreview {
   width: number;
   height: number;
   bg: SketchPaperBg;
+  paperColor?: string;
   cover?: string;
   pdfBgAttId?: string;
   pageCount: number;
@@ -777,6 +1009,14 @@ export interface PenNoteSvgPreview {
     bold?: boolean;
     italic?: boolean;
     align?: "left" | "center" | "right";
+  }>;
+  stickies: Array<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    color: SketchStickyColor;
+    collapsed?: boolean;
   }>;
 }
 
@@ -858,10 +1098,24 @@ export function extractPenNoteSvgPreview(
     ? combinedTyped.slice(0, 140)
     : undefined;
 
+  const stickies: PenNoteSvgPreview["stickies"] = (firstPage?.stickies ?? [])
+    .slice(0, 8)
+    .map((sn) => ({
+      x: sn.x,
+      y: sn.y,
+      w: sn.w,
+      h: sn.h,
+      color: sn.color,
+      ...(sn.collapsed ? { collapsed: true } : {}),
+    }));
+
+  const paperColor = firstPage?.paperColor ?? doc.paperColor;
+
   return {
     width,
     height: previewHeight,
     bg: firstPage?.bg ?? doc.bg,
+    ...(paperColor ? { paperColor } : {}),
     ...(doc.cover ? { cover: doc.cover } : {}),
     pdfBgAttId: firstPage?.pdfBg?.attId,
     pageCount: doc.pages.length,
@@ -870,6 +1124,7 @@ export function extractPenNoteSvgPreview(
     paths,
     images,
     texts,
+    stickies,
   };
 }
 

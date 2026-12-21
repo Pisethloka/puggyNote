@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import {
+  CopyGlyph,
   MicGlyph,
   PauseGlyph,
   PlayGlyph,
@@ -10,13 +11,43 @@ import {
 } from "@/components/icons/UiGlyphs";
 import type { SketchAudioMemo } from "@/lib/sketch";
 
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  0: SpeechRecognitionAlternativeLike;
+}
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+interface SpeechRecognitionLike {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((ev: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+
 interface PenVoiceBarProps {
   visible: boolean;
   memos: SketchAudioMemo[];
   activeMemoId: string | null;
   seekRequest: { memoId: string; ms: number; seq: number } | null;
   onSelectMemo: (id: string | null) => void;
-  onUploadAudio: (blob: Blob, filename: string, durationMs: number) => Promise<SketchAudioMemo | null>;
+  onUploadAudio: (
+    blob: Blob,
+    filename: string,
+    durationMs: number,
+    transcript?: string
+  ) => Promise<SketchAudioMemo | null>;
+  onUpdateMemoTranscript?: (memoId: string, transcript: string) => void;
+  onInsertTranscriptOnPage?: (transcript: string) => void;
   onDeleteMemo: (id: string) => void;
   onRecordStateChange: (recording: boolean, startMs: number) => void;
   onPlaybackChange: (playing: boolean, currentMs: number, memoId: string | null) => void;
@@ -36,6 +67,8 @@ export function PenVoiceBar({
   seekRequest,
   onSelectMemo,
   onUploadAudio,
+  onUpdateMemoTranscript,
+  onInsertTranscriptOnPage,
   onDeleteMemo,
   onRecordStateChange,
   onPlaybackChange,
@@ -46,6 +79,10 @@ export function PenVoiceBar({
   const [playing, setPlaying] = useState(false);
   const [playMs, setPlayMs] = useState(0);
   const [durationMs, setDurationMs] = useState(0);
+  const [transcribeLive, setTranscribeLive] = useState(true);
+  const [liveTranscript, setLiveTranscript] = useState("");
+  const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const [copiedTranscript, setCopiedTranscript] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -54,6 +91,8 @@ export function PenVoiceBar({
   const recordStartPerfRef = useRef<number>(0);
   const timerRef = useRef<number | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const speechRef = useRef<SpeechRecognitionLike | null>(null);
+  const finalTranscriptRef = useRef<string>("");
 
   const selectedMemo =
     memos.find((m) => m.id === activeMemoId) ?? memos[memos.length - 1] ?? null;
@@ -90,6 +129,14 @@ export function PenVoiceBar({
   useEffect(() => {
     return () => {
       if (timerRef.current) window.clearInterval(timerRef.current);
+      if (speechRef.current) {
+        try {
+          speechRef.current.stop();
+        } catch {
+          // Ignore stop errors
+        }
+        speechRef.current = null;
+      }
       if (streamRef.current) {
         for (const t of streamRef.current.getTracks()) t.stop();
       }
@@ -100,6 +147,14 @@ export function PenVoiceBar({
     if (timerRef.current) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
+    }
+    if (speechRef.current) {
+      try {
+        speechRef.current.stop();
+      } catch {
+        // Ignore
+      }
+      speechRef.current = null;
     }
     if (recorderRef.current && recorderRef.current.state !== "inactive") {
       recorderRef.current.stop();
@@ -131,11 +186,51 @@ export function PenVoiceBar({
         : new MediaRecorder(stream);
 
       chunksRef.current = [];
+      finalTranscriptRef.current = "";
+      setLiveTranscript("");
       const startStamp = Date.now();
       recordStartPerfRef.current = performance.now();
       setRecordMs(0);
       setRecording(true);
       onRecordStateChange(true, startStamp);
+
+      if (transcribeLive && typeof window !== "undefined") {
+        const w = window as unknown as {
+          SpeechRecognition?: SpeechRecognitionCtor;
+          webkitSpeechRecognition?: SpeechRecognitionCtor;
+        };
+        const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+        if (Ctor) {
+          try {
+            const sr = new Ctor();
+            sr.continuous = true;
+            sr.interimResults = true;
+            sr.lang = navigator.language || "en-US";
+            sr.onresult = (ev) => {
+              let interim = "";
+              for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
+                const res = ev.results[i];
+                const piece = res[0]?.transcript ?? "";
+                if (res.isFinal) {
+                  finalTranscriptRef.current = `${finalTranscriptRef.current} ${piece}`.trim();
+                } else {
+                  interim += piece;
+                }
+              }
+              setLiveTranscript(
+                `${finalTranscriptRef.current}${interim ? ` ${interim}` : ""}`.trim()
+              );
+            };
+            sr.onerror = () => {
+              // Speech recognition is optional and must not interrupt recording
+            };
+            sr.start();
+            speechRef.current = sr;
+          } catch {
+            // Optional API unavailable on some WebViews
+          }
+        }
+      }
 
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
@@ -156,12 +251,17 @@ export function PenVoiceBar({
         setSavingAudio(true);
         try {
           const stamp = new Date().toISOString().slice(11, 19).replace(/:/g, "-");
+          const transcriptText = finalTranscriptRef.current.trim() || undefined;
           const saved = await onUploadAudio(
             blob,
             `voice-memo-${stamp}.${ext}`,
-            finalDurationMs
+            finalDurationMs,
+            transcriptText
           );
-          if (saved) onSelectMemo(saved.id);
+          if (saved) {
+            onSelectMemo(saved.id);
+            if (transcriptText) setTranscriptOpen(true);
+          }
         } catch (err) {
           setError(err instanceof Error ? err.message : "Failed to save recording.");
         } finally {
@@ -218,8 +318,28 @@ export function PenVoiceBar({
 
       {recording && (
         <span className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
-          Strokes are synced to audio time
+          {liveTranscript
+            ? `"${liveTranscript.slice(-90)}"`
+            : "Strokes are synced to audio time"}
         </span>
+      )}
+
+      {!recording && (
+        <button
+          type="button"
+          aria-pressed={transcribeLive}
+          onClick={() => setTranscribeLive((v) => !v)}
+          className="min-h-[34px] rounded-lg border px-2 text-[11px] font-medium"
+          style={{
+            borderColor: transcribeLive ? "var(--accent)" : "var(--border-subtle)",
+            backgroundColor: transcribeLive
+              ? "var(--surface-selected)"
+              : "var(--bg-canvas)",
+            color: transcribeLive ? "var(--accent)" : "var(--text-secondary)",
+          }}
+        >
+          Transcript: {transcribeLive ? "On" : "Off"}
+        </button>
       )}
 
       {!recording && selectedMemo && (
@@ -320,6 +440,22 @@ export function PenVoiceBar({
 
           <button
             type="button"
+            aria-expanded={transcriptOpen}
+            onClick={() => setTranscriptOpen((v) => !v)}
+            className="min-h-[36px] rounded-lg border px-2.5 text-[11px] font-medium"
+            style={{
+              borderColor: transcriptOpen ? "var(--accent)" : "var(--border-subtle)",
+              backgroundColor: transcriptOpen
+                ? "var(--surface-selected)"
+                : "var(--bg-elevated)",
+              color: transcriptOpen ? "var(--accent)" : "var(--text-primary)",
+            }}
+          >
+            {selectedMemo.transcript ? "View Transcript" : "Add Transcript"}
+          </button>
+
+          <button
+            type="button"
             onClick={() => onDeleteMemo(selectedMemo.id)}
             aria-label="Delete voice memo"
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border"
@@ -332,6 +468,73 @@ export function PenVoiceBar({
             <TrashGlyph size={13} />
           </button>
         </>
+      )}
+
+      {transcriptOpen && selectedMemo && !recording && (
+        <div
+          className="mt-1 w-full space-y-2 rounded-xl border p-2.5"
+          style={{
+            borderColor: "var(--border-subtle)",
+            backgroundColor: "var(--bg-canvas)",
+          }}
+        >
+          <textarea
+            value={selectedMemo.transcript ?? ""}
+            onChange={(e) =>
+              onUpdateMemoTranscript?.(selectedMemo.id, e.target.value)
+            }
+            rows={3}
+            placeholder="Lecture transcript appears here when recorded with Speech Recognition, or type/paste notes manually."
+            aria-label="Voice memo transcript"
+            className="w-full resize-y rounded-lg border p-2 text-xs leading-relaxed outline-none"
+            style={{
+              borderColor: "var(--border-subtle)",
+              backgroundColor: "var(--bg-elevated)",
+              color: "var(--text-primary)",
+            }}
+          />
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={!selectedMemo.transcript?.trim()}
+              onClick={async () => {
+                if (!selectedMemo.transcript) return;
+                try {
+                  await navigator.clipboard.writeText(selectedMemo.transcript);
+                  setCopiedTranscript(true);
+                  window.setTimeout(() => setCopiedTranscript(false), 1600);
+                } catch {
+                  // Ignore
+                }
+              }}
+              className="flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium disabled:opacity-40"
+              style={{
+                borderColor: "var(--border-subtle)",
+                backgroundColor: "var(--bg-elevated)",
+              }}
+            >
+              <CopyGlyph size={12} />
+              <span>{copiedTranscript ? "Copied" : "Copy"}</span>
+            </button>
+            {onInsertTranscriptOnPage && (
+              <button
+                type="button"
+                disabled={!selectedMemo.transcript?.trim()}
+                onClick={() => {
+                  const tx = selectedMemo.transcript?.trim();
+                  if (tx) onInsertTranscriptOnPage(tx);
+                }}
+                className="min-h-[34px] rounded-lg px-2.5 text-[11px] font-semibold disabled:opacity-40"
+                style={{
+                  backgroundColor: "var(--accent)",
+                  color: "#ffffff",
+                }}
+              >
+                Insert on Page
+              </button>
+            )}
+          </div>
+        </div>
       )}
 
       {error && (

@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.text.InputType
 import android.util.Base64
 import android.util.TypedValue
@@ -37,6 +38,9 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import org.json.JSONObject
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -64,6 +68,12 @@ class MainActivity : TauriActivity() {
 
   @Volatile
   private var stylusCurrentlyDown: Boolean = false
+
+  @Volatile
+  private var stylusButtonDown: Boolean = false
+
+  @Volatile
+  private var pendingIntentJson: String? = null
 
   @Volatile
   private var hardwarePalmActive: Boolean = false
@@ -104,6 +114,10 @@ class MainActivity : TauriActivity() {
       stylusCurrentlyDown = false
       if (anyStylusHover && action != MotionEvent.ACTION_HOVER_EXIT) {
         lastStylusTimeMs = now
+        stylusButtonDown =
+          (ev.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY)) != 0
+      } else {
+        stylusButtonDown = false
       }
       return
     }
@@ -153,9 +167,13 @@ class MainActivity : TauriActivity() {
     }
     if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
       stylusCurrentlyDown = false
+      stylusButtonDown = false
       hardwarePalmActive = false
     } else {
       stylusCurrentlyDown = anyStylusDown
+      stylusButtonDown =
+        anyStylusDown &&
+        (ev.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY)) != 0
       hardwarePalmActive = palmDetected
     }
     if (palmDetected) {
@@ -197,6 +215,86 @@ class MainActivity : TauriActivity() {
 
     @JavascriptInterface
     fun isStylusDown(): Boolean = stylusCurrentlyDown
+
+    @JavascriptInterface
+    fun isStylusButtonDown(): Boolean = stylusButtonDown
+
+    @JavascriptInterface
+    fun consumePendingAndroidIntent(): String {
+      val value = pendingIntentJson ?: ""
+      pendingIntentJson = null
+      return value
+    }
+
+    @JavascriptInterface
+    fun webdavDownload(rawUrl: String, authHeader: String): String {
+      val out = JSONObject()
+      return try {
+        val url = URL(rawUrl.trim())
+        if (url.protocol != "http" && url.protocol != "https") {
+          out.put("status", 400).put("error", "Invalid protocol")
+          return out.toString()
+        }
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+          requestMethod = "GET"
+          connectTimeout = 15000
+          readTimeout = 30000
+          if (authHeader.isNotBlank()) setRequestProperty("Authorization", authHeader)
+        }
+        val code = conn.responseCode
+        if (code == 404) {
+          conn.disconnect()
+          return out.put("status", 404).put("base64", "").toString()
+        }
+        if (code !in 200..299) {
+          conn.disconnect()
+          return out.put("status", code).put("error", "Remote server returned HTTP $code").toString()
+        }
+        val bytes = conn.inputStream.use { it.readBytes() }
+        conn.disconnect()
+        if (bytes.size > 55 * 1024 * 1024) {
+          return out.put("status", 413).put("error", "Archive exceeds 55 MB limit").toString()
+        }
+        out.put("status", code).put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP)).toString()
+      } catch (ex: Exception) {
+        out.put("status", 500).put("error", ex.message ?: "Download failed").toString()
+      }
+    }
+
+    @JavascriptInterface
+    fun webdavUpload(rawUrl: String, authHeader: String, base64Body: String): String {
+      val out = JSONObject()
+      return try {
+        val url = URL(rawUrl.trim())
+        if (url.protocol != "http" && url.protocol != "https") {
+          out.put("status", 400).put("error", "Invalid protocol")
+          return out.toString()
+        }
+        val bytes = Base64.decode(base64Body, Base64.DEFAULT)
+        if (bytes.size > 55 * 1024 * 1024) {
+          return out.put("status", 413).put("error", "Archive exceeds 55 MB limit").toString()
+        }
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+          requestMethod = "PUT"
+          doOutput = true
+          connectTimeout = 15000
+          readTimeout = 30000
+          setRequestProperty("Content-Type", "application/zip")
+          if (authHeader.isNotBlank()) setRequestProperty("Authorization", authHeader)
+          setFixedLengthStreamingMode(bytes.size)
+        }
+        conn.outputStream.use { it.write(bytes) }
+        val code = conn.responseCode
+        conn.disconnect()
+        if (code in 200..299) {
+          out.put("status", code).toString()
+        } else {
+          out.put("status", code).put("error", "Remote server returned HTTP $code").toString()
+        }
+      } catch (ex: Exception) {
+        out.put("status", 500).put("error", ex.message ?: "Upload failed").toString()
+      }
+    }
 
     @JavascriptInterface
     fun isPalmActive(): Boolean {
@@ -837,12 +935,105 @@ class MainActivity : TauriActivity() {
     floatingWebView?.onPause()
   }
 
+  private fun resolveDisplayName(uri: Uri, fallback: String): String {
+    return try {
+      contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst()) {
+          val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+          if (idx >= 0) c.getString(idx)?.takeIf { it.isNotBlank() } else null
+        } else {
+          null
+        }
+      } ?: fallback
+    } catch (_: Exception) {
+      fallback
+    }
+  }
+
+  private fun handleIncomingIntent(intent: Intent?) {
+    if (intent == null) return
+    val shortcutAction = intent.getStringExtra("puggy_action")
+    if (shortcutAction == "new_note" || shortcutAction == "search" || shortcutAction == "focus") {
+      pendingIntentJson = JSONObject().put("action", shortcutAction).toString()
+      activeWebView?.post {
+        activeWebView?.evaluateJavascript(
+          "window.dispatchEvent(new CustomEvent('puggy:android-intent'));",
+          null
+        )
+      }
+      return
+    }
+
+    if (intent.action == Intent.ACTION_SEND) {
+      val mime = intent.type ?: ""
+      if (mime.startsWith("text/")) {
+        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+        if (!sharedText.isNullOrEmpty()) {
+          pendingIntentJson = JSONObject()
+            .put("action", "share_text")
+            .put("text", sharedText)
+            .toString()
+          activeWebView?.post {
+            activeWebView?.evaluateJavascript(
+              "window.dispatchEvent(new CustomEvent('puggy:android-intent'));",
+              null
+            )
+          }
+        }
+        return
+      }
+
+      val streamUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+      } else {
+        @Suppress("DEPRECATION")
+        intent.getParcelableExtra(Intent.EXTRA_STREAM)
+      }
+      if (streamUri != null) {
+        Thread {
+          try {
+            val bytes = contentResolver.openInputStream(streamUri)?.use { input ->
+              val maxBytes = 20 * 1024 * 1024
+              val buffer = input.readBytes()
+              if (buffer.size > maxBytes) null else buffer
+            } ?: return@Thread
+            val isPdf = mime.equals("application/pdf", ignoreCase = true) ||
+              streamUri.toString().lowercase().endsWith(".pdf")
+            val filename = resolveDisplayName(streamUri, if (isPdf) "shared.pdf" else "shared.png")
+            val json = JSONObject()
+              .put("action", if (isPdf) "share_pdf" else "share_image")
+              .put("filename", filename)
+              .put("mimeType", if (mime.isNotBlank()) mime else if (isPdf) "application/pdf" else "image/png")
+              .put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+              .toString()
+            pendingIntentJson = json
+            runOnUiThread {
+              activeWebView?.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('puggy:android-intent'));",
+                null
+              )
+            }
+          } catch (_: Exception) {
+            // Ignore unreadable external URI
+          }
+        }.start()
+      }
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleIncomingIntent(intent)
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
     )
     super.onCreate(savedInstanceState)
+    handleIncomingIntent(intent)
 
     val contentView = findViewById<View>(android.R.id.content)
     contentView.setBackgroundColor(Color.parseColor("#161618"))
@@ -885,12 +1076,14 @@ class MainActivity : TauriActivity() {
     super.onWindowFocusChanged(hasFocus)
     if (!hasFocus) {
       stylusCurrentlyDown = false
+      stylusButtonDown = false
       hardwarePalmActive = false
     }
   }
 
   override fun onPause() {
     stylusCurrentlyDown = false
+    stylusButtonDown = false
     hardwarePalmActive = false
     super.onPause()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInMultiWindowMode) {

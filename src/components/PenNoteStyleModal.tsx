@@ -2,7 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { NOTE_COVER_PRESETS, resolveNoteCoverUrl } from "@/lib/note-covers";
-import type { SketchPaperBg } from "@/lib/sketch";
+import {
+  PAGE_COLOR_PRESETS,
+  getPaperLineColors,
+  type PenPageOrientation,
+  type SketchPaperBg,
+} from "@/lib/sketch";
 
 type NoteStyleCategory = "basic" | "academic";
 type NoteStyleSection = "cover" | "page";
@@ -24,109 +29,138 @@ const STYLE_CARDS: StyleCardMeta[] = [
   { id: "music", label: "Music", category: "academic" },
 ];
 
-function PaperPreviewGraphic({ bg }: { bg: SketchPaperBg }) {
+function PaperPreviewGraphic({
+  bg,
+  paperColor,
+  landscape = false,
+}: {
+  bg: SketchPaperBg;
+  paperColor?: string;
+  landscape?: boolean;
+}) {
+  const vw = landscape ? 156 : 120;
+  const vh = landscape ? 120 : 156;
+  const { lineColor, accentColor } = getPaperLineColors(
+    paperColor,
+    "var(--text-secondary)",
+    "var(--accent)"
+  );
+  const fill = paperColor || "var(--pen-paper)";
+  const lineOpacity = paperColor ? 0.85 : 0.52;
+  const accentOpacity = paperColor ? 0.95 : 0.68;
+
   return (
     <svg
-      viewBox="0 0 120 156"
+      viewBox={`0 0 ${vw} ${vh}`}
       className="h-full w-full"
       preserveAspectRatio="none"
       aria-hidden="true"
     >
-      <rect width="120" height="156" fill="var(--pen-paper)" />
+      <rect width={vw} height={vh} fill={fill} />
       {bg === "ruled" && (
         <g>
-          <g stroke="var(--text-secondary)" strokeWidth="1.05" strokeOpacity="0.52">
-            {Array.from({ length: 10 }, (_, i) => {
+          <g stroke={lineColor} strokeWidth="1.05" strokeOpacity={lineOpacity}>
+            {Array.from({ length: Math.floor((vh - 20) / 13) }, (_, i) => {
               const y = 20 + i * 13;
-              return <line key={y} x1="0" y1={y} x2="120" y2={y} />;
+              return <line key={y} x1="0" y1={y} x2={vw} y2={y} />;
             })}
           </g>
           <line
             x1="22"
             y1="0"
             x2="22"
-            y2="156"
-            stroke="var(--accent)"
+            y2={vh}
+            stroke={accentColor}
             strokeWidth="1.2"
-            strokeOpacity="0.65"
+            strokeOpacity={accentOpacity}
           />
         </g>
       )}
       {bg === "ruled-narrow" && (
         <g>
-          <g stroke="var(--text-secondary)" strokeWidth="0.95" strokeOpacity="0.52">
-            {Array.from({ length: 16 }, (_, i) => {
+          <g stroke={lineColor} strokeWidth="0.95" strokeOpacity={lineOpacity}>
+            {Array.from({ length: Math.floor((vh - 14) / 8.5) }, (_, i) => {
               const y = 14 + i * 8.5;
-              return <line key={y} x1="0" y1={y} x2="120" y2={y} />;
+              return <line key={y} x1="0" y1={y} x2={vw} y2={y} />;
             })}
           </g>
           <line
             x1="22"
             y1="0"
             x2="22"
-            y2="156"
-            stroke="var(--accent)"
+            y2={vh}
+            stroke={accentColor}
             strokeWidth="1.2"
-            strokeOpacity="0.65"
+            strokeOpacity={accentOpacity}
           />
         </g>
       )}
       {bg === "grid" && (
-        <g stroke="var(--text-secondary)" strokeWidth="1" strokeOpacity="0.48">
-          {Array.from({ length: 7 }, (_, i) => {
+        <g stroke={lineColor} strokeWidth="1" strokeOpacity={lineOpacity}>
+          {Array.from({ length: Math.floor(vw / 15) }, (_, i) => {
             const x = (i + 1) * 15;
-            return <line key={`x-${x}`} x1={x} y1="0" x2={x} y2="156" />;
+            return <line key={`x-${x}`} x1={x} y1="0" x2={x} y2={vh} />;
           })}
-          {Array.from({ length: 9 }, (_, i) => {
+          {Array.from({ length: Math.floor(vh / 15) }, (_, i) => {
             const y = (i + 1) * 15;
-            return <line key={`y-${y}`} x1="0" y1={y} x2="120" y2={y} />;
+            return <line key={`y-${y}`} x1="0" y1={y} x2={vw} y2={y} />;
           })}
         </g>
       )}
       {bg === "grid-small" && (
-        <g stroke="var(--text-secondary)" strokeWidth="0.85" strokeOpacity="0.46">
-          {Array.from({ length: 12 }, (_, i) => {
+        <g stroke={lineColor} strokeWidth="0.85" strokeOpacity={lineOpacity}>
+          {Array.from({ length: Math.floor(vw / 9.5) }, (_, i) => {
             const x = (i + 1) * 9.5;
-            return <line key={`x-${x}`} x1={x} y1="0" x2={x} y2="156" />;
+            return <line key={`x-${x}`} x1={x} y1="0" x2={x} y2={vh} />;
           })}
-          {Array.from({ length: 15 }, (_, i) => {
+          {Array.from({ length: Math.floor(vh / 9.5) }, (_, i) => {
             const y = (i + 1) * 9.5;
-            return <line key={`y-${y}`} x1="0" y1={y} x2="120" y2={y} />;
+            return <line key={`y-${y}`} x1="0" y1={y} x2={vw} y2={y} />;
           })}
         </g>
       )}
       {bg === "cornell" && (
         <g>
-          <g stroke="var(--text-secondary)" strokeWidth="0.95" strokeOpacity="0.48">
-            {Array.from({ length: 8 }, (_, i) => {
-              const y = 35 + i * 11;
-              return <line key={y} x1="36" y1={y} x2="120" y2={y} />;
+          <g stroke={lineColor} strokeWidth="0.95" strokeOpacity={lineOpacity}>
+            {Array.from({ length: Math.floor((vh - 58) / 11) }, (_, i) => {
+              const y = 34 + i * 11;
+              return <line key={y} x1="36" y1={y} x2={vw} y2={y} />;
             })}
-            <line x1="0" y1="135" x2="120" y2="135" />
-            <line x1="0" y1="146" x2="120" y2="146" />
+            <line x1="0" y1={vh - 20} x2={vw} y2={vh - 20} />
+            <line x1="0" y1={vh - 10} x2={vw} y2={vh - 10} />
           </g>
-          <g stroke="var(--accent)" strokeWidth="1.35" strokeOpacity="0.72">
-            <line x1="0" y1="24" x2="120" y2="24" />
-            <line x1="36" y1="24" x2="36" y2="124" />
-            <line x1="0" y1="124" x2="120" y2="124" />
+          <g stroke={accentColor} strokeWidth="1.35" strokeOpacity={accentOpacity}>
+            <line x1="0" y1="22" x2={vw} y2="22" />
+            <line x1="36" y1="22" x2="36" y2={vh - 28} />
+            <line x1="0" y1={vh - 28} x2={vw} y2={vh - 28} />
           </g>
         </g>
       )}
       {bg === "music" && (
-        <g stroke="var(--text-secondary)" strokeWidth="1" strokeOpacity="0.58">
-          {[18, 52, 86, 120].map((topY) => {
-            const staffBottom = topY + 4 * 4.6;
-            return (
-              <g key={topY}>
-                {[0, 1, 2, 3, 4].map((lineIdx) => {
-                  const y = topY + lineIdx * 4.6;
-                  return <line key={`${topY}-${lineIdx}`} x1="10" y1={y} x2="110" y2={y} />;
-                })}
-                <line x1="10" y1={topY} x2="10" y2={staffBottom} />
-                <line x1="110" y1={topY} x2="110" y2={staffBottom} />
-              </g>
-            );
-          })}
+        <g stroke={lineColor} strokeWidth="1" strokeOpacity={lineOpacity}>
+          {[18, 48, 78, 108]
+            .filter((topY) => topY + 20 < vh)
+            .map((topY) => {
+              const staffBottom = topY + 4 * 4.4;
+              return (
+                <g key={topY}>
+                  {[0, 1, 2, 3, 4].map((lineIdx) => {
+                    const y = topY + lineIdx * 4.4;
+                    return (
+                      <line
+                        key={`${topY}-${lineIdx}`}
+                        x1="10"
+                        y1={y}
+                        x2={vw - 10}
+                        y2={y}
+                      />
+                    );
+                  })}
+                  <line x1="10" y1={topY} x2="10" y2={staffBottom} />
+                  <line x1={vw - 10} y1={topY} x2={vw - 10} y2={staffBottom} />
+                </g>
+              );
+            })}
         </g>
       )}
     </svg>
@@ -137,6 +171,9 @@ interface PenNoteStyleModalProps {
   open: boolean;
   currentBg: SketchPaperBg;
   currentCover?: string;
+  currentOrientation?: PenPageOrientation;
+  currentPaperColor?: string;
+  currentInvertPdfDark?: boolean;
   pageCount: number;
   onUploadCover?: (file: File) => Promise<string | null>;
   onCancel: () => void;
@@ -144,6 +181,9 @@ interface PenNoteStyleModalProps {
     bg: SketchPaperBg;
     scope: NoteStyleScope;
     cover?: string;
+    orientation: PenPageOrientation;
+    paperColor?: string;
+    invertPdfDark: boolean;
   }) => void;
 }
 
@@ -151,6 +191,9 @@ export function PenNoteStyleModal({
   open,
   currentBg,
   currentCover,
+  currentOrientation = "portrait",
+  currentPaperColor,
+  currentInvertPdfDark = false,
   pageCount,
   onUploadCover,
   onCancel,
@@ -159,6 +202,13 @@ export function PenNoteStyleModal({
   const [activeSection, setActiveSection] = useState<NoteStyleSection>("page");
   const [draftBg, setDraftBg] = useState<SketchPaperBg>(currentBg);
   const [draftCover, setDraftCover] = useState<string | undefined>(currentCover);
+  const [draftOrientation, setDraftOrientation] =
+    useState<PenPageOrientation>(currentOrientation);
+  const [draftPaperColor, setDraftPaperColor] = useState<string | undefined>(
+    currentPaperColor
+  );
+  const [draftInvertPdfDark, setDraftInvertPdfDark] =
+    useState<boolean>(currentInvertPdfDark);
   const [category, setCategory] = useState<NoteStyleCategory>(() =>
     currentBg === "cornell" || currentBg === "music" ? "academic" : "basic"
   );
@@ -321,10 +371,22 @@ export function PenNoteStyleModal({
             }}
           >
             <div
-              className="h-[106px] w-[78px] overflow-hidden rounded-lg border shadow-md"
-              style={{ borderColor: "var(--border-subtle)" }}
+              className="flex h-[106px] items-center justify-center"
             >
-              <PaperPreviewGraphic bg={draftBg} />
+              <div
+                className={`overflow-hidden rounded-lg border shadow-md transition-all ${
+                  draftOrientation === "landscape"
+                    ? "h-[78px] w-[108px]"
+                    : "h-[106px] w-[78px]"
+                }`}
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <PaperPreviewGraphic
+                  bg={draftBg}
+                  paperColor={draftPaperColor}
+                  landscape={draftOrientation === "landscape"}
+                />
+              </div>
             </div>
             <span
               className="text-[12.5px] font-semibold"
@@ -566,7 +628,11 @@ export function PenNoteStyleModal({
                       className="group flex flex-col items-center gap-1.5 text-center"
                     >
                       <div
-                        className="aspect-[3/4] w-full overflow-hidden rounded-xl border-2 shadow-sm transition-transform group-active:scale-[0.97]"
+                        className={`w-full overflow-hidden rounded-xl border-2 shadow-sm transition-transform group-active:scale-[0.97] ${
+                          draftOrientation === "landscape"
+                            ? "aspect-[4/3]"
+                            : "aspect-[3/4]"
+                        }`}
                         style={{
                           borderColor: active ? "var(--accent)" : "var(--border-subtle)",
                           boxShadow: active
@@ -574,7 +640,11 @@ export function PenNoteStyleModal({
                             : undefined,
                         }}
                       >
-                        <PaperPreviewGraphic bg={tpl.id} />
+                        <PaperPreviewGraphic
+                          bg={tpl.id}
+                          paperColor={draftPaperColor}
+                          landscape={draftOrientation === "landscape"}
+                        />
                       </div>
                       <span
                         className="text-[11.5px] font-medium leading-tight"
@@ -587,6 +657,154 @@ export function PenNoteStyleModal({
                     </button>
                   );
                 })}
+              </div>
+
+              {/* Orientation & Page Color & Dark PDF Controls */}
+              <div
+                className="mt-4 space-y-3 border-t pt-3"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12px] font-semibold text-[var(--text-primary)]">
+                    Orientation
+                  </span>
+                  <div
+                    className="inline-flex rounded-full border p-0.5 text-[11px] font-semibold"
+                    style={{
+                      backgroundColor: "var(--bg-canvas)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    {(["portrait", "landscape"] as const).map((ori) => {
+                      const active = draftOrientation === ori;
+                      return (
+                        <button
+                          key={ori}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setDraftOrientation(ori)}
+                          className="min-h-[30px] rounded-full px-3 capitalize transition-colors"
+                          style={{
+                            backgroundColor: active
+                              ? "var(--surface-selected)"
+                              : "transparent",
+                            color: active
+                              ? "var(--accent)"
+                              : "var(--text-secondary)",
+                          }}
+                        >
+                          {ori}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="mb-1.5 block text-[12px] font-semibold text-[var(--text-primary)]">
+                    Page Color
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      aria-pressed={!draftPaperColor}
+                      onClick={() => setDraftPaperColor(undefined)}
+                      className="min-h-[34px] rounded-full border px-2.5 text-[11px] font-semibold"
+                      style={{
+                        backgroundColor: !draftPaperColor
+                          ? "var(--surface-selected)"
+                          : "var(--bg-canvas)",
+                        borderColor: !draftPaperColor
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                        color: !draftPaperColor
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
+                      }}
+                    >
+                      Auto
+                    </button>
+                    {PAGE_COLOR_PRESETS.map((preset) => {
+                      const active = draftPaperColor === preset.value;
+                      return (
+                        <button
+                          key={preset.value}
+                          type="button"
+                          aria-label={`Page color ${preset.label}`}
+                          title={preset.label}
+                          aria-pressed={active}
+                          onClick={() => setDraftPaperColor(preset.value)}
+                          className="h-8 w-8 rounded-full border transition-transform active:scale-95"
+                          style={{
+                            backgroundColor: preset.value,
+                            borderColor: active
+                              ? "var(--accent)"
+                              : "var(--border-control)",
+                            boxShadow: active
+                              ? "0 0 0 2px var(--bg-chrome), 0 0 0 3.5px var(--accent)"
+                              : undefined,
+                          }}
+                        />
+                      );
+                    })}
+                    <label
+                      title="Custom page color"
+                      className="flex h-8 w-8 cursor-pointer items-center justify-center overflow-hidden rounded-full border"
+                      style={{
+                        borderColor: "var(--border-control)",
+                        backgroundColor: "var(--bg-canvas)",
+                      }}
+                    >
+                      <input
+                        type="color"
+                        aria-label="Custom page color"
+                        value={draftPaperColor || "#ffffff"}
+                        onChange={(e) =>
+                          setDraftPaperColor(e.target.value.toLowerCase())
+                        }
+                        className="h-10 w-10 cursor-pointer border-0 bg-transparent p-0"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="block text-[12px] font-semibold text-[var(--text-primary)]">
+                      Dark Mode PDF Slides
+                    </span>
+                    <span className="block text-[10.5px] text-[var(--text-secondary)]">
+                      Softly dims white PDFs for night reading
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={draftInvertPdfDark}
+                    onClick={() => setDraftInvertPdfDark((v) => !v)}
+                    className="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors"
+                    style={{
+                      backgroundColor: draftInvertPdfDark
+                        ? "var(--accent)"
+                        : "var(--bg-canvas)",
+                      borderColor: draftInvertPdfDark
+                        ? "var(--accent)"
+                        : "var(--border-control)",
+                    }}
+                  >
+                    <span
+                      className="h-4 w-4 rounded-full transition-transform"
+                      style={{
+                        backgroundColor: draftInvertPdfDark
+                          ? "#ffffff"
+                          : "var(--text-secondary)",
+                        transform: draftInvertPdfDark
+                          ? "translateX(22px)"
+                          : "translateX(3px)",
+                      }}
+                    />
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -602,7 +820,16 @@ export function PenNoteStyleModal({
         >
           <button
             type="button"
-            onClick={() => onApply({ bg: draftBg, scope, cover: draftCover })}
+            onClick={() =>
+              onApply({
+                bg: draftBg,
+                scope,
+                cover: draftCover,
+                orientation: draftOrientation,
+                paperColor: draftPaperColor,
+                invertPdfDark: draftInvertPdfDark,
+              })
+            }
             className="min-h-[42px] w-full rounded-xl text-[14px] font-semibold transition-colors hover:bg-[var(--surface-hover)]"
             style={{ color: "var(--accent)" }}
           >

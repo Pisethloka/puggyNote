@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { CloseGlyph, CopyGlyph, OcrTextGlyph } from "@/components/icons/UiGlyphs";
+import { looksLikeMathExpression } from "@/lib/math-solver";
 
 interface PenOcrModalProps {
   open: boolean;
@@ -13,6 +14,7 @@ interface PenOcrModalProps {
   onClose: () => void;
   onSaveForSearch: (text: string) => void;
   onInsertOnPage?: (text: string) => void;
+  onSolveMath?: (text: string) => void;
   onCreateTextNote: ((text: string) => Promise<void> | void) | null;
 }
 
@@ -26,6 +28,7 @@ export function PenOcrModal({
   onClose,
   onSaveForSearch,
   onInsertOnPage,
+  onSolveMath,
   onCreateTextNote,
 }: PenOcrModalProps) {
   const [draftOverride, setDraftOverride] = useState<{
@@ -192,6 +195,24 @@ export function PenOcrModal({
               >
                 Save to Search Index
               </button>
+
+              {onSolveMath && looksLikeMathExpression(text) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSolveMath(text.trim());
+                    onClose();
+                  }}
+                  className="min-h-[44px] rounded-xl border px-3 text-xs font-semibold"
+                  style={{
+                    borderColor: "var(--accent)",
+                    backgroundColor: "var(--surface-selected)",
+                    color: "var(--accent)",
+                  }}
+                >
+                  Solve Math
+                </button>
+              )}
 
               {onInsertOnPage && (
                 <button
