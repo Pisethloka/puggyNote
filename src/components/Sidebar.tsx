@@ -18,6 +18,7 @@ import {
   CloseGlyph,
   LockGlyph,
   PlusGlyph,
+  SettingsGlyph,
   StarGlyph,
   TagGlyph,
   TrashGlyph,
@@ -53,6 +54,7 @@ interface SidebarProps {
   onSelectTag: (tag: string) => void;
   onCreateFolder: (parentId: string | null) => void;
   onOpenBackup: () => void;
+  onOpenSettings: () => void;
   onStartPointerDrag: (payload: DragPayload, startX: number, startY: number) => void;
   onFolderContextMenu: (folder: FolderItem, x: number, y: number) => void;
   onWorkspaceContextMenu: (x: number, y: number) => void;
@@ -81,6 +83,7 @@ export function Sidebar({
   onSelectTag,
   onCreateFolder,
   onOpenBackup,
+  onOpenSettings,
   onStartPointerDrag,
   onFolderContextMenu,
   onWorkspaceContextMenu,
@@ -627,6 +630,29 @@ export function Sidebar({
           >
             <PlusGlyph size={15} />
             <span>New Folder</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              spawnClickRipple(e);
+              onOpenSettings();
+              onCloseMobile();
+            }}
+            aria-label="Settings"
+            title="Settings"
+            aria-current={viewMode === "settings" ? "page" : undefined}
+            className="ui-press ui-ripple-host flex h-11 w-11 shrink-0 items-center justify-center rounded-md border text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+            style={{
+              borderColor:
+                viewMode === "settings" ? "var(--accent)" : "var(--border-subtle)",
+              backgroundColor:
+                viewMode === "settings" ? "var(--surface-selected)" : undefined,
+              color:
+                viewMode === "settings" ? "var(--accent)" : "var(--text-primary)",
+            }}
+          >
+            <SettingsGlyph size={16} />
           </button>
 
           <button

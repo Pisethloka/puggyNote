@@ -28,6 +28,7 @@ import {
 interface ModalFrameProps {
   title: string;
   onClose: () => void;
+  onBackdropClick?: () => void;
   children: React.ReactNode;
   maxWidthClass?: string;
 }
@@ -35,6 +36,7 @@ interface ModalFrameProps {
 function ModalFrame({
   title,
   onClose,
+  onBackdropClick,
   children,
   maxWidthClass = "max-w-md",
 }: ModalFrameProps) {
@@ -80,7 +82,7 @@ function ModalFrame({
       <div
         className="backdrop-fade fixed inset-0 bg-black/45"
         aria-hidden="true"
-        onClick={onClose}
+        onClick={onBackdropClick ?? onClose}
       />
       <div
         ref={containerRef}
@@ -160,8 +162,31 @@ export function NameDialog({
     }
   }
 
+  async function handleBackdropAutoSave() {
+    if (submitting) return;
+    const trimmed = value.trim();
+    if (!trimmed || trimmed === initialValue.trim()) {
+      onClose();
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      await onConfirm(trimmed);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save changes.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   return (
-    <ModalFrame title={title} onClose={onClose}>
+    <ModalFrame
+      title={title}
+      onClose={onClose}
+      onBackdropClick={() => void handleBackdropAutoSave()}
+    >
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         <div className="space-y-1.5">
           <label

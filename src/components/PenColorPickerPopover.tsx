@@ -282,11 +282,11 @@ export function PenColorPickerPopover({
         aria-hidden="true"
         onPointerDown={(e) => {
           e.stopPropagation();
-          onCancel();
+          handleConfirm();
         }}
         onClick={(e) => {
           e.stopPropagation();
-          onCancel();
+          handleConfirm();
         }}
       />
       <div

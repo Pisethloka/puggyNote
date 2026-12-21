@@ -174,6 +174,7 @@ interface PenNoteStyleModalProps {
   currentOrientation?: PenPageOrientation;
   currentPaperColor?: string;
   currentInvertPdfDark?: boolean;
+  defaultScope?: NoteStyleScope;
   pageCount: number;
   onUploadCover?: (file: File) => Promise<string | null>;
   onCancel: () => void;
@@ -194,6 +195,7 @@ export function PenNoteStyleModal({
   currentOrientation = "portrait",
   currentPaperColor,
   currentInvertPdfDark = false,
+  defaultScope = "page",
   pageCount,
   onUploadCover,
   onCancel,
@@ -212,7 +214,7 @@ export function PenNoteStyleModal({
   const [category, setCategory] = useState<NoteStyleCategory>(() =>
     currentBg === "cornell" || currentBg === "music" ? "academic" : "basic"
   );
-  const [scope, setScope] = useState<NoteStyleScope>("page");
+  const [scope, setScope] = useState<NoteStyleScope>(defaultScope);
   const [uploadingCover, setUploadingCover] = useState<boolean>(false);
   const coverUploadInputRef = useRef<HTMLInputElement>(null);
 
@@ -249,14 +251,25 @@ export function PenNoteStyleModal({
     }
   };
 
+  const handleCommitAndClose = () => {
+    onApply({
+      bg: draftBg,
+      scope,
+      cover: draftCover,
+      orientation: draftOrientation,
+      paperColor: draftPaperColor,
+      invertPdfDark: draftInvertPdfDark,
+    });
+  };
+
   return (
     <div
       className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-3"
       onPointerDown={(e) => {
-        if (e.target === e.currentTarget) onCancel();
+        if (e.target === e.currentTarget) handleCommitAndClose();
       }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onCancel();
+        if (e.target === e.currentTarget) handleCommitAndClose();
       }}
     >
       <div
@@ -277,8 +290,8 @@ export function PenNoteStyleModal({
           <h2 className="text-[17px] font-semibold tracking-tight">Note style</h2>
           <button
             type="button"
-            onClick={onCancel}
-            aria-label="Close note style dialog"
+            onClick={handleCommitAndClose}
+            aria-label="Close and save note style"
             className="flex h-9 w-9 items-center justify-center rounded-full border text-sm transition-colors hover:bg-[var(--surface-hover)]"
             style={{
               borderColor: "var(--border-subtle)",
@@ -749,10 +762,23 @@ export function PenNoteStyleModal({
                     })}
                     <label
                       title="Custom page color"
-                      className="flex h-8 w-8 cursor-pointer items-center justify-center overflow-hidden rounded-full border"
+                      className="relative flex h-8 w-8 cursor-pointer items-center justify-center overflow-hidden rounded-full border transition-transform active:scale-95"
                       style={{
-                        borderColor: "var(--border-control)",
-                        backgroundColor: "var(--bg-canvas)",
+                        borderColor:
+                          draftPaperColor &&
+                          !PAGE_COLOR_PRESETS.some((p) => p.value === draftPaperColor)
+                            ? "var(--accent)"
+                            : "var(--border-control)",
+                        background:
+                          draftPaperColor &&
+                          !PAGE_COLOR_PRESETS.some((p) => p.value === draftPaperColor)
+                            ? draftPaperColor
+                            : "conic-gradient(from 0deg, #ef4444, #f59e0b, #22c55e, #3b82f6, #a855f7, #ef4444)",
+                        boxShadow:
+                          draftPaperColor &&
+                          !PAGE_COLOR_PRESETS.some((p) => p.value === draftPaperColor)
+                            ? "0 0 0 2px var(--bg-chrome), 0 0 0 3.5px var(--accent)"
+                            : undefined,
                       }}
                     >
                       <input
@@ -762,7 +788,7 @@ export function PenNoteStyleModal({
                         onChange={(e) =>
                           setDraftPaperColor(e.target.value.toLowerCase())
                         }
-                        className="h-10 w-10 cursor-pointer border-0 bg-transparent p-0"
+                        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
                       />
                     </label>
                   </div>
@@ -820,20 +846,11 @@ export function PenNoteStyleModal({
         >
           <button
             type="button"
-            onClick={() =>
-              onApply({
-                bg: draftBg,
-                scope,
-                cover: draftCover,
-                orientation: draftOrientation,
-                paperColor: draftPaperColor,
-                invertPdfDark: draftInvertPdfDark,
-              })
-            }
+            onClick={handleCommitAndClose}
             className="min-h-[42px] w-full rounded-xl text-[14px] font-semibold transition-colors hover:bg-[var(--surface-hover)]"
             style={{ color: "var(--accent)" }}
           >
-            Apply
+            Done
           </button>
         </div>
       </div>

@@ -193,15 +193,16 @@ export function FocusTimer({
   const breakParsed = Number.parseInt(breakDraft, 10);
   const breakValue = Number.isFinite(breakParsed) ? breakParsed : breakMinutes;
 
-  function applyDrafts(e: React.FormEvent) {
-    e.preventDefault();
-    const f = Number.parseInt(focusDraft, 10);
-    const b = Number.parseInt(breakDraft, 10);
-    onUpdateDurations(
-      Number.isFinite(f) ? f : focusMinutes,
-      Number.isFinite(b) ? b : breakMinutes
-    );
-    setSettingsOpen(false);
+  function commitDraftDurations(nextFocusRaw?: string, nextBreakRaw?: string) {
+    const f = Number.parseInt(nextFocusRaw ?? focusDraft, 10);
+    const b = Number.parseInt(nextBreakRaw ?? breakDraft, 10);
+    const finalF = Number.isFinite(f) ? Math.max(1, Math.min(120, f)) : focusMinutes;
+    const finalB = Number.isFinite(b) ? Math.max(1, Math.min(120, b)) : breakMinutes;
+    setFocusDraft(String(finalF));
+    setBreakDraft(String(finalB));
+    if (finalF !== focusMinutes || finalB !== breakMinutes) {
+      onUpdateDurations(finalF, finalB);
+    }
     setAppliedPulse(true);
     if (applyTimeoutRef.current !== null) {
       window.clearTimeout(applyTimeoutRef.current);
@@ -209,6 +210,12 @@ export function FocusTimer({
     applyTimeoutRef.current = window.setTimeout(() => {
       setAppliedPulse(false);
     }, 650);
+  }
+
+  function applyDrafts(e: React.FormEvent) {
+    e.preventDefault();
+    commitDraftDurations();
+    setSettingsOpen(false);
   }
 
   function handleResetClick(e: React.MouseEvent<HTMLButtonElement>) {
@@ -347,9 +354,14 @@ export function FocusTimer({
             title="Timer settings"
             onClick={(e) => {
               spawnClickRipple(e);
-              setFocusDraft(String(focusMinutes));
-              setBreakDraft(String(breakMinutes));
-              setSettingsOpen((o) => !o);
+              if (settingsOpen) {
+                commitDraftDurations();
+                setSettingsOpen(false);
+              } else {
+                setFocusDraft(String(focusMinutes));
+                setBreakDraft(String(breakMinutes));
+                setSettingsOpen(true);
+              }
             }}
             className={`ui-press ui-ripple-host flex shrink-0 cursor-pointer items-center justify-center rounded border text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] ${
               variant === "banner" ? "h-9 w-9" : "h-7 w-7"
@@ -495,14 +507,14 @@ export function FocusTimer({
               className="space-y-2.5 border-t pt-2.5"
               style={{ borderColor: "var(--border-subtle)" }}
             >
-              {/* Friendly named study rhythm selector with sliding indicator */}
+              {/* Friendly named timer preset selector with sliding indicator */}
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2 text-[10.5px]">
                   <span className="font-medium text-[var(--text-secondary)]">
-                    Study Rhythm
+                    Timer Presets
                   </span>
                   <span className="text-[10px] text-[var(--text-secondary)]">
-                    Focus &amp; Break
+                    Pick a length
                   </span>
                 </div>
                 <div
@@ -588,8 +600,10 @@ export function FocusTimer({
                       aria-label="Decrease focus minutes"
                       onClick={(e) => {
                         spawnClickRipple(e);
-                        setFocusDraft((d) => stepDraftMinutes(d, -1, focusMinutes));
+                        const nextF = stepDraftMinutes(focusDraft, -1, focusMinutes);
+                        setFocusDraft(nextF);
                         setFocusTick((t) => ({ seq: t.seq + 1, dir: -1 }));
+                        commitDraftDurations(nextF, breakDraft);
                       }}
                       className="timer-stepper-btn ui-ripple-host flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border"
                       style={{
@@ -621,6 +635,7 @@ export function FocusTimer({
                         tabIndex={settingsOpen ? 0 : -1}
                         value={focusDraft}
                         onChange={(e) => setFocusDraft(e.target.value)}
+                        onBlur={() => commitDraftDurations(focusDraft, breakDraft)}
                         className="timer-num-input h-full bg-transparent text-center text-[13.5px] font-semibold text-[var(--text-primary)] tabular-nums"
                         style={{
                           width: `${Math.min(3, Math.max(1, focusDraft.length)) * 0.62 + 0.25}rem`,
@@ -653,8 +668,10 @@ export function FocusTimer({
                       aria-label="Increase focus minutes"
                       onClick={(e) => {
                         spawnClickRipple(e);
-                        setFocusDraft((d) => stepDraftMinutes(d, 1, focusMinutes));
+                        const nextF = stepDraftMinutes(focusDraft, 1, focusMinutes);
+                        setFocusDraft(nextF);
                         setFocusTick((t) => ({ seq: t.seq + 1, dir: 1 }));
+                        commitDraftDurations(nextF, breakDraft);
                       }}
                       className="timer-stepper-btn ui-ripple-host flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border"
                       style={{
@@ -701,8 +718,10 @@ export function FocusTimer({
                       aria-label="Decrease break minutes"
                       onClick={(e) => {
                         spawnClickRipple(e);
-                        setBreakDraft((d) => stepDraftMinutes(d, -1, breakMinutes));
+                        const nextB = stepDraftMinutes(breakDraft, -1, breakMinutes);
+                        setBreakDraft(nextB);
                         setBreakTick((t) => ({ seq: t.seq + 1, dir: -1 }));
+                        commitDraftDurations(focusDraft, nextB);
                       }}
                       className="timer-stepper-btn ui-ripple-host flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border"
                       style={{
@@ -734,6 +753,7 @@ export function FocusTimer({
                         tabIndex={settingsOpen ? 0 : -1}
                         value={breakDraft}
                         onChange={(e) => setBreakDraft(e.target.value)}
+                        onBlur={() => commitDraftDurations(focusDraft, breakDraft)}
                         className="timer-num-input h-full bg-transparent text-center text-[13.5px] font-semibold text-[var(--text-primary)] tabular-nums"
                         style={{
                           width: `${Math.min(3, Math.max(1, breakDraft.length)) * 0.62 + 0.25}rem`,
@@ -766,8 +786,10 @@ export function FocusTimer({
                       aria-label="Increase break minutes"
                       onClick={(e) => {
                         spawnClickRipple(e);
-                        setBreakDraft((d) => stepDraftMinutes(d, 1, breakMinutes));
+                        const nextB = stepDraftMinutes(breakDraft, 1, breakMinutes);
+                        setBreakDraft(nextB);
                         setBreakTick((t) => ({ seq: t.seq + 1, dir: 1 }));
+                        commitDraftDurations(focusDraft, nextB);
                       }}
                       className="timer-stepper-btn ui-ripple-host flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border"
                       style={{
@@ -1003,7 +1025,7 @@ export function FocusTimer({
                     color: "var(--accent-fg)",
                   }}
                 >
-                  Apply
+                  {appliedPulse ? "Saved" : "Done"}
                 </button>
               </div>
             </form>

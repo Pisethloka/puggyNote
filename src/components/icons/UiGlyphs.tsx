@@ -966,11 +966,16 @@ export function StopSquareGlyph({ size = 13, className = "" }: GlyphProps) {
   );
 }
 
-export function OcrTextGlyph({ size = 15, className = "" }: GlyphProps) {
+export function SettingsGlyph({ size = 16, className = "" }: GlyphProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
-      <path d="M2.6 5.5V3.5C2.6 3 3 2.6 3.5 2.6H5.5M12.5 2.6H14.5C15 2.6 15.4 3 15.4 3.5V5.5M15.4 12.5V14.5C15.4 15 15 15.4 14.5 15.4H12.5M5.5 15.4H3.5C3 15.4 2.6 15 2.6 14.5V12.5" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-      <path d="M6 12.5L9 5.5L12 12.5M7.1 10.2H10.9" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="9" cy="9" r="2.4" stroke="currentColor" strokeWidth="1.4" />
+      <path
+        d="M7.6 2.1H10.4L10.8 3.9C11.3 4.1 11.7 4.3 12.1 4.6L13.8 4L15.2 6.4L13.9 7.6C14 8.1 14 8.5 14 9C14 9.5 14 9.9 13.9 10.4L15.2 11.6L13.8 14L12.1 13.4C11.7 13.7 11.3 13.9 10.8 14.1L10.4 15.9H7.6L7.2 14.1C6.7 13.9 6.3 13.7 5.9 13.4L4.2 14L2.8 11.6L4.1 10.4C4 9.9 4 9.5 4 9C4 8.5 4 8.1 4.1 7.6L2.8 6.4L4.2 4L5.9 4.6C6.3 4.3 6.7 4.1 7.2 3.9L7.6 2.1Z"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }

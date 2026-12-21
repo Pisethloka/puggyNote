@@ -28,13 +28,13 @@ import type {
 } from "@/types/notes";
 import { extractTitleFromMarkdown } from "@/lib/markdown";
 import {
-  createEmptyPenNoteContent,
   createEmptyPenNoteDocument,
   extractPenNotePlainText,
   findFirstMatchingPenPage,
   isPenNoteContent,
   serializePenNoteContent,
 } from "@/lib/sketch";
+import { loadMobilePrefs, SORT_MODE_STORAGE_KEY } from "@/lib/user-preferences";
 import { loadCloudSyncConfig, runCloudSyncNow } from "@/lib/cloud-sync";
 
 const PEN_PLAIN_TEXT_CACHE_MAX = 300;
@@ -71,6 +71,12 @@ import { SyncDialog } from "@/components/SyncDialog";
 const LazyCalendarView = lazy(() =>
   import("@/components/CalendarView").then((m) => ({
     default: m.CalendarView,
+  }))
+);
+
+const LazySettingsView = lazy(() =>
+  import("@/components/SettingsView").then((m) => ({
+    default: m.SettingsView,
   }))
 );
 
@@ -115,6 +121,7 @@ import {
   PlusGlyph,
   RestoreGlyph,
   SearchGlyph,
+  SettingsGlyph,
   SidebarGlyph,
   StarGlyph,
   StylusPenGlyph,
@@ -219,7 +226,24 @@ export function NotesWorkspace() {
   const [selectedItems, setSelectedItems] = useState<SelectionEntry[]>([]);
   const [anchorKey, setAnchorKey] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [sortMode, setSortMode] = useState<SortMode>("name");
+  const [sortMode, setSortMode] = useState<SortMode>(() => {
+    if (typeof window === "undefined") return "name";
+    try {
+      return window.localStorage.getItem(SORT_MODE_STORAGE_KEY) === "updated"
+        ? "updated"
+        : "name";
+    } catch {
+      return "name";
+    }
+  });
+  const changeSortMode = useCallback((next: SortMode) => {
+    setSortMode(next);
+    try {
+      window.localStorage.setItem(SORT_MODE_STORAGE_KEY, next);
+    } catch {
+      // Ignore
+    }
+  }, []);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -1035,7 +1059,26 @@ export function NotesWorkspace() {
             content:
               seed?.content !== undefined
                 ? seed.content
-                : createEmptyPenNoteContent("ruled"),
+                : (() => {
+                    const prefs = loadMobilePrefs();
+                    const doc = createEmptyPenNoteDocument(prefs.defaultPaperBg);
+                    doc.pageOrientation = prefs.defaultOrientation;
+                    if (prefs.defaultOrientation === "landscape") {
+                      doc.w = 1358;
+                      doc.h = 960;
+                      doc.pages[0].w = 1358;
+                      doc.pages[0].h = 960;
+                    }
+                    if (prefs.defaultPaperColor) {
+                      doc.paperColor = prefs.defaultPaperColor;
+                      doc.pages[0].paperColor = prefs.defaultPaperColor;
+                    }
+                    if (prefs.defaultInvertPdfDark) {
+                      doc.invertPdfDark = true;
+                    }
+                    doc.scrollDirection = prefs.defaultScrollDirection;
+                    return serializePenNoteContent(doc);
+                  })(),
             folderId,
             isFavorite: viewMode === "favorites",
             tags: seed?.tags ?? [],
@@ -1113,9 +1156,26 @@ export function NotesWorkspace() {
   useEffect(() => {
     applyWorkspaceRef.current = applyWorkspace;
     createNoteForIntentRef.current = async (title?: string) => {
+      const prefs = loadMobilePrefs();
+      const doc = createEmptyPenNoteDocument(prefs.defaultPaperBg);
+      doc.pageOrientation = prefs.defaultOrientation;
+      if (prefs.defaultOrientation === "landscape") {
+        doc.w = 1358;
+        doc.h = 960;
+        doc.pages[0].w = 1358;
+        doc.pages[0].h = 960;
+      }
+      if (prefs.defaultPaperColor) {
+        doc.paperColor = prefs.defaultPaperColor;
+        doc.pages[0].paperColor = prefs.defaultPaperColor;
+      }
+      if (prefs.defaultInvertPdfDark) {
+        doc.invertPdfDark = true;
+      }
+      doc.scrollDirection = prefs.defaultScrollDirection;
       await handleCreateNote(viewMode === "browse" ? currentFolderId : null, {
         ...(title ? { title } : {}),
-        content: createEmptyPenNoteContent("ruled"),
+        content: serializePenNoteContent(doc),
       });
     };
   }, [applyWorkspace, currentFolderId, handleCreateNote, viewMode]);
@@ -2274,6 +2334,10 @@ export function NotesWorkspace() {
           setDialogState({ kind: "create-folder", parentId })
         }
         onOpenBackup={() => setDialogState({ kind: "backup" })}
+        onOpenSettings={() => {
+          setActiveNoteId(null);
+          setViewMode("settings");
+        }}
         onStartPointerDrag={handleStartPointerDrag}
         onFolderContextMenu={(folder, x, y) =>
           setContextTarget({ type: "folder", folder, x, y })
@@ -2705,7 +2769,7 @@ export function NotesWorkspace() {
                               key={opt.value}
                               type="button"
                               aria-pressed={sortMode === opt.value}
-                              onClick={() => setSortMode(opt.value)}
+                              onClick={() => changeSortMode(opt.value)}
                               className="min-h-[38px] rounded border px-1.5 text-[12px] font-medium"
                               style={{
                                 borderColor:
@@ -2789,6 +2853,20 @@ export function NotesWorkspace() {
                   >
                     <WifiSyncGlyph size={15} className="shrink-0 text-[var(--accent)]" />
                     <span>Wi-Fi Sync</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setCompactMoreOpen(false);
+                      setActiveNoteId(null);
+                      setViewMode("settings");
+                    }}
+                    className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                  >
+                    <SettingsGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                    <span>Settings</span>
                   </button>
 
                   {hasUnlockedItems && (
@@ -3517,36 +3595,6 @@ export function NotesWorkspace() {
                   onUploadAttachment={(noteId, file, dims) =>
                     handleUploadAttachment(noteId, file, dims ?? { width: null, height: null })
                   }
-                  onCreateTextNoteFromOcr={async (nextTitle, text) => {
-                    const doc = createEmptyPenNoteDocument("ruled");
-                    doc.ocrText = text;
-                    doc.pages[0].texts = [
-                      {
-                        id: `txt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-                        x: 56,
-                        y: 64,
-                        w: Math.max(320, doc.w - 112),
-                        text,
-                        fontSize: 22,
-                        color: "ink",
-                      },
-                    ];
-                    const res = await fetch("/api/notes", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({
-                        title: nextTitle,
-                        content: serializePenNoteContent(doc),
-                        folderId: activeNote.folderId,
-                      }),
-                    });
-                    if (!res.ok) {
-                      const err = await res.json().catch(() => ({}));
-                      throw new Error(err.error || "Could not create note.");
-                    }
-                    await refreshWorkspaceSilent();
-                    announce(`Created note "${nextTitle}" from handwriting`);
-                  }}
                   sidebarToggle={sidebarToggleControl}
                   theme={theme}
                   onChangeTheme={applyTheme}
@@ -3626,6 +3674,47 @@ export function NotesWorkspace() {
                   onCreateTask={handleCreateCalendarTask}
                   onUpdateTask={handleUpdateCalendarTask}
                   onDeleteTask={handleDeleteCalendarTask}
+                />
+              </Suspense>
+            </div>
+          ) : viewMode === "settings" ? (
+            <div className="flex-1">
+              <Suspense
+                fallback={
+                  <div
+                    aria-busy="true"
+                    aria-label="Loading settings"
+                    className="mx-auto my-6 h-96 max-w-4xl animate-pulse rounded-2xl border"
+                    style={{
+                      backgroundColor: "var(--bg-chrome)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  />
+                }
+              >
+                <LazySettingsView
+                  notesCount={notes.length}
+                  foldersCount={folders.length}
+                  weeklyFocusMinutes={focusTimer.focusStats.weekMinutes}
+                  completedTasksCount={
+                    calendarTasks.filter((t) => t.completed).length
+                  }
+                  theme={theme}
+                  layoutMode={layoutMode}
+                  sortMode={sortMode}
+                  focusMinutes={focusTimer.focusMinutes}
+                  breakMinutes={focusTimer.breakMinutes}
+                  ambientSound={focusTimer.ambientSound}
+                  soundEnabled={focusTimer.soundEnabled}
+                  onChangeTheme={applyTheme}
+                  onChangeLayout={changeLayoutMode}
+                  onChangeSort={changeSortMode}
+                  onUpdateTimerDurations={focusTimer.updateDurations}
+                  onChangeAmbient={focusTimer.updateAmbientSound}
+                  onToggleSound={focusTimer.toggleSound}
+                  onOpenSync={() => setDialogState({ kind: "sync" })}
+                  onOpenBackup={() => setDialogState({ kind: "backup" })}
+                  onBack={() => setViewMode("browse")}
                 />
               </Suspense>
             </div>
@@ -3783,7 +3872,7 @@ export function NotesWorkspace() {
                       ariaLabel="Sort items"
                       value={sortMode}
                       options={SORT_OPTIONS}
-                      onChange={setSortMode}
+                      onChange={changeSortMode}
                       size="sm"
                       align="right"
                       menuMinWidthPx={156}
@@ -4242,7 +4331,7 @@ export function NotesWorkspace() {
       </div>
       </div>
 
-      {!activeNote && viewMode !== "calendar" && viewMode !== "trash" && (
+      {!activeNote && viewMode !== "calendar" && viewMode !== "trash" && viewMode !== "settings" && (
         <div className="no-print fixed right-4 bottom-4 z-30 flex items-center gap-2 sm:hidden">
           <button
             type="button"

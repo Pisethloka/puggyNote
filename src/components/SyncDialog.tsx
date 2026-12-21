@@ -319,7 +319,11 @@ export function SyncDialog({ onMerged, onClose }: SyncDialogProps) {
                     type="button"
                     aria-pressed={active}
                     onClick={() =>
-                      setCloudConfig((prev) => ({ ...prev, mode: m.id }))
+                      setCloudConfig((prev) => {
+                        const next = { ...prev, mode: m.id };
+                        saveCloudSyncConfig(next);
+                        return next;
+                      })
                     }
                     className="min-h-[38px] rounded-xl border text-xs font-semibold"
                     style={{
@@ -350,6 +354,7 @@ export function SyncDialog({ onMerged, onClose }: SyncDialogProps) {
                   onChange={(e) =>
                     setCloudConfig((prev) => ({ ...prev, webdavUrl: e.target.value }))
                   }
+                  onBlur={() => saveCloudSyncConfig(cloudConfig)}
                   placeholder="https://cloud.example.com/dav/puggyNote"
                   aria-label="WebDAV folder URL"
                   className="min-h-[42px] w-full rounded-xl border px-3 text-xs outline-none"
@@ -366,6 +371,7 @@ export function SyncDialog({ onMerged, onClose }: SyncDialogProps) {
                     onChange={(e) =>
                       setCloudConfig((prev) => ({ ...prev, username: e.target.value }))
                     }
+                    onBlur={() => saveCloudSyncConfig(cloudConfig)}
                     placeholder="Username"
                     aria-label="WebDAV username"
                     className="min-h-[42px] rounded-xl border px-3 text-xs outline-none"
@@ -381,6 +387,7 @@ export function SyncDialog({ onMerged, onClose }: SyncDialogProps) {
                     onChange={(e) =>
                       setCloudConfig((prev) => ({ ...prev, password: e.target.value }))
                     }
+                    onBlur={() => saveCloudSyncConfig(cloudConfig)}
                     placeholder="App password / token"
                     aria-label="WebDAV password or app token"
                     className="min-h-[42px] rounded-xl border px-3 text-xs outline-none"
@@ -406,6 +413,7 @@ export function SyncDialog({ onMerged, onClose }: SyncDialogProps) {
                   onChange={(e) =>
                     setCloudConfig((prev) => ({ ...prev, peerUrl: e.target.value }))
                   }
+                  onBlur={() => saveCloudSyncConfig(cloudConfig)}
                   placeholder="192.168.1.42:45821"
                   aria-label="Remembered peer IP address and port"
                   className="min-h-[42px] rounded-xl border px-3 text-xs outline-none sm:col-span-2"
@@ -426,6 +434,7 @@ export function SyncDialog({ onMerged, onClose }: SyncDialogProps) {
                       peerPin: e.target.value.replace(/\D/g, "").slice(0, 6),
                     }))
                   }
+                  onBlur={() => saveCloudSyncConfig(cloudConfig)}
                   placeholder="6-digit PIN"
                   aria-label="Remembered peer PIN"
                   className="min-h-[42px] rounded-xl border px-3 text-center font-mono text-sm tracking-widest outline-none"
