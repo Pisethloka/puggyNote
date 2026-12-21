@@ -32,6 +32,7 @@ import { formatShortDateLabel, toLocalDateKey } from "@/lib/calendar";
 import { isTaskCompletedOnDate } from "@/lib/calendar-tasks";
 import { formatTimerClock, useFocusTimer } from "@/lib/useFocusTimer";
 import { installGlobalClickMotion, spawnClickRipple } from "@/lib/motion";
+import { loadDesktopPrefs, saveDesktopPrefs } from "@/lib/user-preferences";
 import { StyledSelect, type StyledSelectOption } from "@/components/StyledSelect";
 import { Sidebar, type DragPayload } from "@/components/Sidebar";
 import { DesktopTitlebar } from "@/components/DesktopTitlebar";
@@ -48,6 +49,12 @@ const LazyCalendarView = lazy(() =>
 const LazyNoteEditor = lazy(() =>
   import("@/components/NoteEditor").then((m) => ({
     default: m.NoteEditor,
+  }))
+);
+
+const LazySettingsView = lazy(() =>
+  import("@/components/SettingsView").then((m) => ({
+    default: m.SettingsView,
   }))
 );
 import {
@@ -83,6 +90,7 @@ import {
   PlusGlyph,
   RestoreGlyph,
   SearchGlyph,
+  SettingsGlyph,
   SidebarGlyph,
   StarGlyph,
   SyncGlyph,
@@ -176,7 +184,12 @@ export function NotesWorkspace() {
   const [selectedItems, setSelectedItems] = useState<SelectionEntry[]>([]);
   const [anchorKey, setAnchorKey] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [sortMode, setSortMode] = useState<SortMode>("name");
+  const [sortMode, setSortMode] = useState<SortMode>(() => loadDesktopPrefs().sortMode);
+
+  const changeSortMode = useCallback((next: SortMode) => {
+    setSortMode(next);
+    saveDesktopPrefs({ sortMode: next });
+  }, []);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -2451,7 +2464,7 @@ export function NotesWorkspace() {
                               key={opt.value}
                               type="button"
                               aria-pressed={sortMode === opt.value}
-                              onClick={() => setSortMode(opt.value)}
+                              onClick={() => changeSortMode(opt.value)}
                               className="min-h-[38px] rounded border px-1.5 text-[12px] font-medium"
                               style={{
                                 borderColor:
@@ -2581,6 +2594,20 @@ export function NotesWorkspace() {
                       <span>Lock All Protected</span>
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setCompactMoreOpen(false);
+                      setActiveNoteId(null);
+                      setViewMode("settings");
+                    }}
+                    className="ui-press flex min-h-[42px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                  >
+                    <SettingsGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                    <span>Settings</span>
+                  </button>
 
                   <button
                     type="button"
@@ -3237,6 +3264,50 @@ export function NotesWorkspace() {
                 }
               />
             </Suspense>
+          ) : viewMode === "settings" ? (
+            <Suspense
+              fallback={
+                <div
+                  aria-busy="true"
+                  aria-label="Loading settings"
+                  className="mx-auto my-6 h-96 w-full max-w-4xl animate-pulse rounded-xl border"
+                  style={{
+                    backgroundColor: "var(--bg-chrome)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                />
+              }
+            >
+              <LazySettingsView
+                notesCount={notes.length}
+                foldersCount={folders.length}
+                completedTasksCount={
+                  calendarTasks.filter(
+                    (t) => t.completed || (t.completedDates?.length ?? 0) > 0
+                  ).length
+                }
+                focusStats={focusTimer.focusStats}
+                theme={theme}
+                layoutMode={layoutMode}
+                sortMode={sortMode}
+                autoSyncExports={autoSyncExports}
+                focusMinutes={focusTimer.focusMinutes}
+                breakMinutes={focusTimer.breakMinutes}
+                soundEnabled={focusTimer.soundEnabled}
+                ambientSound={focusTimer.ambientSound}
+                ambientVolume={focusTimer.ambientVolume}
+                onBack={() => setViewMode("browse")}
+                onApplyTheme={applyTheme}
+                onChangeLayoutMode={changeLayoutMode}
+                onChangeSortMode={changeSortMode}
+                onToggleAutoSync={handleToggleAutoSync}
+                onOpenBackup={() => setDialogState({ kind: "backup" })}
+                onUpdateDurations={focusTimer.updateDurations}
+                onToggleSound={focusTimer.toggleSound}
+                onChangeAmbientSound={focusTimer.updateAmbientSound}
+                onChangeAmbientVolume={focusTimer.updateAmbientVolume}
+              />
+            </Suspense>
           ) : viewMode === "calendar" ? (
             <div className="flex-1 px-3.5 py-4 sm:px-7 sm:py-6">
               <Suspense
@@ -3316,7 +3387,7 @@ export function NotesWorkspace() {
                       ariaLabel="Sort items"
                       value={sortMode}
                       options={SORT_OPTIONS}
-                      onChange={setSortMode}
+                      onChange={changeSortMode}
                       size="sm"
                       align="right"
                       menuMinWidthPx={156}

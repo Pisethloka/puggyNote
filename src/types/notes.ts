@@ -124,7 +124,8 @@ export type ViewMode =
   | "recent"
   | "calendar"
   | "trash"
-  | "tag";
+  | "tag"
+  | "settings";
 export type SortMode = "name" | "updated";
 
 export interface SelectionEntry {

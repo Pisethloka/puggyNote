@@ -27,12 +27,18 @@ import {
   CloseGlyph,
   LockGlyph,
   PlusGlyph,
+  SettingsGlyph,
   StarGlyph,
   TagGlyph,
   TrashGlyph,
   UnlockGlyph,
 } from "@/components/icons/UiGlyphs";
 import { spawnClickRipple } from "@/lib/motion";
+import {
+  loadDesktopPrefs,
+  PREFS_CHANGED_EVENT,
+  type DesktopUserPreferences,
+} from "@/lib/user-preferences";
 
 export interface DragPayload {
   type: "folder" | "note";
@@ -138,8 +144,21 @@ export function Sidebar({
     () => false
   );
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [desktopPrefs, setDesktopPrefs] = useState<DesktopUserPreferences>(() =>
+    loadDesktopPrefs()
+  );
   const drawerRef = useRef<HTMLDivElement>(null);
   const desktopNavRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const sync = () => setDesktopPrefs(loadDesktopPrefs());
+    window.addEventListener(PREFS_CHANGED_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(PREFS_CHANGED_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
 
   const favoriteCount = notes.filter((n) => n.isFavorite).length;
   const totalCount = notes.length;
@@ -668,35 +687,39 @@ export function Sidebar({
           )}
         </nav>
 
-        <FocusTimer
-          phase={focusTimer.phase}
-          secondsLeft={focusTimer.secondsLeft}
-          progress={focusTimer.progress}
-          running={focusTimer.running}
-          focusMinutes={focusTimer.focusMinutes}
-          breakMinutes={focusTimer.breakMinutes}
-          soundEnabled={focusTimer.soundEnabled}
-          ambientSound={focusTimer.ambientSound}
-          ambientVolume={focusTimer.ambientVolume}
-          completedSessions={focusTimer.completedSessions}
-          focusStats={focusTimer.focusStats}
-          onToggle={focusTimer.onToggle}
-          onReset={focusTimer.onReset}
-          onSkip={focusTimer.onSkip}
-          onUpdateDurations={focusTimer.onUpdateDurations}
-          onToggleSound={focusTimer.onToggleSound}
-          onChangeAmbientSound={focusTimer.onChangeAmbientSound}
-          onChangeAmbientVolume={focusTimer.onChangeAmbientVolume}
-        />
+        {desktopPrefs.showFocusTimer && (
+          <FocusTimer
+            phase={focusTimer.phase}
+            secondsLeft={focusTimer.secondsLeft}
+            progress={focusTimer.progress}
+            running={focusTimer.running}
+            focusMinutes={focusTimer.focusMinutes}
+            breakMinutes={focusTimer.breakMinutes}
+            soundEnabled={focusTimer.soundEnabled}
+            ambientSound={focusTimer.ambientSound}
+            ambientVolume={focusTimer.ambientVolume}
+            completedSessions={focusTimer.completedSessions}
+            focusStats={focusTimer.focusStats}
+            onToggle={focusTimer.onToggle}
+            onReset={focusTimer.onReset}
+            onSkip={focusTimer.onSkip}
+            onUpdateDurations={focusTimer.onUpdateDurations}
+            onToggleSound={focusTimer.onToggleSound}
+            onChangeAmbientSound={focusTimer.onChangeAmbientSound}
+            onChangeAmbientVolume={focusTimer.onChangeAmbientVolume}
+          />
+        )}
 
-        <SidebarPugRunner
-          externalCheer={focusTimer.pugCheer}
-          theme={theme}
-          focusPhase={focusTimer.phase}
-          focusRunning={focusTimer.running}
-          completedSessions={focusTimer.completedSessions}
-          ambientSound={focusTimer.ambientSound}
-        />
+        {desktopPrefs.showPugMeadow && (
+          <SidebarPugRunner
+            externalCheer={focusTimer.pugCheer}
+            theme={theme}
+            focusPhase={focusTimer.phase}
+            focusRunning={focusTimer.running}
+            completedSessions={focusTimer.completedSessions}
+            ambientSound={focusTimer.ambientSound}
+          />
+        )}
 
         <div
           className="flex items-center gap-2 border-t p-2.5"
@@ -729,6 +752,35 @@ export function Sidebar({
             style={{ borderColor: "var(--border-subtle)" }}
           >
             <BackupGlyph size={16} />
+          </button>
+
+          <button
+            type="button"
+            aria-current={viewMode === "settings" && activeNoteId === null ? "page" : undefined}
+            onClick={(e) => {
+              spawnClickRipple(e);
+              onSelectLibraryView("settings");
+              onCloseMobile();
+            }}
+            aria-label="Settings"
+            title="Settings"
+            className="ui-press ui-ripple-host flex h-11 w-11 shrink-0 items-center justify-center rounded-md border transition-colors hover:bg-[var(--surface-hover)]"
+            style={{
+              borderColor:
+                viewMode === "settings" && activeNoteId === null
+                  ? "var(--accent)"
+                  : "var(--border-subtle)",
+              backgroundColor:
+                viewMode === "settings" && activeNoteId === null
+                  ? "var(--surface-selected)"
+                  : undefined,
+              color:
+                viewMode === "settings" && activeNoteId === null
+                  ? "var(--accent)"
+                  : "var(--text-primary)",
+            }}
+          >
+            <SettingsGlyph size={16} />
           </button>
         </div>
       </div>

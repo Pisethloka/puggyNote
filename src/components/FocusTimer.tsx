@@ -11,6 +11,7 @@ import {
   ResetGlyph,
   SkipForwardGlyph,
   SlidersGlyph,
+  SunGlyph,
 } from "@/components/icons/UiGlyphs";
 
 interface FocusTimerProps {
@@ -34,10 +35,10 @@ interface FocusTimerProps {
   onChangeAmbientVolume?: (vol: number) => void;
 }
 
-const PRESETS: Array<{ label: string; focus: number; brk: number }> = [
-  { label: "25 / 5", focus: 25, brk: 5 },
-  { label: "50 / 10", focus: 50, brk: 10 },
-  { label: "15 / 3", focus: 15, brk: 3 },
+const PRESETS: Array<{ label: string; focus: number; brk: number; hint: string }> = [
+  { label: "Quick", focus: 15, brk: 3, hint: "15m / 3m" },
+  { label: "Classic", focus: 25, brk: 5, hint: "25m / 5m" },
+  { label: "Deep", focus: 50, brk: 10, hint: "50m / 10m" },
 ];
 
 const AMBIENT_OPTIONS: Array<{ id: AmbientSoundId; label: string }> = [
@@ -76,23 +77,7 @@ function AmbientModeGlyph({ mode }: { mode: AmbientSoundId }) {
     );
   }
   if (mode === "hum") {
-    return (
-      <svg
-        width="11"
-        height="11"
-        viewBox="0 0 12 12"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-        className="shrink-0"
-      >
-        <path d="M2 7.5c1.3-1.4 2.7-1.4 4 0s2.7 1.4 4 0" />
-        <path d="M2 4.5c1.3-1.4 2.7-1.4 4 0s2.7 1.4 4 0" />
-      </svg>
-    );
+    return <SunGlyph size={11} className="shrink-0" />;
   }
   return (
     <svg
@@ -171,15 +156,16 @@ export function FocusTimer({
   const volumePercent = Math.round(ambientVolume * 100);
   const sliderFillPct = Math.round(((ambientVolume - 0.1) / 0.9) * 100);
 
-  function applyDrafts(e: React.FormEvent) {
-    e.preventDefault();
-    const f = Number.parseInt(focusDraft, 10);
-    const b = Number.parseInt(breakDraft, 10);
-    onUpdateDurations(
-      Number.isFinite(f) ? f : focusMinutes,
-      Number.isFinite(b) ? b : breakMinutes
-    );
-    setSettingsOpen(false);
+  function commitDurations(nextFocusRaw: string, nextBreakRaw: string) {
+    const f = Number.parseInt(nextFocusRaw, 10);
+    const b = Number.parseInt(nextBreakRaw, 10);
+    const nextF = Number.isFinite(f) ? Math.min(120, Math.max(1, f)) : focusMinutes;
+    const nextB = Number.isFinite(b) ? Math.min(120, Math.max(1, b)) : breakMinutes;
+    setFocusDraft(String(nextF));
+    setBreakDraft(String(nextB));
+    if (nextF !== focusMinutes || nextB !== breakMinutes) {
+      onUpdateDurations(nextF, nextB);
+    }
     setAppliedPulse(true);
     if (applyTimeoutRef.current !== null) {
       window.clearTimeout(applyTimeoutRef.current);
@@ -187,6 +173,12 @@ export function FocusTimer({
     applyTimeoutRef.current = window.setTimeout(() => {
       setAppliedPulse(false);
     }, 650);
+  }
+
+  function applyDrafts(e: React.FormEvent) {
+    e.preventDefault();
+    commitDurations(focusDraft, breakDraft);
+    setSettingsOpen(false);
   }
 
   function handleResetClick(e: React.MouseEvent<HTMLButtonElement>) {
@@ -204,6 +196,7 @@ export function FocusTimer({
   function handleSectionKeyDown(e: React.KeyboardEvent<HTMLElement>) {
     if (e.key === "Escape" && settingsOpen) {
       e.stopPropagation();
+      commitDurations(focusDraft, breakDraft);
       setSettingsOpen(false);
       settingsButtonRef.current?.focus();
     }
@@ -312,9 +305,14 @@ export function FocusTimer({
             title="Timer settings"
             onClick={(e) => {
               spawnClickRipple(e);
-              setFocusDraft(String(focusMinutes));
-              setBreakDraft(String(breakMinutes));
-              setSettingsOpen((o) => !o);
+              if (settingsOpen) {
+                commitDurations(focusDraft, breakDraft);
+                setSettingsOpen(false);
+              } else {
+                setFocusDraft(String(focusMinutes));
+                setBreakDraft(String(breakMinutes));
+                setSettingsOpen(true);
+              }
             }}
             className="ui-press ui-ripple-host flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded border text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             style={{
@@ -445,49 +443,55 @@ export function FocusTimer({
               className="space-y-2.5 border-t pt-2.5"
               style={{ borderColor: "var(--border-subtle)" }}
             >
-              {/* Segmented preset selector with sliding indicator */}
-              <div
-                className="relative grid grid-cols-3 rounded-md border p-[2px]"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  backgroundColor: "var(--bg-chrome)",
-                }}
-              >
-                {activePresetIndex >= 0 && (
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute top-[2px] bottom-[2px] left-[2px] rounded-[4px] border transition-transform duration-200 ease-out"
-                    style={{
-                      width: "calc((100% - 4px) / 3)",
-                      transform: `translateX(${activePresetIndex * 100}%)`,
-                      backgroundColor: "var(--surface-selected)",
-                      borderColor: "var(--accent)",
-                    }}
-                  />
-                )}
-                {PRESETS.map((preset) => {
-                  const active =
-                    focusMinutes === preset.focus && breakMinutes === preset.brk;
-                  return (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      tabIndex={settingsOpen ? 0 : -1}
-                      aria-pressed={active}
-                      onClick={() => {
-                        onUpdateDurations(preset.focus, preset.brk);
-                        setFocusDraft(String(preset.focus));
-                        setBreakDraft(String(preset.brk));
-                      }}
-                      className="relative z-10 cursor-pointer rounded-[4px] py-1 text-[11px] font-semibold tabular-nums transition-colors"
+              {/* Timer presets with friendly names */}
+              <div className="space-y-1">
+                <p className="text-[10.5px] font-medium text-[var(--text-secondary)]">
+                  Timer Presets
+                </p>
+                <div
+                  className="relative grid grid-cols-3 rounded-md border p-[2px]"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-chrome)",
+                  }}
+                >
+                  {activePresetIndex >= 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-[2px] bottom-[2px] left-[2px] rounded-[4px] border transition-transform duration-200 ease-out"
                       style={{
-                        color: active ? "var(--accent)" : "var(--text-secondary)",
+                        width: "calc((100% - 4px) / 3)",
+                        transform: `translateX(${activePresetIndex * 100}%)`,
+                        backgroundColor: "var(--surface-selected)",
+                        borderColor: "var(--accent)",
                       }}
-                    >
-                      {preset.label}
-                    </button>
-                  );
-                })}
+                    />
+                  )}
+                  {PRESETS.map((preset) => {
+                    const active =
+                      focusMinutes === preset.focus && breakMinutes === preset.brk;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        tabIndex={settingsOpen ? 0 : -1}
+                        aria-pressed={active}
+                        title={preset.hint}
+                        onClick={() => {
+                          onUpdateDurations(preset.focus, preset.brk);
+                          setFocusDraft(String(preset.focus));
+                          setBreakDraft(String(preset.brk));
+                        }}
+                        className="relative z-10 cursor-pointer rounded-[4px] py-1 text-[11px] font-semibold transition-colors"
+                        style={{
+                          color: active ? "var(--accent)" : "var(--text-secondary)",
+                        }}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Focus & Break custom steppers (no native OS white spinner) */}
@@ -510,9 +514,10 @@ export function FocusTimer({
                       type="button"
                       tabIndex={settingsOpen ? 0 : -1}
                       aria-label="Decrease focus minutes"
-                      onClick={() =>
-                        setFocusDraft((d) => stepDraftMinutes(d, -1, focusMinutes))
-                      }
+                      onClick={() => {
+                        const next = stepDraftMinutes(focusDraft, -1, focusMinutes);
+                        commitDurations(next, breakDraft);
+                      }}
                       className="flex h-full w-6 shrink-0 cursor-pointer items-center justify-center text-[13px] font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                     >
                       -
@@ -526,15 +531,17 @@ export function FocusTimer({
                       tabIndex={settingsOpen ? 0 : -1}
                       value={focusDraft}
                       onChange={(e) => setFocusDraft(e.target.value)}
+                      onBlur={() => commitDurations(focusDraft, breakDraft)}
                       className="timer-num-input h-full w-full min-w-0 bg-transparent text-center text-[12px] font-semibold text-[var(--text-primary)] tabular-nums"
                     />
                     <button
                       type="button"
                       tabIndex={settingsOpen ? 0 : -1}
                       aria-label="Increase focus minutes"
-                      onClick={() =>
-                        setFocusDraft((d) => stepDraftMinutes(d, 1, focusMinutes))
-                      }
+                      onClick={() => {
+                        const next = stepDraftMinutes(focusDraft, 1, focusMinutes);
+                        commitDurations(next, breakDraft);
+                      }}
                       className="flex h-full w-6 shrink-0 cursor-pointer items-center justify-center text-[13px] font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                     >
                       +
@@ -560,9 +567,10 @@ export function FocusTimer({
                       type="button"
                       tabIndex={settingsOpen ? 0 : -1}
                       aria-label="Decrease break minutes"
-                      onClick={() =>
-                        setBreakDraft((d) => stepDraftMinutes(d, -1, breakMinutes))
-                      }
+                      onClick={() => {
+                        const next = stepDraftMinutes(breakDraft, -1, breakMinutes);
+                        commitDurations(focusDraft, next);
+                      }}
                       className="flex h-full w-6 shrink-0 cursor-pointer items-center justify-center text-[13px] font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                     >
                       -
@@ -576,15 +584,17 @@ export function FocusTimer({
                       tabIndex={settingsOpen ? 0 : -1}
                       value={breakDraft}
                       onChange={(e) => setBreakDraft(e.target.value)}
+                      onBlur={() => commitDurations(focusDraft, breakDraft)}
                       className="timer-num-input h-full w-full min-w-0 bg-transparent text-center text-[12px] font-semibold text-[var(--text-primary)] tabular-nums"
                     />
                     <button
                       type="button"
                       tabIndex={settingsOpen ? 0 : -1}
                       aria-label="Increase break minutes"
-                      onClick={() =>
-                        setBreakDraft((d) => stepDraftMinutes(d, 1, breakMinutes))
-                      }
+                      onClick={() => {
+                        const next = stepDraftMinutes(breakDraft, 1, breakMinutes);
+                        commitDurations(focusDraft, next);
+                      }}
                       className="flex h-full w-6 shrink-0 cursor-pointer items-center justify-center text-[13px] font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                     >
                       +
@@ -799,7 +809,7 @@ export function FocusTimer({
                     color: "var(--accent-fg)",
                   }}
                 >
-                  Apply
+                  {appliedPulse ? "Saved" : "Done"}
                 </button>
               </div>
             </form>

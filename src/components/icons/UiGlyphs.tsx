@@ -773,3 +773,18 @@ export function FlashcardsGlyph({ size = 15, className = "" }: GlyphProps) {
     </svg>
   );
 }
+
+export function SettingsGlyph({ size = 16, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <circle cx="9" cy="9" r="2.4" stroke="currentColor" strokeWidth="1.45" />
+      <path
+        d="M9 2.2v1.6M9 14.2v1.6M2.2 9h1.6M14.2 9h1.6M4.2 4.2l1.15 1.15M12.65 12.65L13.8 13.8M13.8 4.2l-1.15 1.15M5.35 12.65L4.2 13.8"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+      />
+      <circle cx="9" cy="9" r="5" stroke="currentColor" strokeWidth="1.2" opacity="0.55" />
+    </svg>
+  );
+}

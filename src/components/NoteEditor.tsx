@@ -51,6 +51,11 @@ import {
   normalizeTag,
 } from "@/lib/markdown";
 import { spawnClickRipple } from "@/lib/motion";
+import {
+  loadDesktopPrefs,
+  PREFS_CHANGED_EVENT,
+  type DesktopUserPreferences,
+} from "@/lib/user-preferences";
 import { FolderIcon } from "@/components/icons/FolderIcon";
 import { NoteIcon } from "@/components/icons/NoteIcon";
 import type { RichDocumentHandle } from "@/components/RichDocumentEditor";
@@ -409,6 +414,26 @@ function NoteEditorInner({
   const [wikiIndex, setWikiIndex] = useState(0);
   const [backlinksOpen, setBacklinksOpen] = useState(false);
   const [togglingAutoSync, setTogglingAutoSync] = useState(false);
+  const [desktopPrefs, setDesktopPrefs] = useState<DesktopUserPreferences>(() =>
+    loadDesktopPrefs()
+  );
+
+  useEffect(() => {
+    const sync = () => {
+      const next = loadDesktopPrefs();
+      setDesktopPrefs(next);
+      setFontFamily(next.editorFont);
+      setWidthMode(next.editorWidth);
+      setPaperStyle(next.editorPaper);
+      setContentZoom(next.editorZoom / 100);
+    };
+    window.addEventListener(PREFS_CHANGED_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(PREFS_CHANGED_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
 
   const titleRef = useRef(title);
   const contentRef = useRef(content);
@@ -1520,20 +1545,22 @@ function NoteEditorInner({
         <SearchGlyph size={14} />
       </button>
 
-      <button
-        type="button"
-        aria-pressed={outlineOpen}
-        onClick={() => setOutlineOpen((v) => !v)}
-        aria-label="Toggle document outline"
-        title="Document outline"
-        className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded transition-colors hover:bg-[var(--surface-hover)]"
-        style={{
-          backgroundColor: outlineOpen ? "var(--surface-selected)" : "transparent",
-          color: outlineOpen ? "var(--accent)" : "var(--text-primary)",
-        }}
-      >
-        <OutlineGlyph size={14} />
-      </button>
+      {desktopPrefs.showOutlineBtn && (
+        <button
+          type="button"
+          aria-pressed={outlineOpen}
+          onClick={() => setOutlineOpen((v) => !v)}
+          aria-label="Toggle document outline"
+          title="Document outline"
+          className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded transition-colors hover:bg-[var(--surface-hover)]"
+          style={{
+            backgroundColor: outlineOpen ? "var(--surface-selected)" : "transparent",
+            color: outlineOpen ? "var(--accent)" : "var(--text-primary)",
+          }}
+        >
+          <OutlineGlyph size={14} />
+        </button>
+      )}
 
       <div ref={displayMenuRef} className="relative">
         <button
@@ -1850,9 +1877,10 @@ function NoteEditorInner({
             }}
           />
 
-          <div ref={splitPickerRef} className="relative">
-            <button
-              ref={splitTriggerRef}
+          {desktopPrefs.showSplitNoteBtn && (
+            <div ref={splitPickerRef} className="relative">
+              <button
+                ref={splitTriggerRef}
               type="button"
               aria-haspopup="menu"
               aria-expanded={splitPickerOpen || Boolean(splitNote)}
@@ -1960,6 +1988,7 @@ function NoteEditorInner({
               </div>
             )}
           </div>
+          )}
 
           <button
             type="button"
@@ -3056,72 +3085,74 @@ function NoteEditorInner({
         })()}
 
         {/* Status & Zoom footer bar */}
-        <div
-          aria-label="Document statistics"
-          className="mt-2.5 flex flex-wrap items-center justify-between gap-2 px-1 text-[12px] text-[var(--text-secondary)]"
-        >
-          <div className="flex flex-wrap items-center gap-3 tabular-nums">
-            <span>{stats.words} words</span>
-            <span>{stats.chars} chars</span>
-            <span>{stats.readingMinutes} min read</span>
-            {flashcards.length > 0 && (
+        {desktopPrefs.showWordCountBar && (
+          <div
+            aria-label="Document statistics"
+            className="mt-2.5 flex flex-wrap items-center justify-between gap-2 px-1 text-[12px] text-[var(--text-secondary)]"
+          >
+            <div className="flex flex-wrap items-center gap-3 tabular-nums">
+              <span>{stats.words} words</span>
+              <span>{stats.chars} chars</span>
+              <span>{stats.readingMinutes} min read</span>
+              {desktopPrefs.showFlashcardsBtn && flashcards.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setFlashcardsOpen(true)}
+                  aria-label={`Study ${flashcards.length} flashcards in this note`}
+                  className="ui-press ui-ripple-host inline-flex min-h-[28px] cursor-pointer items-center gap-1.5 rounded border px-2 py-0.5 text-[11.5px] font-semibold hover:bg-[var(--surface-hover)]"
+                  style={{
+                    borderColor: "var(--accent)",
+                    backgroundColor: "var(--surface-selected)",
+                    color: "var(--accent)",
+                  }}
+                >
+                  <FlashcardsGlyph size={12} />
+                  <span>Study Cards ({flashcards.length})</span>
+                </button>
+              )}
+            </div>
+
+            <div
+              role="group"
+              aria-label="Content zoom"
+              className="flex items-center rounded-md border"
+              style={{
+                borderColor: "var(--border-subtle)",
+                backgroundColor: "var(--bg-chrome)",
+              }}
+            >
               <button
                 type="button"
-                onClick={() => setFlashcardsOpen(true)}
-                aria-label={`Study ${flashcards.length} flashcards in this note`}
-                className="ui-press ui-ripple-host inline-flex min-h-[28px] cursor-pointer items-center gap-1.5 rounded border px-2 py-0.5 text-[11.5px] font-semibold hover:bg-[var(--surface-hover)]"
-                style={{
-                  borderColor: "var(--accent)",
-                  backgroundColor: "var(--surface-selected)",
-                  color: "var(--accent)",
-                }}
+                aria-label="Zoom out content"
+                title="Zoom out (Ctrl+-)"
+                disabled={contentZoom <= MIN_CONTENT_ZOOM + 0.001}
+                onClick={() => stepContentZoom(-KEYBOARD_ZOOM_STEP)}
+                className="ui-press ui-ripple-host flex min-h-[30px] min-w-[28px] items-center justify-center rounded-l-md text-[13.5px] font-semibold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
               >
-                <FlashcardsGlyph size={12} />
-                <span>Study Cards ({flashcards.length})</span>
+                -
               </button>
-            )}
+              <button
+                type="button"
+                aria-label="Reset content zoom"
+                title="Reset zoom to 100% (Ctrl+0)"
+                onClick={() => applyContentZoom(1)}
+                className="ui-press ui-ripple-host min-h-[30px] px-2 text-[11.5px] font-semibold tabular-nums text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+              >
+                {zoomPercent}%
+              </button>
+              <button
+                type="button"
+                aria-label="Zoom in content"
+                title="Zoom in (Ctrl++)"
+                disabled={contentZoom >= MAX_CONTENT_ZOOM - 0.001}
+                onClick={() => stepContentZoom(KEYBOARD_ZOOM_STEP)}
+                className="ui-press ui-ripple-host flex min-h-[30px] min-w-[28px] items-center justify-center rounded-r-md text-[13.5px] font-semibold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
+              >
+                +
+              </button>
+            </div>
           </div>
-
-          <div
-            role="group"
-            aria-label="Content zoom"
-            className="flex items-center rounded-md border"
-            style={{
-              borderColor: "var(--border-subtle)",
-              backgroundColor: "var(--bg-chrome)",
-            }}
-          >
-            <button
-              type="button"
-              aria-label="Zoom out content"
-              title="Zoom out (Ctrl+-)"
-              disabled={contentZoom <= MIN_CONTENT_ZOOM + 0.001}
-              onClick={() => stepContentZoom(-KEYBOARD_ZOOM_STEP)}
-              className="ui-press ui-ripple-host flex min-h-[30px] min-w-[28px] items-center justify-center rounded-l-md text-[13.5px] font-semibold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
-            >
-              -
-            </button>
-            <button
-              type="button"
-              aria-label="Reset content zoom"
-              title="Reset zoom to 100% (Ctrl+0)"
-              onClick={() => applyContentZoom(1)}
-              className="ui-press ui-ripple-host min-h-[30px] px-2 text-[11.5px] font-semibold tabular-nums text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-            >
-              {zoomPercent}%
-            </button>
-            <button
-              type="button"
-              aria-label="Zoom in content"
-              title="Zoom in (Ctrl++)"
-              disabled={contentZoom >= MAX_CONTENT_ZOOM - 0.001}
-              onClick={() => stepContentZoom(KEYBOARD_ZOOM_STEP)}
-              className="ui-press ui-ripple-host flex min-h-[30px] min-w-[28px] items-center justify-center rounded-r-md text-[13.5px] font-semibold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
-            >
-              +
-            </button>
-          </div>
-        </div>
+        )}
 
         {/* File attachments list (PDFs, documents, code, archives) */}
         {fileAttachments.length > 0 && (
