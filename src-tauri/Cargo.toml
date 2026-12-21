@@ -1,6 +1,6 @@
 [package]
 name = "puggy-note"
-version = "1.0.0"
+version = "2.0.0"
 description = "puggyNote desktop study notes and folder workspace"
 authors = ["puggyNote"]
 edition = "2021"
