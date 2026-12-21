@@ -592,6 +592,10 @@ export function NotesWorkspace() {
         ) ?? null
       : null;
 
+  const showSelectedBar =
+    selectedItems.length > 0 &&
+    !(viewMode !== "trash" && selectedItems.length === 1 && selectedFolderObj);
+
   const handleSelectItem = useCallback(
     (
       item: SelectionEntry | null,
@@ -2766,20 +2770,20 @@ export function NotesWorkspace() {
         )}
 
         {/* Fixed-height contextual action bar; first-install tips can be dismissed forever */}
-        {!activeNote && (selectedItems.length > 0 || (!loading && !hintsDismissed)) && (
+        {!activeNote && (showSelectedBar || (!loading && !hintsDismissed)) && (
           <div
             role="region"
             aria-label="Selected item actions"
             className={`no-print min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2 sm:px-6 ${
-              selectedItems.length > 0 ? "flex" : "hidden sm:flex"
+              showSelectedBar ? "flex" : "hidden sm:flex"
             }`}
             style={{
               backgroundColor:
-                selectedItems.length > 0 ? "var(--bg-chrome)" : "var(--bg-canvas)",
+                showSelectedBar ? "var(--bg-chrome)" : "var(--bg-canvas)",
               borderColor: "var(--border-subtle)",
             }}
           >
-            {selectedItems.length > 0 ? (
+            {showSelectedBar ? (
               <>
                 <div className="flex min-w-0 items-center gap-2.5">
                   {selectedItems.length > 1 ? (
