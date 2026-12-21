@@ -1315,16 +1315,15 @@ function getGraphitePattern(
         const n1 = (seed >>> 16) / 65535;
         seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
         const n2 = (seed >>> 16) / 65535;
-        // Fine diagonal paper grain + tooth speckles
+        // Fine diagonal paper grain for mechanical-pencil tooth
         const ridge = 0.5 + 0.5 * Math.sin((x * 0.55 + y * 0.35) * 1.15);
         const tooth = n1 * 0.58 + n2 * 0.27 + ridge * 0.15;
-        // Sparse pinholes give realistic chalk/graphite paper bite
-        const alphaFrac = tooth < 0.22 ? 0.14 : tooth > 0.72 ? 0.9 : 0.25 + tooth * 0.72;
+        const alphaFrac = 0.58 + tooth * 0.38;
         const idx = (y * 96 + x) * 4;
         data[idx] = r;
         data[idx + 1] = g;
         data[idx + 2] = b;
-        data[idx + 3] = Math.round(Math.max(0.14, Math.min(0.92, alphaFrac)) * 255);
+        data[idx + 3] = Math.round(Math.max(0.58, Math.min(0.96, alphaFrac)) * 255);
       }
     }
     tctx.putImageData(img, 0, 0);
@@ -1468,13 +1467,23 @@ export function renderStrokeToCanvas(
   ctx.globalAlpha = (stroke.t === "hl" ? 0.32 : 1) * opacityScale;
 
   if (pts.length === 1) {
-    const [x, y, pr] = pts[0];
-    const radius = Math.max(
-      0.8,
-      (stroke.s * (stroke.t === "hl" ? 1 : 0.65 + pr * 0.65)) / 2
-    );
+    const [x, y, prRaw] = pts[0];
+    const pr = prRaw > 0 ? prRaw : 0.5;
+    const dotBrush = stroke.b ?? "ballpoint";
+    let radius = stroke.s / 2;
+    if (stroke.t === "hl") {
+      radius = stroke.s / 2;
+    } else if (dotBrush === "brush") {
+      radius = (stroke.s * 1.25) / 2;
+      ctx.globalAlpha = 0.92 * opacityScale;
+    } else if (dotBrush === "pencil") {
+      radius = (stroke.s * 0.92) / 2;
+      ctx.globalAlpha = Math.max(0.52, Math.min(0.94, 0.52 + pr * 0.42)) * opacityScale;
+    } else if (dotBrush === "fountain") {
+      radius = (stroke.s * (0.78 + pr * 0.37)) / 2;
+    }
     ctx.beginPath();
-    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.arc(x, y, Math.max(0.45, radius), 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
     return;
@@ -1495,326 +1504,152 @@ export function renderStrokeToCanvas(
   }
 
   if (brush === "pencil") {
+    // Crisp mechanical pencil: steady fine core width, pressure controls darkness
     let sumP = 0;
     for (const pt of pts) sumP += pt[2] > 0 ? pt[2] : 0.5;
     const avgP = sumP / pts.length;
-    const baseW = Math.max(1.2, stroke.s * (0.82 + avgP * 0.42));
     const grain = getGraphitePattern(ctx, resolvedColor);
     if (grain) {
       ctx.strokeStyle = grain;
     }
-    ctx.globalAlpha = 0.88 * opacityScale;
-    ctx.lineWidth = baseW;
-    strokeQuadraticPath(ctx, pts);
-
-    ctx.globalAlpha = 0.28 * opacityScale;
-    ctx.lineWidth = Math.max(0.8, baseW * 0.56);
+    ctx.globalAlpha = Math.max(0.52, Math.min(0.94, 0.52 + avgP * 0.42)) * opacityScale;
+    ctx.lineWidth = Math.max(0.9, stroke.s * 0.92);
     strokeQuadraticPath(ctx, pts);
     ctx.restore();
     return;
   }
 
   if (brush === "fountain") {
+    // Everyday writing fountain/gel pen: gentle controlled pressure variation (0.78x to 1.15x)
+    ctx.globalAlpha = 1 * opacityScale;
     if (stroke.ls) {
-      let prevMidX = pts[0][0];
-      let prevMidY = pts[0][1];
-      for (let i = 1; i < pts.length; i += 1) {
-        const prev = pts[i - 1];
-        const cur = pts[i];
-        const midX = (prev[0] + cur[0]) / 2;
-        const midY = (prev[1] + cur[1]) / 2;
-        const angle = Math.atan2(cur[1] - prev[1], cur[0] - prev[0]);
-        const nibFactor = 0.25 + 0.95 * Math.abs(Math.sin(angle - Math.PI / 4));
-        const pressure = cur[2] > 0 ? cur[2] : 0.5;
-        ctx.lineWidth = Math.max(0.6, stroke.s * (0.7 + pressure * 0.7) * nibFactor);
-        ctx.beginPath();
-        ctx.moveTo(prevMidX, prevMidY);
-        ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
-        ctx.stroke();
-        prevMidX = midX;
-        prevMidY = midY;
-      }
+      let sumP = 0;
+      for (const pt of pts) sumP += pt[2] > 0 ? pt[2] : 0.5;
+      const avgP = sumP / pts.length;
+      ctx.lineWidth = Math.max(0.8, stroke.s * (0.85 + avgP * 0.28));
+      strokeQuadraticPath(ctx, pts);
       ctx.restore();
       return;
     }
 
-    // 45-degree oblique chisel nib swept as a single unified smooth calligraphy ribbon
     const dense = sampleSmoothCurve(pts, adaptiveStep, 40);
     const n = dense.length;
-    ctx.globalAlpha = 1 * opacityScale;
-    if (n === 1) {
-      const pr = dense[0][2] > 0 ? dense[0][2] : 0.5;
-      const hw = Math.max(1.0, stroke.s * (0.85 + pr * 0.65) * 0.5);
-      const ht = Math.max(0.45, stroke.s * 0.18 * 0.5);
+    if (n < 2) {
+      const [x, y, prRaw] = pts[0];
+      const pr = prRaw > 0 ? prRaw : 0.5;
       ctx.beginPath();
-      ctx.ellipse(dense[0][0], dense[0][1], hw, ht, -Math.PI / 4, 0, Math.PI * 2);
+      ctx.arc(x, y, Math.max(0.45, (stroke.s * (0.78 + pr * 0.37)) / 2), 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
       return;
     }
 
-    const cosN = Math.SQRT1_2;
-    const sinN = -Math.SQRT1_2;
-    const perpX = -sinN;
-    const perpY = cosN;
-    const leftPts: Array<[number, number]> = new Array(n);
-    const rightPts: Array<[number, number]> = new Array(n);
+    let minP = 1;
+    let maxP = 0;
+    for (let i = 0; i < pts.length; i += 1) {
+      const pr = pts[i][2] > 0 ? pts[i][2] : 0.5;
+      if (pr < minP) minP = pr;
+      if (pr > maxP) maxP = pr;
+    }
+    const hasPressure = maxP - minP >= 0.05;
 
-    for (let i = 0; i < n; i += 1) {
-      const pt = dense[i];
-      const pr = pt[2] > 0 ? pt[2] : 0.5;
-      const hw = Math.max(1.0, stroke.s * (0.85 + pr * 0.65) * 0.5);
-      const ht = Math.max(0.45, stroke.s * 0.18 * 0.5);
-      const hx = cosN * hw;
-      const hy = sinN * hw;
-      const tx = perpX * ht;
-      const ty = perpY * ht;
-
-      // Orient nib left/right relative to local tangent so the ribbon never self-twists
-      const prev = dense[i > 0 ? i - 1 : 0];
-      const next = dense[i < n - 1 ? i + 1 : n - 1];
-      const cross = (next[0] - prev[0]) * hy - (next[1] - prev[1]) * hx;
-      if (cross >= 0) {
-        leftPts[i] = [pt[0] - hx - tx, pt[1] - hy - ty];
-        rightPts[i] = [pt[0] + hx + tx, pt[1] + hy + ty];
-      } else {
-        leftPts[i] = [pt[0] + hx - tx, pt[1] + hy - ty];
-        rightPts[i] = [pt[0] - hx + tx, pt[1] - hy + ty];
-      }
+    const cumLen = new Float64Array(n);
+    let totalLen = 0;
+    for (let i = 1; i < n; i += 1) {
+      totalLen += Math.hypot(dense[i][0] - dense[i - 1][0], dense[i][1] - dense[i - 1][1]);
+      cumLen[i] = totalLen;
     }
 
-    ctx.beginPath();
-    ctx.moveTo(leftPts[0][0], leftPts[0][1]);
-    traceSmoothContour(ctx, leftPts, false);
-    ctx.lineTo(rightPts[n - 1][0], rightPts[n - 1][1]);
-    traceSmoothContour(ctx, rightPts, true);
-    ctx.closePath();
-    ctx.fill();
+    if (totalLen < 0.8) {
+      const pMid = (minP + maxP) * 0.5;
+      ctx.beginPath();
+      ctx.arc(
+        dense[0][0],
+        dense[0][1],
+        Math.max(0.45, (stroke.s * (0.78 + pMid * 0.37)) / 2),
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
 
-    // Small nib caps at start/end preserve the oblique chisel terminals
-    const p0 = dense[0];
-    const pr0 = p0[2] > 0 ? p0[2] : 0.5;
-    const hw0 = Math.max(1.0, stroke.s * (0.85 + pr0 * 0.65) * 0.5);
-    const ht0 = Math.max(0.45, stroke.s * 0.18 * 0.5);
-    ctx.beginPath();
-    ctx.ellipse(p0[0], p0[1], hw0, ht0, -Math.PI / 4, 0, Math.PI * 2);
-    const pEnd = dense[n - 1];
-    const prEnd = pEnd[2] > 0 ? pEnd[2] : 0.5;
-    const hwEnd = Math.max(1.0, stroke.s * (0.85 + prEnd * 0.65) * 0.5);
-    const htEnd = Math.max(0.45, stroke.s * 0.18 * 0.5);
-    ctx.moveTo(pEnd[0] + hwEnd * cosN, pEnd[1] + hwEnd * sinN);
-    ctx.ellipse(pEnd[0], pEnd[1], hwEnd, htEnd, -Math.PI / 4, 0, Math.PI * 2);
-    ctx.fill();
+    const rawRadii = new Float64Array(n);
+    const taperEndLen = totalLen > 14 ? Math.min(8, totalLen * 0.08) : 0;
+    let smoothP = dense[0][2] > 0 ? dense[0][2] : 0.5;
+
+    for (let i = 0; i < n; i += 1) {
+      const pr = dense[i][2] > 0 ? dense[i][2] : 0.5;
+      smoothP = smoothP * 0.6 + pr * 0.4;
+      const baseFactor = hasPressure ? 0.78 + smoothP * 0.37 : 1.0;
+      let taper = 1;
+      const distFromEnd = totalLen - cumLen[i];
+      if (taperEndLen > 0 && distFromEnd < taperEndLen) {
+        const t = distFromEnd / taperEndLen;
+        taper = 0.76 + 0.24 * (t * (2 - t));
+      }
+      rawRadii[i] = Math.max(0.4, stroke.s * baseFactor * taper * 0.5);
+    }
+
+    const radii = new Float64Array(n);
+    for (let i = 0; i < n; i += 1) {
+      const prevR = rawRadii[i > 0 ? i - 1 : 0];
+      const curR = rawRadii[i];
+      const nextR = rawRadii[i < n - 1 ? i + 1 : n - 1];
+      radii[i] = prevR * 0.25 + curR * 0.5 + nextR * 0.25;
+    }
+
+    const leftPts: Array<[number, number]> = new Array(n);
+    const rightPts: Array<[number, number]> = new Array(n);
+    let lastNx = 0;
+    let lastNy = -1;
+
+    for (let i = 0; i < n; i += 1) {
+      const prev = dense[i > 0 ? i - 1 : 0];
+      const next = dense[i < n - 1 ? i + 1 : n - 1];
+      const tx = next[0] - prev[0];
+      const ty = next[1] - prev[1];
+      const tLen = Math.hypot(tx, ty);
+      let nx = lastNx;
+      let ny = lastNy;
+      if (tLen > 0.001) {
+        nx = -ty / tLen;
+        ny = tx / tLen;
+        lastNx = nx;
+        lastNy = ny;
+      }
+      const r = radii[i];
+      leftPts[i] = [dense[i][0] + nx * r, dense[i][1] + ny * r];
+      rightPts[i] = [dense[i][0] - nx * r, dense[i][1] - ny * r];
+    }
+
+    fillSmoothRibbonOutline(
+      ctx,
+      leftPts,
+      rightPts,
+      [dense[0][0], dense[0][1]],
+      [dense[n - 1][0], dense[n - 1][1]],
+      radii[0],
+      radii[n - 1]
+    );
     ctx.restore();
     return;
   }
 
   if (brush === "brush") {
-    const dense = sampleSmoothCurve(pts, adaptiveStep, 40);
-    const n = dense.length;
-    if (stroke.ls || n < 3) {
-      let prevMidX = pts[0][0];
-      let prevMidY = pts[0][1];
-      for (let i = 1; i < pts.length; i += 1) {
-        const prev = pts[i - 1];
-        const cur = pts[i];
-        const midX = (prev[0] + cur[0]) / 2;
-        const midY = (prev[1] + cur[1]) / 2;
-        const d = Math.hypot(cur[0] - prev[0], cur[1] - prev[1]);
-        const velFactor = Math.max(0.52, Math.min(1.2, 1.12 - d / 44));
-        const pressure = cur[2] > 0 ? cur[2] : 0.5;
-        const tFrac = i / Math.max(1, pts.length - 1);
-        const taper =
-          tFrac < 0.12 ? 0.35 + (tFrac / 0.12) * 0.65 : tFrac > 0.82 ? 0.25 + ((1 - tFrac) / 0.18) * 0.75 : 1;
-        ctx.lineWidth = Math.max(1, stroke.s * (0.35 + pressure * 1.6) * velFactor * taper);
-        ctx.beginPath();
-        ctx.moveTo(prevMidX, prevMidY);
-        ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);
-        ctx.stroke();
-        prevMidX = midX;
-        prevMidY = midY;
-      }
-      ctx.restore();
-      return;
-    }
-
-    // Unified painterly brush ribbon with entry/exit taper & velocity modulation
-    const leftPts: Array<[number, number]> = [];
-    const rightPts: Array<[number, number]> = [];
-    let smoothSpeed = 4;
-
-    for (let i = 0; i < n; i += 1) {
-      const prev = dense[Math.max(0, i - 1)];
-      const cur = dense[i];
-      const next = dense[Math.min(n - 1, i + 1)];
-      const tx = next[0] - prev[0];
-      const ty = next[1] - prev[1];
-      const tLen = Math.hypot(tx, ty) || 1;
-      const nx = -ty / tLen;
-      const ny = tx / tLen;
-
-      if (i > 0) {
-        const segD = Math.hypot(cur[0] - prev[0], cur[1] - prev[1]);
-        smoothSpeed = smoothSpeed * 0.72 + segD * 0.28;
-      }
-      const speedMod = Math.max(0.54, Math.min(1.18, 1.12 - smoothSpeed / 26));
-      const pressure = cur[2] > 0 ? cur[2] : 0.5;
-      const frac = i / (n - 1);
-      const entryTaper = frac < 0.12 ? 0.32 + (frac / 0.12) * 0.68 : 1;
-      const exitTaper = frac > 0.82 ? 0.22 + ((1 - frac) / 0.18) * 0.78 : 1;
-      const radius = Math.max(
-        0.7,
-        stroke.s * (0.28 + pressure * 1.67) * speedMod * entryTaper * exitTaper * 0.5
-      );
-      leftPts.push([cur[0] + nx * radius, cur[1] + ny * radius]);
-      rightPts.push([cur[0] - nx * radius, cur[1] - ny * radius]);
-    }
-
-    ctx.beginPath();
-    ctx.moveTo(leftPts[0][0], leftPts[0][1]);
-    traceSmoothContour(ctx, leftPts, false);
-    const endPt = dense[n - 1];
-    ctx.lineTo(endPt[0], endPt[1]);
-    ctx.lineTo(rightPts[n - 1][0], rightPts[n - 1][1]);
-    traceSmoothContour(ctx, rightPts, true);
-    const startPt = dense[0];
-    ctx.quadraticCurveTo(
-      startPt[0] - (dense[1][0] - startPt[0]) * 0.15,
-      startPt[1] - (dense[1][1] - startPt[1]) * 0.15,
-      leftPts[0][0],
-      leftPts[0][1]
-    );
-    ctx.closePath();
-
-    ctx.globalAlpha = 1 * opacityScale;
-    ctx.fill();
-    ctx.restore();
-    return;
-  }
-
-  // Ballpoint: smooth variable-width filled vector ribbon (crisp at 100% and 500% zoom)
-  ctx.globalAlpha = 1 * opacityScale;
-  if (stroke.ls) {
-    let sumP = 0;
-    for (let i = 0; i < pts.length; i += 1) {
-      sumP += pts[i][2] > 0 ? pts[i][2] : 0.5;
-    }
-    const avgP = sumP / pts.length;
-    ctx.lineWidth = Math.max(0.8, stroke.s * (0.78 + avgP * 0.44));
+    // Felt-tip marker (keeps "brush" ID for compatibility with existing notes)
+    ctx.globalAlpha = 0.92 * opacityScale;
+    ctx.lineWidth = Math.max(1.2, stroke.s * 1.25);
     strokeQuadraticPath(ctx, pts);
     ctx.restore();
     return;
   }
 
-  const dense = sampleSmoothCurve(pts, adaptiveStep, 40);
-  const n = dense.length;
-  if (n < 2) {
-    const [x, y, pr] = pts[0];
-    const r = Math.max(0.45, stroke.s * (0.65 + (pr > 0 ? pr : 0.5) * 0.65) * 0.5);
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-    return;
-  }
-
-  let minP = 1;
-  let maxP = 0;
-  for (let i = 0; i < pts.length; i += 1) {
-    const pr = pts[i][2] > 0 ? pts[i][2] : 0.5;
-    if (pr < minP) minP = pr;
-    if (pr > maxP) maxP = pr;
-  }
-  const hasPressure = maxP - minP >= 0.05;
-
-  // Compute cumulative arc length for natural tapered stroke ends
-  const cumLen = new Float64Array(n);
-  let totalLen = 0;
-  for (let i = 1; i < n; i += 1) {
-    totalLen += Math.hypot(dense[i][0] - dense[i - 1][0], dense[i][1] - dense[i - 1][1]);
-    cumLen[i] = totalLen;
-  }
-
-  if (totalLen < 0.8) {
-    const pMid = (minP + maxP) * 0.5;
-    const r = Math.max(0.45, stroke.s * (0.62 + pMid * 0.68) * 0.5);
-    ctx.beginPath();
-    ctx.arc(dense[0][0], dense[0][1], r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-    return;
-  }
-
-  const rawRadii = new Float64Array(n);
-  const taperStartLen = totalLen > 12 ? Math.min(14, totalLen * 0.14) : 0;
-  const taperEndLen = totalLen > 12 ? Math.min(22, totalLen * 0.22) : 0;
-  let smoothP = dense[0][2] > 0 ? dense[0][2] : 0.5;
-  let smoothSegLen = 1.5;
-
-  for (let i = 0; i < n; i += 1) {
-    const pr = dense[i][2] > 0 ? dense[i][2] : 0.5;
-    smoothP = smoothP * 0.55 + pr * 0.45;
-    if (i > 0) {
-      const d = cumLen[i] - cumLen[i - 1];
-      smoothSegLen = smoothSegLen * 0.8 + d * 0.2;
-    }
-    const baseFactor = hasPressure ? 0.46 + smoothP * 0.82 : 0.94;
-    const velMod = Math.max(0.78, Math.min(1.06, 1.05 - smoothSegLen * 0.018));
-    let taper = 1;
-    if (taperStartLen > 0 && cumLen[i] < taperStartLen) {
-      const t = cumLen[i] / taperStartLen;
-      taper *= 0.62 + 0.38 * (t * (2 - t));
-    }
-    const distFromEnd = totalLen - cumLen[i];
-    if (taperEndLen > 0 && distFromEnd < taperEndLen) {
-      const t = distFromEnd / taperEndLen;
-      taper *= 0.38 + 0.62 * (t * (2 - t));
-    }
-    rawRadii[i] = Math.max(0.32, stroke.s * baseFactor * velMod * taper * 0.5);
-  }
-
-  // Smooth radii across neighbors so width transitions are liquid-smooth
-  const radii = new Float64Array(n);
-  for (let i = 0; i < n; i += 1) {
-    const prevR = rawRadii[i > 0 ? i - 1 : 0];
-    const curR = rawRadii[i];
-    const nextR = rawRadii[i < n - 1 ? i + 1 : n - 1];
-    radii[i] = prevR * 0.25 + curR * 0.5 + nextR * 0.25;
-  }
-
-  const leftPts: Array<[number, number]> = new Array(n);
-  const rightPts: Array<[number, number]> = new Array(n);
-  let lastNx = 0;
-  let lastNy = -1;
-
-  for (let i = 0; i < n; i += 1) {
-    const prev = dense[i > 0 ? i - 1 : 0];
-    const next = dense[i < n - 1 ? i + 1 : n - 1];
-    const tx = next[0] - prev[0];
-    const ty = next[1] - prev[1];
-    const tLen = Math.hypot(tx, ty);
-    let nx = lastNx;
-    let ny = lastNy;
-    if (tLen > 0.001) {
-      nx = -ty / tLen;
-      ny = tx / tLen;
-      lastNx = nx;
-      lastNy = ny;
-    }
-    const r = radii[i];
-    leftPts[i] = [dense[i][0] + nx * r, dense[i][1] + ny * r];
-    rightPts[i] = [dense[i][0] - nx * r, dense[i][1] - ny * r];
-  }
-
-  fillSmoothRibbonOutline(
-    ctx,
-    leftPts,
-    rightPts,
-    [dense[0][0], dense[0][1]],
-    [dense[n - 1][0], dense[n - 1][1]],
-    radii[0],
-    radii[n - 1]
-  );
+  // Ballpoint: crisp, uniform, 0%-pressure-variation ink matching live stroke 1:1
+  ctx.globalAlpha = 1 * opacityScale;
+  ctx.lineWidth = Math.max(0.8, stroke.s);
+  strokeQuadraticPath(ctx, pts);
   ctx.restore();
 }
 
@@ -1849,7 +1684,6 @@ export function renderStrokeSegment(
   for (let i = start; i < pts.length; i += 1) {
     const prev = pts[i - 1];
     const cur = pts[i];
-    const pressure = cur[2] > 0 ? cur[2] : 0.5;
     let p0x = prev[0];
     let p0y = prev[1];
     if (i >= 2) {
@@ -1860,7 +1694,7 @@ export function renderStrokeSegment(
     const midX = (prev[0] + cur[0]) / 2;
     const midY = (prev[1] + cur[1]) / 2;
 
-    ctx.lineWidth = Math.max(1, stroke.s * (0.9 + pressure * 0.22));
+    ctx.lineWidth = Math.max(0.8, stroke.s);
     ctx.beginPath();
     ctx.moveTo(p0x, p0y);
     ctx.quadraticCurveTo(prev[0], prev[1], midX, midY);

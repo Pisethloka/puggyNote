@@ -41,6 +41,7 @@ import {
   type PenPageOrientation,
   type PenScrollDirection,
   type SketchAudioMemo,
+  type SketchBrush,
   type SketchColorId,
   type SketchColorValue,
   type SketchFavoriteSlot,
@@ -251,6 +252,21 @@ function getBrushFallbackHex(colorVal: SketchColorValue): `#${string}` {
   if (isHexColor(colorVal)) return colorVal;
   const found = SKETCH_COLORS.find((c) => c.id === colorVal);
   return (found?.fallback ?? "#1c1b1a") as `#${string}`;
+}
+
+function getPenBrushLabel(brush: SketchBrush): string {
+  switch (brush) {
+    case "ballpoint":
+      return "Ballpoint";
+    case "fountain":
+      return "Fountain";
+    case "pencil":
+      return "Pencil";
+    case "brush":
+      return "Marker";
+    case "hl":
+      return "Highlighter";
+  }
 }
 
 interface AndroidPalmBridge {
@@ -2272,8 +2288,8 @@ export function PenNoteEditor({
     for (let i = 0; i <= count; i += 1) {
       const t = i / count;
       const x = 14 + t * (w - 28);
-      const y = 22 - Math.sin(t * Math.PI * 2.15) * 11;
-      const pr = 0.25 + 0.65 * Math.sin(t * Math.PI);
+      const y = 22 - Math.sin(t * Math.PI * 2) * 8;
+      const pr = 0.35 + 0.45 * Math.sin(t * Math.PI);
       samplePts.push([x, y, Math.round(pr * 100) / 100]);
     }
 
@@ -7329,10 +7345,10 @@ export function PenNoteEditor({
                   <div className="grid grid-cols-4 gap-1.5">
                     {(
                       [
+                        { id: "ballpoint", label: "Ballpoint" },
                         { id: "fountain", label: "Fountain" },
-                        { id: "ballpoint", label: "Pen" },
                         { id: "pencil", label: "Pencil" },
-                        { id: "brush", label: "Brush" },
+                        { id: "brush", label: "Marker" },
                       ] as const
                     ).map((b) => {
                       const active = penBrush === b.id;
@@ -7377,8 +7393,9 @@ export function PenNoteEditor({
                             )}
                             {b.id === "brush" && (
                               <>
-                                <path d="M14 2 C17 7 18 11 16.5 14 L11.5 14 C10 11 11 7 14 2 Z" fill={strokeTone} />
-                                <rect x="10.5" y="14" width="7" height="16" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                                <polygon points="10.5,4 17.5,2.5 17.5,11 10.5,11" fill={strokeTone} />
+                                <rect x="9.5" y="11" width="9" height="4" rx="0.8" fill="none" stroke="currentColor" strokeWidth="1.4" />
+                                <rect x="10" y="15" width="8" height="15" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
                               </>
                             )}
                           </svg>
@@ -7618,20 +7635,8 @@ export function PenNoteEditor({
                       <button
                         type="button"
                         onClick={() => handleApplyFavoritePen(slot)}
-                        title={`${
-                          slot.brush === "ballpoint"
-                            ? "Pen"
-                            : slot.brush === "hl"
-                              ? "Highlighter"
-                              : slot.brush.charAt(0).toUpperCase() + slot.brush.slice(1)
-                        }, ${getSimpleColorName(slot.color)}`}
-                        aria-label={`Apply ${
-                          slot.brush === "ballpoint"
-                            ? "Pen"
-                            : slot.brush === "hl"
-                              ? "Highlighter"
-                              : slot.brush.charAt(0).toUpperCase() + slot.brush.slice(1)
-                        } ${getSimpleColorName(slot.color)}`}
+                        title={`${getPenBrushLabel(slot.brush)}, ${getSimpleColorName(slot.color)}`}
+                        aria-label={`Apply ${getPenBrushLabel(slot.brush)} ${getSimpleColorName(slot.color)}`}
                         className="flex min-h-[34px] items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold hover:bg-[var(--surface-hover)]"
                         style={{
                           borderColor: "var(--border-subtle)",
@@ -7645,13 +7650,7 @@ export function PenNoteEditor({
                             opacity: slot.brush === "hl" ? 0.65 : 1,
                           }}
                         />
-                        <span className="capitalize">
-                          {slot.brush === "ballpoint"
-                            ? "Pen"
-                            : slot.brush === "hl"
-                              ? "Highlighter"
-                              : slot.brush}
-                        </span>
+                        <span>{getPenBrushLabel(slot.brush)}</span>
                       </button>
                       {favoritePens.length > 1 && (
                         <button
@@ -8494,20 +8493,8 @@ export function PenNoteEditor({
                 key={`pinned-fav-${idx}`}
                 type="button"
                 onClick={() => handleApplyFavoritePen(slot)}
-                title={`${
-                  slot.brush === "ballpoint"
-                    ? "Pen"
-                    : slot.brush === "hl"
-                      ? "Highlighter"
-                      : slot.brush.charAt(0).toUpperCase() + slot.brush.slice(1)
-                } ${getSimpleColorName(slot.color)}`}
-                aria-label={`${
-                  slot.brush === "ballpoint"
-                    ? "Pen"
-                    : slot.brush === "hl"
-                      ? "Highlighter"
-                      : slot.brush.charAt(0).toUpperCase() + slot.brush.slice(1)
-                } ${getSimpleColorName(slot.color)}`}
+                title={`${getPenBrushLabel(slot.brush)} ${getSimpleColorName(slot.color)}`}
+                aria-label={`${getPenBrushLabel(slot.brush)} ${getSimpleColorName(slot.color)}`}
                 className="flex h-10 w-10 items-center justify-center rounded-xl border transition-transform active:scale-95"
                 style={{
                   borderColor: "var(--border-subtle)",
