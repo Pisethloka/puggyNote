@@ -666,6 +666,22 @@ export function setHintsDismissed(dismissed: boolean): boolean {
   return dismissed;
 }
 
+export function getCompanionProfile(): string | null {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT value FROM meta WHERE key = 'companion_profile'")
+    .get() as { value: string } | undefined;
+  return row?.value ?? null;
+}
+
+export function setCompanionProfile(json: string): string {
+  const db = getDb();
+  db.prepare(
+    "INSERT OR REPLACE INTO meta (key, value) VALUES ('companion_profile', ?)"
+  ).run(json);
+  return json;
+}
+
 export function getWorkspaceData(): WorkspaceData {
   const db = getDb();
   const activeLockMap = buildActiveFolderLockMap(db);
@@ -839,6 +855,7 @@ export function getWorkspaceData(): WorkspaceData {
     calendarTasks: taskRows.map((row) => mapCalendarTaskRow(row)),
     autoSyncExports: getAutoSyncExports(),
     hintsDismissed: getHintsDismissed(),
+    companionProfile: getCompanionProfile(),
   };
 }
 

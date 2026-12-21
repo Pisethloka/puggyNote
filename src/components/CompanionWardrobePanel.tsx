@@ -1,0 +1,533 @@
+"use client";
+
+import { useState } from "react";
+import type { ThemeId } from "@/types/notes";
+import {
+  COMPANION_ANIMALS,
+  COMPANION_BACKGROUNDS,
+  COMPANION_HATS,
+  DAILY_CHECKIN_REWARDS,
+  claimDailyCheckIn,
+  getNextCheckInPreview,
+  saveCompanionProfile,
+  type CompanionAnimalId,
+  type CompanionBackgroundId,
+  type CompanionHatId,
+  type CompanionProfileState,
+} from "@/lib/companion";
+import {
+  CompanionSceneBackdrop,
+  CompanionSprite,
+  PixelHatPreview,
+  type MeadowMood,
+  type MeadowWeather,
+} from "@/components/CompanionArt";
+import { CheckGlyph } from "@/components/icons/UiGlyphs";
+import { spawnClickRipple } from "@/lib/motion";
+
+type ShopCategory = "animals" | "hats" | "backgrounds";
+
+function themeToMood(theme: ThemeId): MeadowMood {
+  switch (theme) {
+    case "sepia":
+      return "sunset";
+    case "slate":
+      return "twilight";
+    case "dark":
+      return "night";
+    default:
+      return "day";
+  }
+}
+
+export function CompanionWardrobePanel({
+  profile,
+  pawCoins,
+  theme,
+  onProfileChange,
+  onClaimedBonus,
+}: {
+  profile: CompanionProfileState;
+  pawCoins: number;
+  theme: ThemeId;
+  onProfileChange: (next: CompanionProfileState) => void;
+  onClaimedBonus?: (rewardXp: number, streakDays: number) => void;
+}) {
+  const [category, setCategory] = useState<ShopCategory>("animals");
+  const [previewWeather, setPreviewWeather] = useState<MeadowWeather>("clear");
+  const [nameDraft, setNameDraft] = useState(profile.displayName);
+  const [shopError, setShopError] = useState<string | null>(null);
+
+  const checkIn = getNextCheckInPreview(profile);
+  const mood = themeToMood(theme);
+  const isNight = mood === "night" || mood === "twilight";
+
+  const commitName = () => {
+    const trimmed = nameDraft.trim().slice(0, 32);
+    if (trimmed === profile.displayName) return;
+    const next = saveCompanionProfile({ ...profile, displayName: trimmed });
+    onProfileChange(next);
+  };
+
+  const handleClaim = () => {
+    const result = claimDailyCheckIn(profile);
+    if (result.alreadyClaimed) return;
+    const saved = saveCompanionProfile(result.nextProfile);
+    onProfileChange(saved);
+    onClaimedBonus?.(result.rewardXp, result.streakDays);
+  };
+
+  const handleSelectAnimal = (id: CompanionAnimalId, cost: number) => {
+    setShopError(null);
+    if (profile.unlockedAnimals.includes(id)) {
+      const next = saveCompanionProfile({ ...profile, equippedAnimal: id });
+      onProfileChange(next);
+      return;
+    }
+    if (pawCoins < cost) {
+      setShopError(`Need ${cost - pawCoins} more Paw Coins to unlock this buddy.`);
+      return;
+    }
+    const next = saveCompanionProfile({
+      ...profile,
+      spentCoins: profile.spentCoins + cost,
+      unlockedAnimals: [...profile.unlockedAnimals, id],
+      equippedAnimal: id,
+    });
+    onProfileChange(next);
+  };
+
+  const handleSelectHat = (id: CompanionHatId, cost: number) => {
+    setShopError(null);
+    if (profile.unlockedHats.includes(id)) {
+      const next = saveCompanionProfile({ ...profile, equippedHat: id });
+      onProfileChange(next);
+      return;
+    }
+    if (pawCoins < cost) {
+      setShopError(`Need ${cost - pawCoins} more Paw Coins to unlock this hat.`);
+      return;
+    }
+    const next = saveCompanionProfile({
+      ...profile,
+      spentCoins: profile.spentCoins + cost,
+      unlockedHats: [...profile.unlockedHats, id],
+      equippedHat: id,
+    });
+    onProfileChange(next);
+  };
+
+  const handleSelectBackground = (id: CompanionBackgroundId, cost: number) => {
+    setShopError(null);
+    if (profile.unlockedBackgrounds.includes(id)) {
+      const next = saveCompanionProfile({ ...profile, equippedBackground: id });
+      onProfileChange(next);
+      return;
+    }
+    if (pawCoins < cost) {
+      setShopError(`Need ${cost - pawCoins} more Paw Coins to unlock this scene.`);
+      return;
+    }
+    const next = saveCompanionProfile({
+      ...profile,
+      spentCoins: profile.spentCoins + cost,
+      unlockedBackgrounds: [...profile.unlockedBackgrounds, id],
+      equippedBackground: id,
+    });
+    onProfileChange(next);
+  };
+
+  return (
+    <section aria-label="Companion profile and wardrobe" className="space-y-6">
+      {/* Local Profile & 7-Day Daily Check-In */}
+      <div
+        className="space-y-4 rounded-2xl border p-4 sm:p-5"
+        style={{
+          backgroundColor: "var(--bg-elevated)",
+          borderColor: "var(--border-subtle)",
+        }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-[16px] font-bold text-[var(--text-primary)]">
+              Daily Login &amp; Profile
+            </h2>
+            <p className="text-[12.5px] text-[var(--text-secondary)]">
+              Saved on this device. Claim once a day to earn XP and Paw Coins.
+            </p>
+          </div>
+          <span
+            className="inline-flex min-h-[34px] items-center rounded-full border px-3.5 text-[12.5px] font-bold tabular-nums"
+            style={{
+              borderColor: "var(--accent)",
+              backgroundColor: "var(--surface-selected)",
+              color: "var(--accent)",
+            }}
+          >
+            {pawCoins} Paw Coins
+          </span>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+          <div className="space-y-1">
+            <label
+              htmlFor="companion-display-name"
+              className="block text-[12.5px] font-semibold text-[var(--text-secondary)]"
+            >
+              Display Name
+            </label>
+            <input
+              id="companion-display-name"
+              type="text"
+              maxLength={32}
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value)}
+              onBlur={commitName}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.currentTarget.blur();
+                }
+              }}
+              placeholder="Your study name (optional)"
+              className="min-h-[44px] w-full rounded-xl border px-3.5 text-[14px] text-[var(--text-primary)]"
+              style={{
+                backgroundColor: "var(--bg-canvas)",
+                borderColor: "var(--border-control)",
+              }}
+            />
+          </div>
+
+          <button
+            type="button"
+            disabled={checkIn.claimedToday}
+            onClick={(e) => {
+              spawnClickRipple(e);
+              handleClaim();
+            }}
+            className="ui-press ui-ripple-host flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl px-5 text-[13.5px] font-semibold disabled:cursor-default disabled:opacity-70"
+            style={{
+              backgroundColor: checkIn.claimedToday ? "var(--bg-chrome)" : "var(--accent)",
+              color: checkIn.claimedToday ? "var(--text-secondary)" : "var(--accent-fg)",
+              border: checkIn.claimedToday ? "1px solid var(--border-subtle)" : "none",
+            }}
+          >
+            {checkIn.claimedToday ? (
+              <>
+                <CheckGlyph size={14} />
+                <span>Claimed Today (Day {checkIn.nextStreak})</span>
+              </>
+            ) : (
+              <span>Claim Day {checkIn.dayInCycle} (+{checkIn.rewardXp} XP)</span>
+            )}
+          </button>
+        </div>
+
+        {/* 7-day check-in streak ladder */}
+        <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
+          {DAILY_CHECKIN_REWARDS.map((reward, idx) => {
+            const dayNum = idx + 1;
+            const claimed = checkIn.claimedToday
+              ? dayNum <= checkIn.dayInCycle
+              : dayNum < checkIn.dayInCycle;
+            const isToday = !checkIn.claimedToday && dayNum === checkIn.dayInCycle;
+            return (
+              <div
+                key={dayNum}
+                className="flex flex-col items-center justify-center rounded-xl border px-2 py-2.5 text-center"
+                style={{
+                  borderColor: isToday || claimed ? "var(--accent)" : "var(--border-subtle)",
+                  backgroundColor: claimed
+                    ? "var(--surface-selected)"
+                    : isToday
+                      ? "var(--bg-canvas)"
+                      : "var(--bg-chrome)",
+                }}
+              >
+                <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                  Day {dayNum}
+                </span>
+                <span
+                  className="mt-0.5 text-[13px] font-bold tabular-nums"
+                  style={{
+                    color: claimed || isToday ? "var(--accent)" : "var(--text-primary)",
+                  }}
+                >
+                  {claimed ? "Done" : `+${reward}`}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Live Pixel Preview Stage */}
+      <div
+        className="overflow-hidden rounded-2xl border"
+        style={{
+          backgroundColor: "var(--bg-elevated)",
+          borderColor: "var(--border-subtle)",
+        }}
+      >
+        <div className="relative h-40 w-full overflow-hidden sm:h-48">
+          <CompanionSceneBackdrop
+            background={profile.equippedBackground}
+            meadowMood={mood}
+            meadowWeather={previewWeather}
+            isNightSky={isNight}
+            reducedMotion={false}
+            suspended={false}
+            isRunning={false}
+            phase="rest-right"
+            bloomCount={3}
+          />
+          <div className="pointer-events-none absolute inset-x-0 bottom-1 z-10 flex justify-center">
+            <CompanionSprite
+              animal={profile.equippedAnimal}
+              hat={profile.equippedHat}
+              pose="sit"
+              idleTick={2}
+              hovered={false}
+              reducedMotion={false}
+              mood="idle"
+              width={96}
+              height={100}
+            />
+          </div>
+          <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5">
+            {(
+              [
+                { id: "clear", label: "Clear" },
+                { id: "rain", label: "Rain" },
+                { id: "warm", label: "Sun" },
+              ] as const
+            ).map((opt) => {
+              const active = previewWeather === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setPreviewWeather(opt.id)}
+                  className="min-h-[32px] cursor-pointer rounded-lg border px-2.5 text-[11.5px] font-semibold"
+                  style={{
+                    backgroundColor: active
+                      ? "rgba(22, 22, 24, 0.85)"
+                      : "rgba(22, 22, 24, 0.52)",
+                    borderColor: active ? "#f4be5e" : "rgba(255,255,255,0.28)",
+                    color: "#ffffff",
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Wardrobe & Shop Filter Pills */}
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div role="tablist" aria-label="Companion wardrobe categories" className="flex gap-2">
+            {(
+              [
+                { id: "animals", label: "Animals" },
+                { id: "hats", label: "Hats" },
+                { id: "backgrounds", label: "Backgrounds" },
+              ] as const
+            ).map((tab) => {
+              const active = category === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    setCategory(tab.id);
+                    setShopError(null);
+                  }}
+                  className="ui-press min-h-[42px] cursor-pointer rounded-xl border px-4 text-[13.5px] font-semibold transition-colors"
+                  style={{
+                    borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                    backgroundColor: active ? "var(--surface-selected)" : "var(--bg-elevated)",
+                    color: active ? "var(--accent)" : "var(--text-primary)",
+                  }}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {shopError && (
+          <p
+            role="alert"
+            className="rounded-xl border px-3.5 py-2.5 text-[13px] font-medium"
+            style={{
+              borderColor: "var(--danger)",
+              backgroundColor: "var(--bg-elevated)",
+              color: "var(--danger)",
+            }}
+          >
+            {shopError}
+          </p>
+        )}
+
+        {category === "animals" && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {COMPANION_ANIMALS.map((item) => {
+              const unlocked = profile.unlockedAnimals.includes(item.id);
+              const equipped = profile.equippedAnimal === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={(e) => {
+                    spawnClickRipple(e);
+                    handleSelectAnimal(item.id, item.cost);
+                  }}
+                  className="ui-press flex cursor-pointer items-center gap-3.5 rounded-2xl border p-3.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
+                  style={{
+                    borderColor: equipped ? "var(--accent)" : "var(--border-subtle)",
+                    backgroundColor: equipped ? "var(--surface-selected)" : "var(--bg-elevated)",
+                  }}
+                >
+                  <div
+                    className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border"
+                    style={{
+                      backgroundColor: "#f3eee4",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <CompanionSprite
+                      animal={item.id}
+                      hat={equipped ? profile.equippedHat : "none"}
+                      pose="sit"
+                      idleTick={0}
+                      width={52}
+                      height={54}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[14.5px] font-bold text-[var(--text-primary)]">{item.name}</p>
+                    <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
+                      {item.description}
+                    </p>
+                    <p
+                      className="mt-1.5 text-[12px] font-bold tabular-nums"
+                      style={{ color: equipped || !unlocked ? "var(--accent)" : "var(--text-secondary)" }}
+                    >
+                      {equipped ? "Equipped" : unlocked ? "Tap to equip" : `${item.cost} Coins`}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {category === "hats" && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {COMPANION_HATS.map((item) => {
+              const unlocked = profile.unlockedHats.includes(item.id);
+              const equipped = profile.equippedHat === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={(e) => {
+                    spawnClickRipple(e);
+                    handleSelectHat(item.id, item.cost);
+                  }}
+                  className="ui-press flex cursor-pointer items-center gap-3.5 rounded-2xl border p-3.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
+                  style={{
+                    borderColor: equipped ? "var(--accent)" : "var(--border-subtle)",
+                    backgroundColor: equipped ? "var(--surface-selected)" : "var(--bg-elevated)",
+                  }}
+                >
+                  <div
+                    className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border"
+                    style={{
+                      backgroundColor: "#f3eee4",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <PixelHatPreview hat={item.id} size={46} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[14.5px] font-bold text-[var(--text-primary)]">{item.name}</p>
+                    <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
+                      {item.description}
+                    </p>
+                    <p
+                      className="mt-1.5 text-[12px] font-bold tabular-nums"
+                      style={{ color: equipped || !unlocked ? "var(--accent)" : "var(--text-secondary)" }}
+                    >
+                      {equipped ? "Equipped" : unlocked ? "Tap to equip" : `${item.cost} Coins`}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {category === "backgrounds" && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {COMPANION_BACKGROUNDS.map((item) => {
+              const unlocked = profile.unlockedBackgrounds.includes(item.id);
+              const equipped = profile.equippedBackground === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={(e) => {
+                    spawnClickRipple(e);
+                    handleSelectBackground(item.id, item.cost);
+                  }}
+                  className="ui-press overflow-hidden rounded-2xl border text-left transition-colors hover:bg-[var(--surface-hover)]"
+                  style={{
+                    borderColor: equipped ? "var(--accent)" : "var(--border-subtle)",
+                    backgroundColor: equipped ? "var(--surface-selected)" : "var(--bg-elevated)",
+                  }}
+                >
+                  <div className="relative h-24 w-full overflow-hidden">
+                    <CompanionSceneBackdrop
+                      background={item.id}
+                      meadowMood={item.id === "night-camp" ? "night" : "day"}
+                      meadowWeather="clear"
+                      isNightSky={item.id === "night-camp"}
+                      reducedMotion={true}
+                      suspended={true}
+                      isRunning={false}
+                      phase="rest-right"
+                      bloomCount={2}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-3 px-4 py-3">
+                    <div className="min-w-0">
+                      <p className="text-[14.5px] font-bold text-[var(--text-primary)]">
+                        {item.name}
+                      </p>
+                      <p className="text-[12px] text-[var(--text-secondary)]">
+                        {item.description}
+                      </p>
+                    </div>
+                    <span
+                      className="shrink-0 text-[12px] font-bold tabular-nums"
+                      style={{ color: equipped || !unlocked ? "var(--accent)" : "var(--text-secondary)" }}
+                    >
+                      {equipped ? "Equipped" : unlocked ? "Equip" : `${item.cost} Coins`}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

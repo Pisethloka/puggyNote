@@ -134,6 +134,7 @@ struct UpdateCalendarTaskBody {
 struct UpdateSettingsBody {
     auto_sync_exports: Option<bool>,
     hints_dismissed: Option<bool>,
+    companion_profile: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -842,11 +843,16 @@ async fn get_settings(State(state): State<AppState>) -> Response {
         Ok(v) => v,
         Err(err) => return error_response(err),
     };
+    let companion_profile = match state.db.get_companion_profile() {
+        Ok(v) => v,
+        Err(err) => return error_response(err),
+    };
     (
         StatusCode::OK,
         Json(json!({
             "autoSyncExports": auto_sync,
-            "hintsDismissed": hints_dismissed
+            "hintsDismissed": hints_dismissed,
+            "companionProfile": companion_profile
         })),
     )
         .into_response()
@@ -856,10 +862,13 @@ async fn update_settings(
     State(state): State<AppState>,
     Json(body): Json<UpdateSettingsBody>,
 ) -> Response {
-    if body.auto_sync_exports.is_none() && body.hints_dismissed.is_none() {
+    if body.auto_sync_exports.is_none()
+        && body.hints_dismissed.is_none()
+        && body.companion_profile.is_none()
+    {
         return (
             StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "At least one settings boolean is required." })),
+            Json(json!({ "error": "At least one settings field is required." })),
         )
             .into_response();
     }
@@ -876,6 +885,29 @@ async fn update_settings(
         }
     };
 
+    let companion_profile = if let Some(raw_profile) = body.companion_profile {
+        let serialized = match raw_profile {
+            serde_json::Value::String(s) => s,
+            other => other.to_string(),
+        };
+        if serialized.len() <= 16384 {
+            match state.db.set_companion_profile(&serialized) {
+                Ok(v) => Some(v),
+                Err(err) => return error_response(err),
+            }
+        } else {
+            match state.db.get_companion_profile() {
+                Ok(v) => v,
+                Err(err) => return error_response(err),
+            }
+        }
+    } else {
+        match state.db.get_companion_profile() {
+            Ok(v) => v,
+            Err(err) => return error_response(err),
+        }
+    };
+
     if let Some(enabled) = body.auto_sync_exports {
         return match state.db.set_auto_sync_exports(enabled) {
             Ok(result) => (
@@ -886,6 +918,7 @@ async fn update_settings(
                     "exportedFolders": result.exported_folders,
                     "exportDir": result.export_dir,
                     "hintsDismissed": hints_dismissed,
+                    "companionProfile": companion_profile,
                 })),
             )
                 .into_response(),
@@ -902,6 +935,7 @@ async fn update_settings(
         Json(json!({
             "autoSyncExports": auto_sync,
             "hintsDismissed": hints_dismissed,
+            "companionProfile": companion_profile,
         })),
     )
         .into_response()

@@ -21,8 +21,21 @@ import {
   WifiSyncGlyph,
 } from "@/components/icons/UiGlyphs";
 import { spawnClickRipple } from "@/lib/motion";
+import {
+  COMPANION_CHANGED_EVENT,
+  COMPANION_RANK_TIERS,
+  computeCompanionEconomy,
+  loadCompanionProfile,
+  type CompanionProfileState,
+} from "@/lib/companion";
+import {
+  CompanionSceneBackdrop,
+  CompanionSprite,
+  type MeadowMood,
+} from "@/components/CompanionArt";
+import { CompanionWardrobePanel } from "@/components/CompanionWardrobePanel";
 
-type SettingsTab = "quick" | "writing" | "look" | "timer";
+export type SettingsTab = "companion" | "quick" | "writing" | "look" | "timer";
 
 interface SettingsViewProps {
   notesCount: number;
@@ -36,6 +49,8 @@ interface SettingsViewProps {
   breakMinutes: number;
   ambientSound: AmbientSoundId;
   soundEnabled: boolean;
+  initialTab?: SettingsTab;
+  onClaimedBonus?: (rewardXp: number, streakDays: number) => void;
   onChangeTheme: (theme: ThemeId) => void;
   onChangeLayout: (layout: "grid" | "list") => void;
   onChangeSort: (sort: SortMode) => void;
@@ -46,14 +61,6 @@ interface SettingsViewProps {
   onOpenBackup: () => void;
   onBack: () => void;
 }
-
-const RANK_TIERS = [
-  { name: "Desk Rookie", minXp: 0 },
-  { name: "Note Keeper", minXp: 60 },
-  { name: "Study Crafter", minXp: 160 },
-  { name: "Page Scholar", minXp: 320 },
-  { name: "Master Archivist", minXp: 550 },
-];
 
 const THEME_CARDS: Array<{
   id: ThemeId;
@@ -271,6 +278,8 @@ export function SettingsView({
   breakMinutes,
   ambientSound,
   soundEnabled,
+  initialTab = "companion",
+  onClaimedBonus,
   onChangeTheme,
   onChangeLayout,
   onChangeSort,
@@ -281,10 +290,23 @@ export function SettingsView({
   onOpenBackup,
   onBack,
 }: SettingsViewProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTab>("quick");
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [prefs, setPrefs] = useState<MobileUserPrefs>(() => loadMobilePrefs());
+  const [companionProfile, setCompanionProfile] = useState<CompanionProfileState>(() =>
+    loadCompanionProfile()
+  );
   const [savedNotice, setSavedNotice] = useState<boolean>(false);
   const [confirmReset, setConfirmReset] = useState<boolean>(false);
+
+  React.useEffect(() => {
+    const sync = () => setCompanionProfile(loadCompanionProfile());
+    window.addEventListener(COMPANION_CHANGED_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(COMPANION_CHANGED_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
 
   const flashSaved = () => {
     setSavedNotice(true);
@@ -297,66 +319,35 @@ export function SettingsView({
     flashSaved();
   };
 
-  // Transparent XP computed exclusively from real workspace data
+  const economy = useMemo(
+    () =>
+      computeCompanionEconomy(
+        { notesCount, foldersCount, weeklyFocusMinutes, completedTasksCount },
+        companionProfile
+      ),
+    [companionProfile, completedTasksCount, foldersCount, notesCount, weeklyFocusMinutes]
+  );
+
   const xpStats = useMemo(() => {
-    const xp =
-      notesCount * 10 +
-      foldersCount * 15 +
-      weeklyFocusMinutes * 2 +
-      completedTasksCount * 5;
-    let tierIndex = 0;
-    for (let i = 0; i < RANK_TIERS.length; i += 1) {
-      if (xp >= RANK_TIERS[i].minXp) tierIndex = i;
-    }
-    const current = RANK_TIERS[tierIndex];
-    const nextTier = RANK_TIERS[tierIndex + 1] ?? null;
-    const progressPct = nextTier
-      ? Math.min(
-          100,
-          Math.max(
-            4,
-            Math.round(((xp - current.minXp) / (nextTier.minXp - current.minXp)) * 100)
-          )
-        )
-      : 100;
+    const nextTier = COMPANION_RANK_TIERS[economy.level] ?? null;
     return {
-      xp,
-      level: tierIndex + 1,
-      rankName: current.name,
+      xp: economy.totalXp,
+      pawCoins: economy.pawCoins,
+      level: economy.level,
+      rankName: economy.rankTitle,
       nextTier,
-      progressPct,
+      progressPct: Math.max(4, economy.progressPct),
       badges: [
-        {
-          id: "notes",
-          label: "Notes",
-          value: notesCount,
-          goal: 20,
-          done: notesCount >= 20,
-        },
-        {
-          id: "focus",
-          label: "Focus Min",
-          value: weeklyFocusMinutes,
-          goal: 120,
-          done: weeklyFocusMinutes >= 120,
-        },
-        {
-          id: "folders",
-          label: "Folders",
-          value: foldersCount,
-          goal: 5,
-          done: foldersCount >= 5,
-        },
-        {
-          id: "tasks",
-          label: "Tasks Done",
-          value: completedTasksCount,
-          goal: 10,
-          done: completedTasksCount >= 10,
-        },
+        { id: "notes", label: "Notes", value: notesCount, goal: 20, done: notesCount >= 20 },
+        { id: "focus", label: "Focus Min", value: weeklyFocusMinutes, goal: 120, done: weeklyFocusMinutes >= 120 },
+        { id: "folders", label: "Folders", value: foldersCount, goal: 5, done: foldersCount >= 5 },
+        { id: "tasks", label: "Tasks Done", value: completedTasksCount, goal: 10, done: completedTasksCount >= 10 },
       ],
     };
-  }, [completedTasksCount, foldersCount, notesCount, weeklyFocusMinutes]);
+  }, [completedTasksCount, economy, foldersCount, notesCount, weeklyFocusMinutes]);
+
+  const heroMood: MeadowMood =
+    theme === "sepia" ? "sunset" : theme === "slate" ? "twilight" : theme === "dark" ? "night" : "day";
 
   return (
     <div className="mx-auto w-full max-w-4xl space-y-6 px-4 pt-4 pb-16 sm:px-6 sm:pt-6">
@@ -414,17 +405,29 @@ export function SettingsView({
       >
         <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-[148px_1fr] sm:items-center sm:p-6">
           <div className="relative h-28 w-full overflow-hidden rounded-xl border sm:h-32 sm:w-[148px]" style={{ borderColor: "var(--border-subtle)" }}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/pug-meadow.jpg"
-              alt="puggyNote meadow companion"
-              width={148}
-              height={128}
-              style={{ imageRendering: "pixelated" }}
-              className="h-full w-full object-cover"
+            <CompanionSceneBackdrop
+              background={companionProfile.equippedBackground}
+              meadowMood={heroMood}
+              meadowWeather="clear"
+              isNightSky={heroMood === "night" || heroMood === "twilight"}
+              reducedMotion={false}
+              suspended={false}
+              isRunning={false}
+              phase="rest-right"
+              bloomCount={2}
             />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center">
+              <CompanionSprite
+                animal={companionProfile.equippedAnimal}
+                hat={companionProfile.equippedHat}
+                pose="sit"
+                idleTick={0}
+                width={58}
+                height={60}
+              />
+            </div>
             <div
-              className="absolute inset-x-0 bottom-0 px-2.5 py-1.5 text-[11px] font-bold tracking-wide text-white"
+              className="absolute inset-x-0 bottom-0 z-20 px-2.5 py-1 text-[11px] font-bold tracking-wide text-white"
               style={{
                 background: "linear-gradient(to top, rgba(0,0,0,0.72), transparent)",
               }}
@@ -437,26 +440,35 @@ export function SettingsView({
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div>
                 <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
-                  Desk Rank
+                  {companionProfile.displayName ? companionProfile.displayName : "Desk Rank"}
                 </p>
                 <h2 className="text-[20px] font-bold text-[var(--text-primary)]">
                   {xpStats.rankName}
                 </h2>
               </div>
-              <p className="text-[13.5px] font-semibold tabular-nums text-[var(--accent)]">
-                {xpStats.xp} XP
-                {xpStats.nextTier ? (
-                  <span className="font-normal text-[var(--text-secondary)]">
-                    {" "}
-                    / {xpStats.nextTier.minXp} to {xpStats.nextTier.name}
-                  </span>
-                ) : (
-                  <span className="font-normal text-[var(--text-secondary)]">
-                    {" "}
-                    (Top rank)
-                  </span>
-                )}
-              </p>
+              <div className="flex flex-wrap items-center gap-2 text-[13px] font-semibold tabular-nums">
+                <span className="text-[var(--accent)]">
+                  {xpStats.xp} XP
+                  {xpStats.nextTier ? (
+                    <span className="font-normal text-[var(--text-secondary)]">
+                      {" "}
+                      / {xpStats.nextTier.minXp}
+                    </span>
+                  ) : (
+                    <span className="font-normal text-[var(--text-secondary)]"> (Top)</span>
+                  )}
+                </span>
+                <span
+                  className="rounded-full border px-2.5 py-0.5 text-[11.5px] font-bold"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-canvas)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  {xpStats.pawCoins} Coins
+                </span>
+              </div>
             </div>
 
             <div
@@ -519,6 +531,7 @@ export function SettingsView({
       >
         {(
           [
+            { id: "companion", label: "Companion" },
             { id: "quick", label: "Quick Access" },
             { id: "writing", label: "Writing & Page" },
             { id: "look", label: "Look & Feel" },
@@ -546,6 +559,19 @@ export function SettingsView({
       </nav>
 
       {/* Tab Content */}
+      {activeTab === "companion" && (
+        <CompanionWardrobePanel
+          profile={companionProfile}
+          pawCoins={xpStats.pawCoins}
+          theme={theme}
+          onProfileChange={(next) => {
+            setCompanionProfile(next);
+            flashSaved();
+          }}
+          onClaimedBonus={onClaimedBonus}
+        />
+      )}
+
       {activeTab === "quick" && (
         <section aria-label="Quick Access customization" className="space-y-4">
           <div>

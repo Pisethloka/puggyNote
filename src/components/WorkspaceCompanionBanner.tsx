@@ -24,6 +24,7 @@ const COMPANION_EVENT = "puggy-companion-collapse-change";
 interface WorkspaceCompanionBannerProps {
   theme: ThemeId;
   paused?: boolean;
+  onOpenWardrobe?: () => void;
   focusTimer: {
     phase: FocusPhase;
     secondsLeft: number;
@@ -50,6 +51,7 @@ interface WorkspaceCompanionBannerProps {
 export function WorkspaceCompanionBanner({
   theme,
   paused = false,
+  onOpenWardrobe,
   focusTimer,
 }: WorkspaceCompanionBannerProps) {
   const collapsed = useSyncExternalStore(
@@ -228,31 +230,57 @@ export function WorkspaceCompanionBanner({
             completedSessions={focusTimer.completedSessions}
             ambientSound={focusTimer.ambientSound}
           />
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setArrowVisible(false);
-              setCollapsed(true);
-            }}
-            aria-expanded="true"
-            aria-hidden={!arrowVisible}
-            tabIndex={arrowVisible ? 0 : -1}
-            aria-label="Minimize study companion"
-            title="Minimize study companion"
-            className={`ui-press absolute right-2 top-2 z-20 flex h-9 w-9 cursor-pointer items-center justify-center rounded border transition-opacity duration-200 ${
+          <div
+            className={`absolute right-2 top-2 z-20 flex items-center gap-1.5 transition-opacity duration-200 ${
               arrowVisible
-                ? "opacity-45 hover:opacity-75 active:opacity-85"
+                ? "opacity-60 hover:opacity-90 active:opacity-95"
                 : "pointer-events-none opacity-0"
             }`}
-            style={{
-              backgroundColor: "color-mix(in srgb, var(--bg-elevated) 38%, transparent)",
-              borderColor: "color-mix(in srgb, var(--border-subtle) 45%, transparent)",
-              color: "var(--text-primary)",
-            }}
           >
-            <ChevronDownGlyph size={14} className="rotate-180" />
-          </button>
+            {onOpenWardrobe && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setArrowVisible(false);
+                  onOpenWardrobe();
+                }}
+                aria-hidden={!arrowVisible}
+                tabIndex={arrowVisible ? 0 : -1}
+                aria-label="Open companion wardrobe"
+                title="Companion wardrobe"
+                className="ui-press flex h-9 cursor-pointer items-center justify-center rounded border px-2.5 text-[11.5px] font-semibold"
+                style={{
+                  backgroundColor: "color-mix(in srgb, var(--bg-elevated) 68%, transparent)",
+                  borderColor: "color-mix(in srgb, var(--border-subtle) 65%, transparent)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                Wardrobe
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setArrowVisible(false);
+                setCollapsed(true);
+              }}
+              aria-expanded="true"
+              aria-hidden={!arrowVisible}
+              tabIndex={arrowVisible ? 0 : -1}
+              aria-label="Minimize study companion"
+              title="Minimize study companion"
+              className="ui-press flex h-9 w-9 cursor-pointer items-center justify-center rounded border"
+              style={{
+                backgroundColor: "color-mix(in srgb, var(--bg-elevated) 48%, transparent)",
+                borderColor: "color-mix(in srgb, var(--border-subtle) 55%, transparent)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <ChevronDownGlyph size={14} className="rotate-180" />
+            </button>
+          </div>
         </div>
 
         {/* Hairline active session seam on phone */}

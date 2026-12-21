@@ -1,14 +1,28 @@
 "use client";
 
-import { memo, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ThemeId } from "@/types/notes";
 import type { AmbientSoundId } from "@/lib/useFocusTimer";
+import {
+  COMPANION_CHANGED_EVENT,
+  DEFAULT_COMPANION_PROFILE,
+  getAnimalLabel,
+  loadCompanionProfile,
+  type CompanionAnimalId,
+  type CompanionBackgroundId,
+  type CompanionHatId,
+  type CompanionProfileState,
+} from "@/lib/companion";
+import {
+  CompanionSceneBackdrop,
+  CompanionSprite,
+  type MeadowMood,
+  type MeadowWeather,
+  type PugMoodState,
+  type StrideIndex,
+} from "@/components/CompanionArt";
 
 type PugPhase = "init" | "run-right" | "rest-right" | "run-left" | "rest-left";
-type StrideIndex = 0 | 1 | 2 | 3;
-type MeadowMood = "day" | "sunset" | "twilight" | "night";
-type MeadowWeather = "clear" | "rain" | "warm";
-type PugMoodState = "idle" | "studying" | "napping" | "cheering";
 
 const PUG_WIDTH_PX = 44;
 const TRACK_PADDING_X = 6;
@@ -41,60 +55,16 @@ const PET_MESSAGES = [
   "Cozy vibes!",
 ] as const;
 
-const RAIN_DROPS = [
-  { left: "10%", delay: "0s", duration: "0.95s" },
-  { left: "21%", delay: "-0.32s", duration: "1.05s" },
-  { left: "33%", delay: "-0.65s", duration: "0.9s" },
-  { left: "44%", delay: "-0.18s", duration: "1.1s" },
-  { left: "56%", delay: "-0.51s", duration: "0.92s" },
-  { left: "68%", delay: "-0.83s", duration: "1.02s" },
-  { left: "79%", delay: "-0.26s", duration: "0.96s" },
-  { left: "90%", delay: "-0.71s", duration: "1.08s" },
-] as const;
-
-interface PixelRect {
-  x: number;
-  y: number;
-  w?: number;
-  h?: number;
-  fill: string;
-}
 
 const OUTLINE = "#241416";
-const FAWN = "#e8cf9d";
-const FAWN_HI = "#f3dfb4";
-const SADDLE = "#9c8868";
-const SHADE = "#8a5452";
-const DARK = "#3d3534";
-const NOSE = "#6b6062";
-const EYE = "#ffffff";
 const TONGUE = "#e67e90";
-const TONGUE_SHADE = "#c45a6e";
-const DUST_LIGHT = "#d6ec9a";
-const DUST_MID = "#7cc06c";
-const MEADOW_GRASS_DARK = "#2d5f49";
-const MEADOW_GRASS_MID = "#5a9c5f";
-const MEADOW_GRASS_BRIGHT = "#a5df6e";
-const MEADOW_FLOWER_WHITE = "#fbf8ea";
-const MEADOW_FLOWER_GOLD = "#f4be5e";
-const MEADOW_FLOWER_PINK = "#eb7e8d";
-const MEADOW_FLOWER_BLUE = "#7eb8e6";
-const MEADOW_FLOWER_LILAC = "#c99ae6";
-const BANDANA_MAIN = "#b04a5a";
-const BANDANA_SHADOW = "#7d313d";
-const GLASSES_RIM = "#4d3c3a";
-const GLASSES_LENS = "#cfe7ff";
 
 function themeToMood(theme?: ThemeId): MeadowMood {
   switch (theme) {
-    case "sepia":
-      return "sunset";
-    case "slate":
-      return "twilight";
-    case "dark":
-      return "night";
-    default:
-      return "day";
+    case "sepia": return "sunset";
+    case "slate": return "twilight";
+    case "dark": return "night";
+    default: return "day";
   }
 }
 
@@ -104,324 +74,6 @@ const STRIDE_WRAPPERS: Record<StrideIndex, string> = {
   2: "rotate(1deg) scaleX(0.95) scaleY(1.02)",
   3: "rotate(-1deg) scaleX(1.05) scaleY(0.94)",
 };
-
-function SitPugSprite({
-  idleTick,
-  hovered,
-  reducedMotion,
-  mood,
-  width = 44,
-  height = 34,
-}: {
-  idleTick: number;
-  hovered: boolean;
-  reducedMotion: boolean;
-  mood: PugMoodState;
-  width?: number;
-  height?: number;
-}) {
-  const tick24 = idleTick % 24;
-  const napping = mood === "napping";
-  const studying = mood === "studying";
-  const cheering = mood === "cheering";
-  const breathUp =
-    !reducedMotion &&
-    (napping
-      ? idleTick % 6 === 2 || idleTick % 6 === 3
-      : hovered || cheering
-        ? idleTick % 2 === 1
-        : idleTick % 4 === 1 || idleTick % 4 === 2);
-  const pant =
-    !reducedMotion &&
-    !napping &&
-    (hovered ||
-      cheering ||
-      [1, 2, 3, 5, 6, 13, 14, 15, 17, 18].includes(tick24));
-  const tailWag =
-    !reducedMotion &&
-    !napping &&
-    (hovered || cheering
-      ? idleTick % 2 === 0
-      : [0, 2, 4, 12, 14, 16, 20, 22].includes(tick24));
-  const blink = !reducedMotion && !hovered && !napping && [9, 19, 21].includes(tick24);
-  const earPerk = !reducedMotion && !napping && [7, 8, 16].includes(tick24);
-
-  const upperOffsetY = breathUp ? -1 : 0;
-  const tailOffsetX = tailWag ? -1 : 0;
-  const tailOffsetY = tailWag ? -1 : 0;
-  const earOffsetY = earPerk ? -1 : 0;
-
-  return (
-    <svg
-      width={width}
-      height={height}
-      viewBox="0 0 22 17"
-      shapeRendering="crispEdges"
-      aria-hidden="true"
-      className="block select-none transition-[width,height] duration-250 ease-out"
-    >
-      {/* Curly tail perched snugly behind lower seated rump */}
-      <g transform={`translate(${tailOffsetX}, ${tailOffsetY})`}>
-        <rect x="2" y="10" width="3" height="3" fill={OUTLINE} />
-        <rect x="2" y="11" width="2" height="1" fill={FAWN} />
-        <rect x="3" y="10" width="1" height="1" fill={FAWN_HI} />
-      </g>
-
-      {/* Sloped chunky seated back & haunches (grounded at y=16) */}
-      <rect x="8" y="8" width="3" height="1" fill={OUTLINE} />
-      <rect x="6" y="9" width="5" height="1" fill={OUTLINE} />
-      <rect x="5" y="10" width="11" height="1" fill={OUTLINE} />
-      <rect x="4" y="11" width="12" height="4" fill={OUTLINE} />
-      <rect x="5" y="15" width="11" height="1" fill={OUTLINE} />
-
-      {/* Haunch fawn fill, saddle patch & seated thigh curve */}
-      <rect x="7" y="10" width="4" height="1" fill={FAWN_HI} />
-      <rect x="5" y="11" width="10" height="3" fill={FAWN} />
-      <rect x="7" y="11" width="3" height="2" fill={SADDLE} />
-      <rect x="5" y="12" width="3" height="3" fill={SHADE} />
-      <rect x="13" y="11" width="2" height="3" fill={FAWN_HI} />
-
-      {/* Tucked hind paw resting flat on the line (separated cleanly from front paws) */}
-      <rect x="8" y="14" width="3" height="2" fill={FAWN_HI} />
-      <rect x="7" y="16" width="4" height="1" fill={OUTLINE} />
-
-      {/* Planted stout front legs */}
-      <rect x="11" y="13" width="5" height="3" fill={OUTLINE} />
-      <rect x="12" y="12" width="1" height="4" fill={FAWN} />
-      <rect x="13" y="13" width="1" height="3" fill={SHADE} />
-      <rect x="14" y="12" width="1" height="4" fill={FAWN_HI} />
-      <rect x="12" y="16" width="4" height="1" fill={OUTLINE} />
-
-      {/* Breathing chunky chest & head nestled right into shoulders */}
-      <g transform={`translate(0, ${upperOffsetY})`}>
-        {/* Broad neck/chest bridge overlapping torso so fawn coat flows seamlessly */}
-        <rect x="10" y="9" width="6" height="4" fill={OUTLINE} />
-        <rect x="11" y="8" width="4" height="5" fill={FAWN} />
-        <rect x="13" y="9" width="2" height="4" fill={FAWN_HI} />
-        <rect x="11" y="9" width="2" height="1" fill={SHADE} />
-
-        {/* Head outline */}
-        <rect x="11" y="3" width="5" height="1" fill={OUTLINE} />
-        <rect x="9" y="4" width="8" height="1" fill={OUTLINE} />
-        <rect x="9" y="5" width="9" height="4" fill={OUTLINE} />
-        <rect x="10" y="9" width="1" height="1" fill={OUTLINE} />
-        <rect x="15" y="9" width="3" height="1" fill={OUTLINE} />
-        <rect x="18" y="6" width="1" height="3" fill={OUTLINE} />
-
-        {/* Head fawn fill */}
-        <rect x="11" y="4" width="5" height="5" fill={FAWN} />
-        <rect x="12" y="4" width="3" height="2" fill={FAWN_HI} />
-        <rect x="16" y="5" width="1" height="1" fill={FAWN} />
-
-        {/* Dark pug muzzle mask & nose */}
-        <rect x="14" y="6" width="4" height="3" fill={DARK} />
-        <rect x="16" y="7" width="2" height="2" fill={NOSE} />
-
-        {/* Floppy ear with subtle idle perk */}
-        <g transform={`translate(0, ${earOffsetY})`}>
-          <rect x="10" y="5" width="2" height="2" fill={DARK} />
-        </g>
-
-        {/* Expressive eye / blink / cozy nap eyelid */}
-        {napping ? (
-          <rect x="14" y="6" width="2" height="1" fill={OUTLINE} />
-        ) : (
-          <rect x="14" y="6" width="1" height="1" fill={blink ? OUTLINE : EYE} />
-        )}
-
-        {/* Burgundy study bandana & reading glasses during Focus sessions */}
-        {studying && (
-          <>
-            <rect x="11" y="9" width="5" height="2" fill={BANDANA_MAIN} />
-            <rect x="10" y="10" width="2" height="1" fill={BANDANA_SHADOW} />
-            <rect x="12" y="11" width="2" height="1" fill={BANDANA_MAIN} />
-            <rect x="13" y="5" width="3" height="1" fill={GLASSES_RIM} />
-            <rect x="13" y="6" width="1" height="1" fill={GLASSES_RIM} />
-            <rect x="15" y="6" width="1" height="1" fill={GLASSES_LENS} fillOpacity="0.8" />
-            <rect x="13" y="7" width="3" height="1" fill={GLASSES_RIM} />
-          </>
-        )}
-
-        {/* Happy panting tongue */}
-        {pant && (
-          <>
-            <rect x="15" y="10" width="2" height="1" fill={OUTLINE} />
-            <rect x="15" y="9" width="2" height="1" fill={TONGUE_SHADE} />
-            <rect x="16" y="9" width="1" height="2" fill={TONGUE} />
-          </>
-        )}
-      </g>
-    </svg>
-  );
-}
-
-function RunPugSprite({
-  stride,
-  studying,
-  width = 44,
-  height = 34,
-}: {
-  stride: StrideIndex;
-  studying: boolean;
-  width?: number;
-  height?: number;
-}) {
-  const hopY = stride === 1 ? -2 : stride === 2 ? -1 : 0;
-  const earX = stride === 0 || stride === 1 ? -1 : 0;
-  const earY = stride === 1 ? -1 : stride === 3 ? 1 : 0;
-  const tailY = stride === 1 ? -1 : stride === 3 ? 1 : 0;
-  const tongueOut = stride !== 2;
-
-  const legRects: PixelRect[] =
-    stride === 0
-      ? [
-          // Frame 0: Full extended gallop reach
-          { x: 2, y: 12, w: 3, h: 2, fill: OUTLINE },
-          { x: 2, y: 12, w: 2, h: 1, fill: SHADE },
-          { x: 4, y: 13, w: 2, h: 3, fill: OUTLINE },
-          { x: 5, y: 12, w: 1, h: 2, fill: FAWN },
-          { x: 13, y: 12, w: 2, h: 3, fill: OUTLINE },
-          { x: 13, y: 12, w: 1, h: 2, fill: FAWN_HI },
-          { x: 16, y: 12, w: 3, h: 2, fill: OUTLINE },
-          { x: 16, y: 12, w: 2, h: 1, fill: SHADE },
-        ]
-      : stride === 1
-        ? [
-            // Frame 1: Airborne bound with all paws off ground
-            { x: 4, y: 12, w: 2, h: 2, fill: OUTLINE },
-            { x: 4, y: 12, w: 1, h: 1, fill: SHADE },
-            { x: 6, y: 13, w: 2, h: 2, fill: OUTLINE },
-            { x: 13, y: 13, w: 2, h: 2, fill: OUTLINE },
-            { x: 15, y: 12, w: 2, h: 2, fill: OUTLINE },
-            { x: 15, y: 12, w: 1, h: 1, fill: FAWN },
-          ]
-        : stride === 2
-          ? [
-              // Frame 2: Coiled gather under belly
-              { x: 7, y: 12, w: 2, h: 3, fill: OUTLINE },
-              { x: 7, y: 12, w: 1, h: 2, fill: SHADE },
-              { x: 9, y: 13, w: 2, h: 3, fill: OUTLINE },
-              { x: 9, y: 12, w: 1, h: 2, fill: FAWN },
-              { x: 11, y: 13, w: 2, h: 3, fill: OUTLINE },
-              { x: 12, y: 12, w: 1, h: 2, fill: FAWN_HI },
-              { x: 13, y: 12, w: 2, h: 2, fill: OUTLINE },
-            ]
-          : [
-              // Frame 3: Landing and hind power push
-              { x: 3, y: 13, w: 2, h: 3, fill: OUTLINE },
-              { x: 4, y: 12, w: 1, h: 2, fill: SHADE },
-              { x: 6, y: 12, w: 2, h: 3, fill: OUTLINE },
-              { x: 6, y: 12, w: 1, h: 2, fill: FAWN },
-              { x: 14, y: 13, w: 2, h: 3, fill: OUTLINE },
-              { x: 14, y: 12, w: 1, h: 2, fill: FAWN_HI },
-              { x: 16, y: 12, w: 2, h: 3, fill: OUTLINE },
-              { x: 16, y: 12, w: 1, h: 1, fill: SHADE },
-            ];
-
-  return (
-    <svg
-      width={width}
-      height={height}
-      viewBox="0 0 22 17"
-      shapeRendering="crispEdges"
-      aria-hidden="true"
-      className="block select-none transition-[width,height] duration-250 ease-out"
-    >
-      {/* Crisp trailing pixel dust puffs synced to ground contact frames */}
-      {stride === 0 && (
-        <>
-          <rect x="0" y="15" width="2" height="1" fill={DUST_LIGHT} fillOpacity="0.55" />
-          <rect x="2" y="14" width="1" height="1" fill={DUST_MID} fillOpacity="0.4" />
-        </>
-      )}
-      {stride === 1 && (
-        <>
-          <rect x="0" y="14" width="1" height="1" fill={DUST_MID} fillOpacity="0.35" />
-          <rect x="2" y="15" width="1" height="1" fill={DUST_LIGHT} fillOpacity="0.3" />
-        </>
-      )}
-      {stride === 2 && (
-        <rect x="1" y="15" width="1" height="1" fill={DUST_MID} fillOpacity="0.25" />
-      )}
-      {stride === 3 && (
-        <>
-          <rect x="0" y="15" width="2" height="2" fill={DUST_LIGHT} fillOpacity="0.55" />
-          <rect x="1" y="14" width="1" height="1" fill={DUST_MID} fillOpacity="0.4" />
-        </>
-      )}
-
-      <g transform={`translate(1, ${hopY})`}>
-        {/* Curly bouncing tail */}
-        <g transform={`translate(0, ${tailY})`}>
-          <rect x="4" y="6" width="3" height="2" fill={OUTLINE} />
-          <rect x="5" y="7" width="2" height="1" fill={FAWN_HI} />
-        </g>
-
-        {/* Body & Head Silhouette Outline */}
-        <rect x="11" y="2" width="5" height="1" fill={OUTLINE} />
-        <rect x="9" y="3" width="8" height="1" fill={OUTLINE} />
-        <rect x="9" y="4" width="9" height="1" fill={OUTLINE} />
-        <rect x="4" y="7" width="5" height="1" fill={OUTLINE} />
-        <rect x="3" y="8" width="15" height="1" fill={OUTLINE} />
-        <rect x="2" y="9" width="16" height="2" fill={OUTLINE} />
-        <rect x="3" y="11" width="14" height="2" fill={OUTLINE} />
-        <rect x="4" y="13" width="11" height="1" fill={OUTLINE} />
-
-        {/* Fawn Body Fill */}
-        <rect x="11" y="3" width="5" height="2" fill={FAWN_HI} />
-        <rect x="10" y="4" width="7" height="5" fill={FAWN} />
-        <rect x="4" y="8" width="10" height="4" fill={FAWN} />
-        <rect x="6" y="8" width="3" height="2" fill={SADDLE} />
-        <rect x="4" y="11" width="3" height="2" fill={SHADE} />
-        <rect x="11" y="7" width="3" height="4" fill={SHADE} />
-        <rect x="12" y="10" width="2" height="2" fill={FAWN_HI} />
-
-        {/* Animated Floppy Ear */}
-        <g transform={`translate(${earX}, ${earY})`}>
-          <rect x="10" y="4" width="2" height="2" fill={DARK} />
-        </g>
-
-        {/* Face Mask & Nose */}
-        <rect x="14" y="5" width="4" height="3" fill={DARK} />
-        <rect x="16" y="6" width="2" height="2" fill={NOSE} />
-
-        {/* Eye Pixel */}
-        <rect x="14" y="5" width="1" height="1" fill={EYE} />
-
-        {studying && (
-          <>
-            <rect x="11" y="8" width="4" height="2" fill={BANDANA_MAIN} />
-            <rect x="9" y="9" width="2" height="1" fill={BANDANA_SHADOW} />
-            <rect x="13" y="4" width="3" height="1" fill={GLASSES_RIM} />
-            <rect x="13" y="5" width="1" height="1" fill={GLASSES_RIM} />
-            <rect x="15" y="5" width="1" height="1" fill={GLASSES_LENS} fillOpacity="0.8" />
-            <rect x="13" y="6" width="3" height="1" fill={GLASSES_RIM} />
-          </>
-        )}
-
-        {/* Tongue streaming during sprint */}
-        {tongueOut && (
-          <>
-            <rect x="15" y="9" width="2" height="1" fill={TONGUE_SHADE} />
-            <rect x="16" y="9" width="1" height="2" fill={TONGUE} />
-          </>
-        )}
-
-        {/* Dynamic Legs */}
-        {legRects.map((r, idx) => (
-          <rect
-            key={idx}
-            x={r.x}
-            y={r.y}
-            width={r.w ?? 1}
-            height={r.h ?? 1}
-            fill={r.fill}
-          />
-        ))}
-      </g>
-    </svg>
-  );
-}
 
 function PixelSpeechBubble({
   message,
@@ -510,316 +162,6 @@ function PixelSpeechBubble({
   );
 }
 
-const MeadowBackdrop = memo(function MeadowBackdrop({
-  meadowMood,
-  meadowWeather,
-  isNightSky,
-  reducedMotion,
-  suspended,
-  isRunning,
-  phase,
-  bloomCount,
-}: {
-  meadowMood: MeadowMood;
-  meadowWeather: MeadowWeather;
-  isNightSky: boolean;
-  reducedMotion: boolean;
-  suspended: boolean;
-  isRunning: boolean;
-  phase: PugPhase;
-  bloomCount: number;
-}) {
-  return (
-    <div
-      aria-hidden="true"
-      className={`pug-meadow-sky-${meadowMood} pug-meadow-weather-${meadowWeather} pointer-events-none absolute inset-0 z-0 overflow-hidden select-none`}
-      style={suspended ? { animationPlayState: "paused" } : undefined}
-    >
-      <div
-        className="h-full w-full"
-        style={{
-          transform: `translate3d(${
-            reducedMotion
-              ? 0
-              : phase === "run-right" || phase === "rest-right"
-                ? -6
-                : 6
-          }px, 0, 0)`,
-          transition: isRunning
-            ? `transform ${RUN_DURATION_MS}ms cubic-bezier(0.32, 0.04, 0.24, 1)`
-            : "transform 700ms ease-out",
-        }}
-      >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src="/pug-meadow.jpg"
-          alt=""
-          width={512}
-          height={286}
-          className="pug-meadow-breeze h-full w-full object-cover object-bottom"
-          style={{
-            imageRendering: "pixelated",
-            animationPlayState: suspended ? "paused" : "running",
-          }}
-        />
-      </div>
-
-      {/* Shifting dappled sunlight (day & sunset) or moonlit canopy glow */}
-      <div className="pug-meadow-sunbeam" />
-
-      {/* Subtle theme vignette so dark & warm palettes blend naturally */}
-      <div className="pug-meadow-atmosphere" />
-
-      {/* Night & twilight pixel moon + twinkling stars */}
-      {isNightSky && (
-        <svg
-          width="240"
-          height="42"
-          viewBox="0 0 120 21"
-          shapeRendering="crispEdges"
-          className="absolute inset-x-0 top-0 h-[42px] w-full"
-        >
-          {/* Pixel crescent moon */}
-          <rect x="97" y="4" width="3" height="1" fill="#f7efc8" />
-          <rect x="96" y="5" width="2" height="3" fill="#f7efc8" />
-          <rect x="98" y="8" width="2" height="1" fill="#f7efc8" />
-          <rect x="100" y="6" width="1" height="2" fill="#e9dca2" />
-          {/* Twinkling stars */}
-          <rect
-            x="14"
-            y="5"
-            width="1"
-            height="1"
-            fill="#f8f2d4"
-            className="pug-star-twinkle"
-          />
-          <rect
-            x="31"
-            y="8"
-            width="1"
-            height="1"
-            fill="#dce8ff"
-            className="pug-star-twinkle"
-            style={{ animationDelay: "-1.1s" }}
-          />
-          <rect
-            x="54"
-            y="4"
-            width="1"
-            height="1"
-            fill="#f8f2d4"
-            className="pug-star-twinkle"
-            style={{ animationDelay: "-2.3s" }}
-          />
-          <rect
-            x="76"
-            y="7"
-            width="1"
-            height="1"
-            fill="#dce8ff"
-            className="pug-star-twinkle"
-            style={{ animationDelay: "-0.7s" }}
-          />
-          <rect
-            x="111"
-            y="6"
-            width="1"
-            height="1"
-            fill="#f8f2d4"
-            className="pug-star-twinkle"
-            style={{ animationDelay: "-1.8s" }}
-          />
-        </svg>
-      )}
-
-      {/* Animated swaying pixel foreground grass blades & tiny meadow flowers */}
-      <svg
-        width="240"
-        height="24"
-        viewBox="0 0 120 12"
-        preserveAspectRatio="xMidYMax slice"
-        shapeRendering="crispEdges"
-        className="absolute inset-x-0 bottom-0 h-[24px] w-full"
-      >
-        <g className="pug-blade-sway-a" style={{ transformOrigin: "10px 12px" }}>
-          <rect x="6" y="9" width="1" height="3" fill={MEADOW_GRASS_DARK} />
-          <rect x="7" y="10" width="1" height="2" fill={MEADOW_GRASS_MID} />
-          <rect x="9" y="8" width="1" height="4" fill={MEADOW_GRASS_BRIGHT} />
-          <rect x="13" y="9" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-          <rect x="14" y="8" width="1" height="1" fill={MEADOW_FLOWER_GOLD} />
-          <rect x="14" y="10" width="1" height="2" fill={MEADOW_GRASS_MID} />
-        </g>
-        <g className="pug-blade-sway-b" style={{ transformOrigin: "34px 12px" }}>
-          <rect x="29" y="9" width="1" height="3" fill={MEADOW_GRASS_MID} />
-          <rect x="31" y="7" width="1" height="5" fill={MEADOW_GRASS_BRIGHT} />
-          <rect x="33" y="10" width="1" height="2" fill={MEADOW_GRASS_DARK} />
-          <rect x="38" y="8" width="1" height="1" fill={MEADOW_FLOWER_PINK} />
-          <rect x="38" y="9" width="1" height="3" fill={MEADOW_GRASS_MID} />
-        </g>
-        <g className="pug-blade-sway-a" style={{ transformOrigin: "62px 12px" }}>
-          <rect x="55" y="10" width="1" height="2" fill={MEADOW_GRASS_DARK} />
-          <rect x="57" y="8" width="1" height="4" fill={MEADOW_GRASS_MID} />
-          <rect x="59" y="9" width="1" height="3" fill={MEADOW_GRASS_BRIGHT} />
-          <rect x="64" y="9" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-          <rect x="64" y="10" width="1" height="2" fill={MEADOW_GRASS_DARK} />
-        </g>
-        <g className="pug-blade-sway-b" style={{ transformOrigin: "88px 12px" }}>
-          <rect x="82" y="9" width="1" height="3" fill={MEADOW_GRASS_DARK} />
-          <rect x="84" y="8" width="1" height="4" fill={MEADOW_GRASS_MID} />
-          <rect x="86" y="10" width="1" height="2" fill={MEADOW_GRASS_BRIGHT} />
-          <rect x="91" y="8" width="1" height="1" fill={MEADOW_FLOWER_GOLD} />
-          <rect x="91" y="9" width="1" height="3" fill={MEADOW_GRASS_DARK} />
-        </g>
-        <g className="pug-blade-sway-a" style={{ transformOrigin: "108px 12px" }}>
-          <rect x="103" y="9" width="1" height="3" fill={MEADOW_GRASS_MID} />
-          <rect x="105" y="7" width="1" height="5" fill={MEADOW_GRASS_BRIGHT} />
-          <rect x="108" y="8" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-          <rect x="109" y="9" width="1" height="1" fill={MEADOW_FLOWER_PINK} />
-          <rect x="109" y="10" width="1" height="2" fill={MEADOW_GRASS_DARK} />
-          <rect x="113" y="9" width="1" height="3" fill={MEADOW_GRASS_DARK} />
-        </g>
-
-        {/* Session-blooming meadow milestones (1 flower/lantern per completed focus session today, up to 6) */}
-        {bloomCount >= 1 && (
-          <g className="pug-blade-sway-b" style={{ transformOrigin: "21px 12px" }}>
-            <rect x="21" y="9" width="1" height="3" fill={MEADOW_GRASS_MID} />
-            <rect x="20" y="8" width="1" height="1" fill={MEADOW_FLOWER_PINK} />
-            <rect x="22" y="8" width="1" height="1" fill={MEADOW_FLOWER_PINK} />
-            <rect x="21" y="7" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-            <rect x="21" y="8" width="1" height="1" fill={MEADOW_FLOWER_GOLD} />
-          </g>
-        )}
-        {bloomCount >= 2 && (
-          <g className="pug-blade-sway-a" style={{ transformOrigin: "47px 12px" }}>
-            <rect x="47" y="9" width="1" height="3" fill={MEADOW_GRASS_BRIGHT} />
-            <rect x="46" y="8" width="1" height="1" fill={MEADOW_FLOWER_GOLD} />
-            <rect x="48" y="8" width="1" height="1" fill={MEADOW_FLOWER_GOLD} />
-            <rect x="47" y="7" width="1" height="1" fill={MEADOW_FLOWER_GOLD} />
-          </g>
-        )}
-        {bloomCount >= 3 && (
-          <g>
-            <rect x="73" y="9" width="2" height="3" fill="#e9dfc7" />
-            <rect x="72" y="7" width="4" height="2" fill="#b84a5a" />
-            <rect x="73" y="7" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-            <rect x="75" y="8" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-          </g>
-        )}
-        {bloomCount >= 4 && (
-          <g className="pug-blade-sway-b" style={{ transformOrigin: "97px 12px" }}>
-            <rect x="97" y="9" width="1" height="3" fill={MEADOW_GRASS_MID} />
-            <rect x="96" y="7" width="1" height="2" fill={MEADOW_FLOWER_BLUE} />
-            <rect x="98" y="8" width="1" height="1" fill={MEADOW_FLOWER_BLUE} />
-            <rect x="97" y="7" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-          </g>
-        )}
-        {bloomCount >= 5 && (
-          <g className="pug-blade-sway-a" style={{ transformOrigin: "36px 12px" }}>
-            <rect x="36" y="9" width="1" height="3" fill={MEADOW_GRASS_BRIGHT} />
-            <rect x="35" y="8" width="3" height="1" fill={MEADOW_FLOWER_LILAC} />
-            <rect x="36" y="7" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-          </g>
-        )}
-        {bloomCount >= 6 && (
-          <g>
-            <rect x="88" y="7" width="1" height="5" fill={OUTLINE} />
-            <rect x="87" y="5" width="3" height="3" fill={OUTLINE} />
-            <rect x="88" y="6" width="1" height="1" fill="#ffe785" />
-          </g>
-        )}
-      </svg>
-
-      {/* Floating pixel pollen motes (day/sunset) or drifting glowing fireflies (twilight/night) */}
-      <span
-        className={`${isNightSky ? "pug-firefly-drift" : "pug-mote-float"} absolute bottom-[26px] left-[16%] h-[2px] w-[2px]`}
-        style={{
-          backgroundColor: isNightSky ? "#d8ff7a" : "#fff7b2",
-          boxShadow: isNightSky ? "0 0 6px #c8ff59" : undefined,
-          animationDelay: "0s",
-        }}
-      />
-      <span
-        className={`${isNightSky ? "pug-firefly-drift" : "pug-mote-float"} absolute bottom-[34px] left-[38%] h-[3px] w-[3px]`}
-        style={{
-          backgroundColor: isNightSky ? "#f6f08a" : "#e8ff9e",
-          boxShadow: isNightSky ? "0 0 7px #f6f08a" : undefined,
-          animationDelay: "-2.1s",
-        }}
-      />
-      <span
-        className={`${isNightSky ? "pug-firefly-drift" : "pug-mote-float"} absolute bottom-[24px] left-[66%] h-[2px] w-[2px]`}
-        style={{
-          backgroundColor: isNightSky ? "#d8ff7a" : "#fff7b2",
-          boxShadow: isNightSky ? "0 0 6px #c8ff59" : undefined,
-          animationDelay: "-4.4s",
-        }}
-      />
-      <span
-        className={`${isNightSky ? "pug-firefly-drift" : "pug-mote-float"} absolute bottom-[38px] left-[82%] h-[2px] w-[2px]`}
-        style={{
-          backgroundColor: isNightSky ? "#b8f7ff" : "#ffdbe2",
-          boxShadow: isNightSky ? "0 0 6px #9deeff" : undefined,
-          animationDelay: "-1.3s",
-        }}
-      />
-
-      {/* Crisp 2-frame pixel butterfly fluttering during daytime / sunset when clear */}
-      {!isNightSky && meadowWeather !== "rain" && (
-        <div className="pug-butterfly-flight absolute top-[18px] left-0 z-[5]">
-          <svg
-            width="12"
-            height="10"
-            viewBox="0 0 6 5"
-            shapeRendering="crispEdges"
-            className="pug-wing-flap block"
-          >
-            <rect x="0" y="0" width="2" height="2" fill="#fbf8ea" />
-            <rect x="4" y="0" width="2" height="2" fill="#fbf8ea" />
-            <rect x="1" y="1" width="1" height="2" fill="#f4be5e" />
-            <rect x="4" y="1" width="1" height="2" fill="#f4be5e" />
-            <rect x="2" y="1" width="2" height="3" fill="#2d4c3e" />
-          </svg>
-        </div>
-      )}
-
-      {/* Rain ambience weather tie-in: falling pixel raindrops + turf ripples */}
-      {meadowWeather === "rain" && !reducedMotion && (
-        <div className="pointer-events-none absolute inset-0 z-[6]">
-          {RAIN_DROPS.map((drop, idx) => (
-            <span
-              key={idx}
-              className="pug-rain-drop absolute top-0 h-[5px] w-[1px]"
-              style={{
-                left: drop.left,
-                backgroundColor: "#b8dcff",
-                opacity: 0.72,
-                animationDelay: drop.delay,
-                animationDuration: drop.duration,
-              }}
-            />
-          ))}
-          <span
-            className="pug-rain-ripple absolute bottom-[5px] left-[22%] h-[1px] w-[7px]"
-            style={{ backgroundColor: "#d6eeff", animationDelay: "0s" }}
-          />
-          <span
-            className="pug-rain-ripple absolute bottom-[8px] left-[54%] h-[1px] w-[7px]"
-            style={{ backgroundColor: "#d6eeff", animationDelay: "-0.55s" }}
-          />
-          <span
-            className="pug-rain-ripple absolute bottom-[4px] left-[81%] h-[1px] w-[7px]"
-            style={{ backgroundColor: "#d6eeff", animationDelay: "-0.28s" }}
-          />
-        </div>
-      )}
-
-      {/* Warm ambience tie-in: cozy golden desk lamp pool glow in corner */}
-      {meadowWeather === "warm" && (
-        <div className="pug-meadow-warm-glow pointer-events-none absolute inset-0 z-[4]" />
-      )}
-    </div>
-  );
-});
 
 export function SidebarPugRunner({
   externalCheer,
@@ -830,6 +172,9 @@ export function SidebarPugRunner({
   ambientSound = "off",
   variant = "sidebar",
   paused = false,
+  animalOverride,
+  hatOverride,
+  backgroundOverride,
 }: {
   externalCheer?: { id: number; message: string } | null;
   theme?: ThemeId;
@@ -839,7 +184,30 @@ export function SidebarPugRunner({
   ambientSound?: AmbientSoundId;
   variant?: "sidebar" | "banner";
   paused?: boolean;
+  animalOverride?: CompanionAnimalId;
+  hatOverride?: CompanionHatId;
+  backgroundOverride?: CompanionBackgroundId;
 } = {}) {
+  const [companionProfile, setCompanionProfile] = useState<CompanionProfileState>(
+    DEFAULT_COMPANION_PROFILE
+  );
+
+  useEffect(() => {
+    const sync = () => setCompanionProfile(loadCompanionProfile());
+    const timer = window.setTimeout(sync, 0);
+    window.addEventListener(COMPANION_CHANGED_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener(COMPANION_CHANGED_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+
+  const activeAnimal = animalOverride ?? companionProfile.equippedAnimal;
+  const activeHat = hatOverride ?? companionProfile.equippedHat;
+  const activeBackground = backgroundOverride ?? companionProfile.equippedBackground;
+  const activeAnimalName = getAnimalLabel(activeAnimal);
   const trackRef = useRef<HTMLDivElement>(null);
   const [trackSize, setTrackSize] = useState<{ w: number; h: number }>({
     w: 220,
@@ -1064,7 +432,7 @@ export function SidebarPugRunner({
       ? Math.max(1.4, Math.min(3.8, maxScaleByHeight, maxScaleByWidth))
       : 1;
   const pugWidthPx = Math.round(PUG_WIDTH_PX * pugScale);
-  const pugHeightPx = Math.round(34 * pugScale);
+  const pugHeightPx = Math.round(46 * pugScale);
   const heartScale = Math.min(1.6, Math.max(1, pugScale * 0.55));
   const maxX = Math.max(TRACK_PADDING_X, trackSize.w - pugWidthPx - TRACK_PADDING_X);
 
@@ -1124,8 +492,9 @@ export function SidebarPugRunner({
         backgroundColor: "var(--bg-chrome)",
       }}
     >
-      {/* Meadow backdrop (memoized so idle sprite ticks skip meadow re-renders) */}
-      <MeadowBackdrop
+      {/* Pixel companion scene backdrop */}
+      <CompanionSceneBackdrop
+        background={activeBackground}
         meadowMood={meadowMood}
         meadowWeather={meadowWeather}
         isNightSky={isNightSky}
@@ -1180,7 +549,7 @@ export function SidebarPugRunner({
             return prev;
           });
         }}
-        aria-label="Cute pixel pug companion (tap to pet, double-tap to sprint)"
+        aria-label={`Cute pixel ${activeAnimalName.toLowerCase()} companion (tap to pet, double-tap to sprint)`}
         title={isRunning ? "Sprinting across" : "Tap to pet (double-tap to sprint)"}
         className="absolute bottom-0 left-0 z-10 focus-visible:outline-2"
         style={{
@@ -1219,23 +588,18 @@ export function SidebarPugRunner({
               transform: dynamicWrapperTransform,
             }}
           >
-            {isRunning ? (
-              <RunPugSprite
-                stride={stride}
-                studying={pugMood === "studying"}
-                width={pugWidthPx}
-                height={pugHeightPx}
-              />
-            ) : (
-              <SitPugSprite
-                idleTick={idleTick}
-                hovered={hovered}
-                reducedMotion={reducedMotion}
-                mood={pugMood}
-                width={pugWidthPx}
-                height={pugHeightPx}
-              />
-            )}
+            <CompanionSprite
+              animal={activeAnimal}
+              hat={activeHat}
+              pose={isRunning ? "run" : "sit"}
+              idleTick={idleTick}
+              stride={stride}
+              hovered={hovered}
+              reducedMotion={reducedMotion}
+              mood={pugMood}
+              width={pugWidthPx}
+              height={pugHeightPx}
+            />
           </span>
         </span>
         {pugMood === "napping" && !reducedMotion && (

@@ -170,6 +170,7 @@ pub struct WorkspaceData {
     pub calendar_tasks: Vec<CalendarTaskItem>,
     pub auto_sync_exports: bool,
     pub hints_dismissed: bool,
+    pub companion_profile: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -3014,6 +3015,29 @@ impl DbState {
         })
     }
 
+    pub fn get_companion_profile(&self) -> Result<Option<String>, DbError> {
+        self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT value FROM meta WHERE key = 'companion_profile'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| DbError::Internal(e.to_string()))
+        })
+    }
+
+    pub fn set_companion_profile(&self, json: &str) -> Result<String, DbError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('companion_profile', ?1)",
+                params![json],
+            )
+            .map_err(|e| DbError::Internal(e.to_string()))?;
+            Ok(json.to_string())
+        })
+    }
+
     pub fn set_auto_sync_exports(&self, enabled: bool) -> Result<AutoSyncSettingsResult, DbError> {
         let exports_root = self.exports_dir();
         let val = if enabled { "1" } else { "0" };
@@ -4205,6 +4229,15 @@ fn get_workspace_data_conn(conn: &mut Connection) -> Result<WorkspaceData, DbErr
         .optional()
         .map_err(|e| DbError::Internal(e.to_string()))?;
 
+    let companion_profile: Option<String> = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'companion_profile'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| DbError::Internal(e.to_string()))?;
+
     Ok(WorkspaceData {
         folders,
         notes,
@@ -4214,6 +4247,7 @@ fn get_workspace_data_conn(conn: &mut Connection) -> Result<WorkspaceData, DbErr
         calendar_tasks,
         auto_sync_exports: auto_sync_val.as_deref() == Some("1"),
         hints_dismissed: hints_val.as_deref() == Some("1"),
+        companion_profile,
     })
 }
 

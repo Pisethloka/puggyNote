@@ -60,6 +60,19 @@ import { formatShortDateLabel, toLocalDateKey } from "@/lib/calendar";
 import { isTaskCompletedOnDate } from "@/lib/calendar-tasks";
 import { formatTimerClock, useFocusTimer } from "@/lib/useFocusTimer";
 import { installGlobalClickMotion, spawnClickRipple } from "@/lib/motion";
+import {
+  COMPANION_CHANGED_EVENT,
+  DEFAULT_COMPANION_PROFILE,
+  canClaimDailyCheckIn,
+  claimDailyCheckIn,
+  getNextCheckInPreview,
+  hydrateCompanionProfileFromServer,
+  loadCompanionProfile,
+  saveCompanionProfile,
+  type CompanionProfileState,
+} from "@/lib/companion";
+import { CompanionSprite } from "@/components/CompanionArt";
+import type { SettingsTab } from "@/components/SettingsView";
 import { StyledSelect, type StyledSelectOption } from "@/components/StyledSelect";
 import { Sidebar, type DragPayload } from "@/components/Sidebar";
 import { WorkspaceCompanionBanner } from "@/components/WorkspaceCompanionBanner";
@@ -207,6 +220,26 @@ export function NotesWorkspace() {
   const [announcement, setAnnouncement] = useState("");
 
   const [viewMode, setViewMode] = useState<ViewMode>("browse");
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("companion");
+  const [companionProfile, setCompanionProfile] = useState<CompanionProfileState>(
+    DEFAULT_COMPANION_PROFILE
+  );
+  const [companionHydrated, setCompanionHydrated] = useState(false);
+
+  useEffect(() => {
+    const sync = () => {
+      setCompanionProfile(loadCompanionProfile());
+      setCompanionHydrated(true);
+    };
+    const timer = window.setTimeout(sync, 0);
+    window.addEventListener(COMPANION_CHANGED_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener(COMPANION_CHANGED_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
@@ -556,6 +589,9 @@ export function NotesWorkspace() {
     setTrashedNotes(data.trashedNotes ?? []);
     setTemplates(data.templates ?? []);
     setCalendarTasks(data.calendarTasks ?? []);
+    if (data.companionProfile) {
+      setCompanionProfile(hydrateCompanionProfileFromServer(data.companionProfile));
+    }
   }, []);
 
   const announce = useCallback((message: string) => {
@@ -3693,6 +3729,8 @@ export function NotesWorkspace() {
                 }
               >
                 <LazySettingsView
+                  key={settingsInitialTab}
+                  initialTab={settingsInitialTab}
                   notesCount={notes.length}
                   foldersCount={folders.length}
                   weeklyFocusMinutes={focusTimer.focusStats.weekMinutes}
@@ -3706,6 +3744,10 @@ export function NotesWorkspace() {
                   breakMinutes={focusTimer.breakMinutes}
                   ambientSound={focusTimer.ambientSound}
                   soundEnabled={focusTimer.soundEnabled}
+                  onClaimedBonus={(rewardXp, streakDays) => {
+                    focusTimer.triggerCustomCheer(`Day ${streakDays} streak! +${rewardXp} XP!`);
+                    announce(`Claimed Day ${streakDays} bonus: +${rewardXp} XP`);
+                  }}
                   onChangeTheme={applyTheme}
                   onChangeLayout={changeLayoutMode}
                   onChangeSort={changeSortMode}
@@ -3738,6 +3780,11 @@ export function NotesWorkspace() {
                 <WorkspaceCompanionBanner
                   theme={theme}
                   paused={Boolean(dialogState) || Boolean(activeNote)}
+                  onOpenWardrobe={() => {
+                    setActiveNoteId(null);
+                    setSettingsInitialTab("companion");
+                    setViewMode("settings");
+                  }}
                   focusTimer={{
                     phase: focusTimer.phase,
                     secondsLeft: focusTimer.secondsLeft,
@@ -3762,79 +3809,76 @@ export function NotesWorkspace() {
                 />
               )}
 
-              {!currentFolder &&
-                !searchQuery.trim() &&
-                viewMode !== "trash" &&
-                viewMode !== "tag" && (
+              {companionHydrated && viewMode !== "trash" && canClaimDailyCheckIn(companionProfile) && (() => {
+                const preview = getNextCheckInPreview(companionProfile);
+                return (
                   <div
-                    role="tablist"
-                    aria-label="Quick library views"
-                    className="no-print mb-4 flex flex-nowrap items-center gap-2 overflow-x-auto pb-0.5"
+                    role="region"
+                    aria-label="Daily login bonus"
+                    className="no-print mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5"
+                    style={{
+                      backgroundColor: "var(--bg-elevated)",
+                      borderColor: "var(--accent)",
+                    }}
                   >
-                    {(
-                      [
-                        { id: "browse", label: "All Notes", count: notes.length },
-                        {
-                          id: "favorites",
-                          label: "Favorites",
-                          count: notes.filter((n) => n.isFavorite).length,
-                        },
-                        {
-                          id: "recent",
-                          label: "Recent",
-                          count: Math.min(notes.length, 12),
-                        },
-                        {
-                          id: "calendar",
-                          label: "Calendar",
-                          count: pendingTaskCount,
-                        },
-                      ] as const
-                    ).map((tab) => {
-                      const active = viewMode === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={(e) => {
-                            spawnClickRipple(e);
-                            setViewMode(tab.id);
-                            setCurrentFolderId(null);
-                            setActiveTag(null);
-                            setSelectedItems([]);
-                            setAnchorKey(null);
-                          }}
-                          className="ui-press ui-ripple-host flex min-h-[40px] shrink-0 items-center gap-2 rounded-[var(--theme-radius)] border px-3.5 text-[13px] font-semibold transition-colors"
-                          style={{
-                            backgroundColor: active
-                              ? "var(--surface-selected)"
-                              : "var(--bg-elevated)",
-                            borderColor: active
-                              ? "var(--accent)"
-                              : "var(--border-subtle)",
-                            color: active
-                              ? "var(--accent)"
-                              : "var(--text-primary)",
-                          }}
-                        >
-                          <span>{tab.label}</span>
-                          <span
-                            className="text-[11.5px] font-medium tabular-nums"
-                            style={{
-                              color: active
-                                ? "var(--accent)"
-                                : "var(--text-secondary)",
-                            }}
-                          >
-                            {tab.count}
-                          </span>
-                        </button>
-                      );
-                    })}
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <CompanionSprite
+                        animal={companionProfile.equippedAnimal}
+                        hat={companionProfile.equippedHat}
+                        pose="sit"
+                        width={36}
+                        height={38}
+                      />
+                      <div className="min-w-0">
+                        <p className="text-[13.5px] font-bold text-[var(--text-primary)]">
+                          Daily Login Bonus
+                        </p>
+                        <p className="text-[12px] text-[var(--text-secondary)]">
+                          Day {preview.dayInCycle}: +{preview.rewardXp} XP and Paw Coins
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveNoteId(null);
+                          setSettingsInitialTab("companion");
+                          setViewMode("settings");
+                        }}
+                        className="ui-press min-h-[38px] cursor-pointer rounded-lg border px-3 text-[12.5px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        Wardrobe
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          spawnClickRipple(e);
+                          const res = claimDailyCheckIn(companionProfile);
+                          if (!res.alreadyClaimed) {
+                            const saved = saveCompanionProfile(res.nextProfile);
+                            setCompanionProfile(saved);
+                            focusTimer.triggerCustomCheer(
+                              `Day ${res.streakDays} streak! +${res.rewardXp} XP!`
+                            );
+                            announce(
+                              `Claimed Day ${res.streakDays} login bonus: +${res.rewardXp} XP`
+                            );
+                          }
+                        }}
+                        className="ui-press ui-ripple-host min-h-[38px] cursor-pointer rounded-lg px-3.5 text-[12.5px] font-semibold"
+                        style={{
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-fg)",
+                        }}
+                      >
+                        Claim +{preview.rewardXp} XP
+                      </button>
+                    </div>
                   </div>
-                )}
+                );
+              })()}
 
               {importFileDragOver && (
                 <div

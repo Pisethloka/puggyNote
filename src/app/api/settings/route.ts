@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   getAutoSyncExports,
+  getCompanionProfile,
   getHintsDismissed,
   setAutoSyncExports,
+  setCompanionProfile,
   setHintsDismissed,
 } from "@/lib/db";
 
@@ -15,6 +17,7 @@ export async function GET() {
       {
         autoSyncExports: getAutoSyncExports(),
         hintsDismissed: getHintsDismissed(),
+        companionProfile: getCompanionProfile(),
       },
       { status: 200 }
     );
@@ -26,7 +29,11 @@ export async function GET() {
 }
 
 export async function PATCH(request: NextRequest) {
-  let body: { autoSyncExports?: unknown; hintsDismissed?: unknown };
+  let body: {
+    autoSyncExports?: unknown;
+    hintsDismissed?: unknown;
+    companionProfile?: unknown;
+  };
   try {
     body = await request.json();
   } catch {
@@ -35,9 +42,10 @@ export async function PATCH(request: NextRequest) {
 
   const hasAutoSync = typeof body.autoSyncExports === "boolean";
   const hasHintsDismissed = typeof body.hintsDismissed === "boolean";
-  if (!hasAutoSync && !hasHintsDismissed) {
+  const hasCompanionProfile = body.companionProfile !== undefined;
+  if (!hasAutoSync && !hasHintsDismissed && !hasCompanionProfile) {
     return NextResponse.json(
-      { error: "At least one settings boolean is required." },
+      { error: "At least one settings field is required." },
       { status: 400 }
     );
   }
@@ -48,10 +56,21 @@ export async function PATCH(request: NextRequest) {
       hintsDismissed = setHintsDismissed(body.hintsDismissed as boolean);
     }
 
+    let companionProfile = getCompanionProfile();
+    if (hasCompanionProfile) {
+      const serialized =
+        typeof body.companionProfile === "string"
+          ? body.companionProfile
+          : JSON.stringify(body.companionProfile);
+      if (serialized.length <= 16384) {
+        companionProfile = setCompanionProfile(serialized);
+      }
+    }
+
     if (hasAutoSync) {
       const syncResult = setAutoSyncExports(body.autoSyncExports as boolean);
       return NextResponse.json(
-        { ...syncResult, hintsDismissed },
+        { ...syncResult, hintsDismissed, companionProfile },
         { status: 200 }
       );
     }
@@ -60,6 +79,7 @@ export async function PATCH(request: NextRequest) {
       {
         autoSyncExports: getAutoSyncExports(),
         hintsDismissed,
+        companionProfile,
       },
       { status: 200 }
     );

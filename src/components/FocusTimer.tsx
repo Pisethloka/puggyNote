@@ -6,11 +6,11 @@ import type { AmbientSoundId, FocusPhase } from "@/lib/useFocusTimer";
 import { formatTimerClock } from "@/lib/useFocusTimer";
 import { spawnClickRipple } from "@/lib/motion";
 import {
+  ChevronDownGlyph,
   PauseGlyph,
   PlayGlyph,
   ResetGlyph,
   SkipForwardGlyph,
-  SlidersGlyph,
 } from "@/components/icons/UiGlyphs";
 
 interface FocusTimerProps {
@@ -363,23 +363,24 @@ export function FocusTimer({
                 setSettingsOpen(true);
               }
             }}
-            className={`ui-press ui-ripple-host flex shrink-0 cursor-pointer items-center justify-center rounded border text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] ${
+            className={`flex shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent p-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${
               variant === "banner" ? "h-9 w-9" : "h-7 w-7"
             }`}
             style={{
-              borderColor: settingsOpen ? "var(--accent)" : "var(--border-subtle)",
-              backgroundColor: settingsOpen ? "var(--surface-selected)" : "transparent",
-              color: settingsOpen ? "var(--accent)" : undefined,
+              border: "none",
+              backgroundColor: "transparent",
+              boxShadow: "none",
+              color: settingsOpen ? "var(--accent)" : "var(--text-secondary)",
             }}
           >
             <span
               aria-hidden="true"
               className="inline-flex transition-transform duration-200"
               style={{
-                transform: settingsOpen ? "rotate(90deg)" : "rotate(0deg)",
+                transform: settingsOpen ? "rotate(180deg)" : "rotate(0deg)",
               }}
             >
-              <SlidersGlyph size={13} />
+              <ChevronDownGlyph size={16} />
             </span>
           </button>
         </div>

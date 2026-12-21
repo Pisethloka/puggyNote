@@ -116,6 +116,7 @@ export interface WorkspaceData {
   calendarTasks: CalendarTaskItem[];
   autoSyncExports: boolean;
   hintsDismissed?: boolean;
+  companionProfile?: string | null;
 }
 
 export type ViewMode =
