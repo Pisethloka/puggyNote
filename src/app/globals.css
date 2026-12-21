@@ -963,48 +963,6 @@
   background: transparent;
 }
 
-/* Stepped 2-frame pixel wind toggle (zero skewX distortion) */
-.pug-grass-f0-a {
-  animation: pug-grass-show-0 1.4s steps(1, end) infinite;
-}
-.pug-grass-f1-a {
-  animation: pug-grass-show-1 1.4s steps(1, end) infinite;
-}
-.pug-grass-f0-b {
-  animation: pug-grass-show-0 1.75s steps(1, end) -0.55s infinite;
-}
-.pug-grass-f1-b {
-  animation: pug-grass-show-1 1.75s steps(1, end) -0.55s infinite;
-}
-.pug-grass-f0-c {
-  animation: pug-grass-show-0 1.55s steps(1, end) -1.05s infinite;
-}
-.pug-grass-f1-c {
-  animation: pug-grass-show-1 1.55s steps(1, end) -1.05s infinite;
-}
-
-@keyframes pug-grass-show-0 {
-  0%,
-  49.9% {
-    opacity: 1;
-  }
-  50%,
-  100% {
-    opacity: 0;
-  }
-}
-
-@keyframes pug-grass-show-1 {
-  0%,
-  49.9% {
-    opacity: 0;
-  }
-  50%,
-  100% {
-    opacity: 1;
-  }
-}
-
 .pug-cloud-drift-slow {
   animation: pug-cloud-drift 28s linear infinite;
 }

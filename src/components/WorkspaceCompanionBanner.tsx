@@ -24,7 +24,6 @@ const COMPANION_EVENT = "puggy-companion-collapse-change";
 interface WorkspaceCompanionBannerProps {
   theme: ThemeId;
   paused?: boolean;
-  onOpenWardrobe?: () => void;
   focusTimer: {
     phase: FocusPhase;
     secondsLeft: number;
@@ -51,7 +50,6 @@ interface WorkspaceCompanionBannerProps {
 export function WorkspaceCompanionBanner({
   theme,
   paused = false,
-  onOpenWardrobe,
   focusTimer,
 }: WorkspaceCompanionBannerProps) {
   const collapsed = useSyncExternalStore(
@@ -237,28 +235,6 @@ export function WorkspaceCompanionBanner({
                 : "pointer-events-none opacity-0"
             }`}
           >
-            {onOpenWardrobe && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setArrowVisible(false);
-                  onOpenWardrobe();
-                }}
-                aria-hidden={!arrowVisible}
-                tabIndex={arrowVisible ? 0 : -1}
-                aria-label="Open companion wardrobe"
-                title="Companion wardrobe"
-                className="ui-press flex h-9 cursor-pointer items-center justify-center rounded border px-2.5 text-[11.5px] font-semibold"
-                style={{
-                  backgroundColor: "color-mix(in srgb, var(--bg-elevated) 68%, transparent)",
-                  borderColor: "color-mix(in srgb, var(--border-subtle) 65%, transparent)",
-                  color: "var(--text-primary)",
-                }}
-              >
-                Wardrobe
-              </button>
-            )}
             <button
               type="button"
               onClick={(e) => {

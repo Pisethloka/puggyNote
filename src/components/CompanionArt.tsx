@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useId } from "react";
+import { memo } from "react";
 import type {
   CompanionAnimalId,
   CompanionBackgroundId,
@@ -32,10 +32,6 @@ const BANDANA_MAIN = "#b04a5a";
 const BANDANA_SHADOW = "#7d313d";
 const GLASSES_RIM = "#4d3c3a";
 const GLASSES_LENS = "#cfe7ff";
-
-const MEADOW_FLOWER_WHITE = "#fbf8ea";
-const MEADOW_FLOWER_GOLD = "#f4be5e";
-const MEADOW_FLOWER_PINK = "#eb7e8d";
 
 interface AnimalPalette {
   body: string;
@@ -1006,211 +1002,6 @@ function PixelRainOverlay({ reducedMotion }: { reducedMotion: boolean }) {
   );
 }
 
-/**
- * Crisp 2x2-pixel grass tile faithfully modeled on Picture 3's dense organic curved blades.
- * Uses userSpaceOnUse SVG <pattern> so blades stay razor-sharp at EVERY width (never stretched).
- * Each column entry is [xPx, heightPx, curveDir (-1 left, 0 straight, 1 right), colorIdx].
- */
-const GRASS_TILE_W = 128; // 64 pixel columns * 2px
-const GRASS_TILE_H = 26;  // 13 pixel rows * 2px
-
-const GRASS_BLADES_SPEC: ReadonlyArray<readonly [number, number, -1 | 0 | 1, 0 | 1 | 2 | 3 | 4]> = [
-  // Dense organic Picture-3 meadow rhythm: curved arching clumps + varied heights
-  [0, 5, -1, 1], [1, 8, -1, 2], [2, 10, -1, 0], [3, 6, 0, 3], [4, 4, 1, 4],
-  [5, 7, 1, 2], [6, 9, 1, 1], [7, 5, 0, 3], [8, 3, 0, 4],
-  [9, 6, -1, 0], [10, 4, 0, 2], [11, 7, 0, 3], [12, 11, 1, 1], [13, 8, 1, 4],
-  [14, 5, 1, 2], [15, 4, 0, 3], [16, 6, -1, 1], [17, 3, 0, 2],
-  [18, 7, -1, 0], [19, 9, -1, 2], [20, 6, 0, 4], [21, 5, 1, 3], [22, 8, 1, 1],
-  [23, 10, 1, 0], [24, 6, 1, 3], [25, 4, 0, 4], [26, 3, 0, 2],
-  [27, 5, -1, 1], [28, 8, -1, 0], [29, 12, -1, 2], [30, 9, 0, 3], [31, 6, 0, 4],
-  [32, 4, 1, 2], [33, 7, 1, 3], [34, 10, 1, 1], [35, 6, 1, 4], [36, 3, 0, 2],
-  [37, 5, -1, 0], [38, 7, -1, 3], [39, 9, -1, 1], [40, 5, 0, 4], [41, 4, 0, 2],
-  [42, 6, 1, 3], [43, 11, 1, 0], [44, 8, 1, 2], [45, 5, 1, 4], [46, 3, 0, 1],
-  [47, 6, -1, 2], [48, 9, -1, 3], [49, 10, -1, 0], [50, 7, 0, 4], [51, 4, 0, 2],
-  [52, 5, 1, 1], [53, 8, 1, 3], [54, 6, 1, 4], [55, 4, 0, 2],
-  [56, 7, -1, 0], [57, 11, -1, 1], [58, 8, -1, 3], [59, 5, 0, 4], [60, 4, 1, 2],
-  [61, 6, 1, 3], [62, 9, 1, 0], [63, 5, 1, 1],
-];
-
-function GrassPatternContents({
-  colors,
-  windShift,
-  showFlowers,
-  flowerA,
-  flowerB,
-}: {
-  colors: readonly [string, string, string, string, string];
-  windShift: 0 | 1;
-  showFlowers: boolean;
-  flowerA: string;
-  flowerB: string;
-}) {
-  const px = 2;
-  const rows = GRASS_TILE_H / px; // 13
-  return (
-    <g shapeRendering="crispEdges">
-      {/* Ground bed base (varied 2-row lush meadow edge, no harsh dark bar) */}
-      <rect x={0} y={(rows - 2) * px} width={GRASS_TILE_W} height={px * 2} fill={colors[2]} />
-      <rect x={0} y={(rows - 1) * px} width={GRASS_TILE_W} height={px} fill={colors[3]} />
-
-      {/* Organic pixel-dithered base tufts */}
-      {GRASS_BLADES_SPEC.map(([col, h, dir, ci]) => {
-        const baseColor = colors[ci];
-        const shadeColor = colors[Math.max(0, ci - 1) as 0 | 1 | 2 | 3 | 4];
-        const tipColor = ci === 0 ? colors[1] : colors[Math.min(4, ci + 1) as 0 | 1 | 2 | 3 | 4];
-        const x0 = col * px;
-        const baseH = Math.max(2, Math.floor(h * 0.45));
-        const midH = Math.max(1, Math.floor(h * 0.35));
-        const tipY = Math.max(0, rows - h);
-        const shift1 = dir + (h >= 7 ? windShift : 0);
-        const shift2 = dir * (h >= 9 ? 2 : 1) + (h >= 5 ? windShift : 0);
-        const baseY = (rows - baseH) * px;
-        const midY = Math.max(0, (rows - baseH - midH) * px);
-        const tipYpx = tipY * px;
-        const wraps = (x: number) => ((x % GRASS_TILE_W) + GRASS_TILE_W) % GRASS_TILE_W;
-
-        return (
-          <g key={col}>
-            {/* Rooted base pixel column */}
-            <rect x={x0} y={baseY} width={px} height={baseH * px} fill={ci >= 3 ? baseColor : shadeColor} />
-            {/* Mid blade curving naturally left or right */}
-            {h >= 4 && (
-              <rect
-                x={wraps(x0 + shift1 * px)}
-                y={midY}
-                width={px}
-                height={Math.max(px, baseY - midY)}
-                fill={baseColor}
-              />
-            )}
-            {/* Delicate single-pixel curved blade tip */}
-            {h >= 6 && (
-              <rect
-                x={wraps(x0 + shift2 * px)}
-                y={tipYpx}
-                width={px}
-                height={Math.max(px, midY - tipYpx)}
-                fill={tipColor}
-              />
-            )}
-            {/* Occasional extra sunlit sparkle pixel along the lower tuft */}
-            {ci === 4 && (
-              <rect x={wraps(x0 + px)} y={(rows - 2) * px} width={px} height={px} fill={colors[4]} />
-            )}
-            {/* Dark valley shadow pixel between dense clumps for crisp depth */}
-            {ci === 0 && (
-              <rect x={x0} y={(rows - 1) * px} width={px} height={px} fill={colors[0]} />
-            )}
-          </g>
-        );
-      })}
-
-      {/* Tiny 2x2 pixel wildflowers nestled inside the blades */}
-      {showFlowers && (
-        <>
-          <rect x={14} y={(rows - 4) * px} width={px} height={px} fill={flowerA} />
-          <rect x={42} y={(rows - 5) * px} width={px} height={px} fill={flowerB} />
-          <rect x={44} y={(rows - 5) * px} width={px} height={px} fill={MEADOW_FLOWER_GOLD} />
-          <rect x={82} y={(rows - 4) * px} width={px} height={px} fill={flowerA} />
-          <rect x={110} y={(rows - 5) * px} width={px} height={px} fill={MEADOW_FLOWER_WHITE} />
-          <rect x={112} y={(rows - 4) * px} width={px} height={px} fill={MEADOW_FLOWER_GOLD} />
-        </>
-      )}
-    </g>
-  );
-}
-
-function LivelyPixelGrassLayer({
-  tone = "meadow",
-  reducedMotion,
-  bloomCount,
-}: {
-  tone?: "meadow" | "sakura" | "night" | "snow" | "sand";
-  reducedMotion: boolean;
-  bloomCount: number;
-}) {
-  const uid = useId().replace(/:/g, "");
-  // Exact Picture-3 lush 5-shade pixel grass ramp + harmonized scene palettes
-  const palette: readonly [string, string, string, string, string] =
-    tone === "night"
-      ? ["#0f2422", "#1a3c34", "#275845", "#3c7a59", "#64a678"]
-      : tone === "snow"
-        ? ["#6c8da8", "#8fb0c9", "#bdd5e6", "#dfeef7", "#ffffff"]
-        : tone === "sand"
-          ? ["#24543a", "#387847", "#56a052", "#84c45e", "#b8e482"]
-          : tone === "sakura"
-            ? ["#1c5230", "#2f753d", "#4ea049", "#7ec752", "#b4e372"]
-            : ["#154728", "#246c36", "#429840", "#72be46", "#aae05e"];
-
-  const flowerA = tone === "sakura" ? "#ffc2d1" : MEADOW_FLOWER_WHITE;
-  const flowerB = tone === "sakura" ? "#ff9eb5" : MEADOW_FLOWER_PINK;
-  const pat0 = `pg0-${uid}`;
-  const pat1 = `pg1-${uid}`;
-  const showFlowers = tone !== "snow" && (bloomCount > 0 || tone === "meadow" || tone === "sakura");
-
-  return (
-    <svg
-      width="100%"
-      height={GRASS_TILE_H}
-      shapeRendering="crispEdges"
-      className="pointer-events-none absolute inset-x-0 bottom-0 z-[4] block w-full"
-      style={{ height: `${GRASS_TILE_H}px` }}
-    >
-      <defs>
-        <pattern
-          id={pat0}
-          width={GRASS_TILE_W}
-          height={GRASS_TILE_H}
-          patternUnits="userSpaceOnUse"
-        >
-          <GrassPatternContents
-            colors={palette}
-            windShift={0}
-            showFlowers={showFlowers}
-            flowerA={flowerA}
-            flowerB={flowerB}
-          />
-        </pattern>
-        {!reducedMotion && (
-          <pattern
-            id={pat1}
-            width={GRASS_TILE_W}
-            height={GRASS_TILE_H}
-            patternUnits="userSpaceOnUse"
-          >
-            <GrassPatternContents
-              colors={palette}
-              windShift={1}
-              showFlowers={showFlowers}
-              flowerA={flowerA}
-              flowerB={flowerB}
-            />
-          </pattern>
-        )}
-      </defs>
-
-      <rect
-        x="0"
-        y="0"
-        width="100%"
-        height={GRASS_TILE_H}
-        fill={`url(#${pat0})`}
-        className={reducedMotion ? undefined : "pug-grass-f0-a"}
-      />
-      {!reducedMotion && (
-        <rect
-          x="0"
-          y="0"
-          width="100%"
-          height={GRASS_TILE_H}
-          fill={`url(#${pat1})`}
-          className="pug-grass-f1-a"
-        />
-      )}
-    </svg>
-  );
-}
-
 const SCENE_IMAGE_MAP: Partial<Record<CompanionBackgroundId, string>> = {
   meadow: "/pug-meadow.jpg",
   sakura: "/scenes/sakura.webp",
@@ -1229,7 +1020,6 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
   suspended,
   isRunning,
   phase,
-  bloomCount,
 }: {
   background?: CompanionBackgroundId;
   meadowMood: MeadowMood;
@@ -1239,7 +1029,7 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
   suspended: boolean;
   isRunning: boolean;
   phase: "init" | "run-right" | "rest-right" | "run-left" | "rest-left";
-  bloomCount: number;
+  bloomCount?: number;
 }) {
   const effectiveNight = isNightSky || background === "night-camp";
   const showSun =
@@ -1322,25 +1112,6 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
           <rect x="76" y="7" width="1" height="1" fill="#dce8ff" className="pug-star-twinkle" style={{ animationDelay: "-0.7s" }} />
           <rect x="111" y="6" width="1" height="1" fill="#f8f2d4" className="pug-star-twinkle" style={{ animationDelay: "-1.8s" }} />
         </svg>
-      )}
-
-      {/* Picture-3 organic curved pixel grass tufts with 2-frame stepped wind */}
-      {background !== "desk" && (
-        <LivelyPixelGrassLayer
-          tone={
-            background === "sakura"
-              ? "sakura"
-              : background === "night-camp"
-                ? "night"
-                : background === "snow-cabin"
-                  ? "snow"
-                  : background === "boardwalk"
-                    ? "sand"
-                    : "meadow"
-          }
-          reducedMotion={reducedMotion}
-          bloomCount={bloomCount}
-        />
       )}
 
       {/* Sakura falling pixel petals */}

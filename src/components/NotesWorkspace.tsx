@@ -3780,11 +3780,6 @@ export function NotesWorkspace() {
                 <WorkspaceCompanionBanner
                   theme={theme}
                   paused={Boolean(dialogState) || Boolean(activeNote)}
-                  onOpenWardrobe={() => {
-                    setActiveNoteId(null);
-                    setSettingsInitialTab("companion");
-                    setViewMode("settings");
-                  }}
                   focusTimer={{
                     phase: focusTimer.phase,
                     secondsLeft: focusTimer.secondsLeft,
