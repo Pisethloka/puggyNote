@@ -311,6 +311,8 @@ pub fn build_router_with_callbacks(
         .route("/api/internal/open-url", post(open_external_url))
         .route("/api/internal/window/state", get(get_window_state_route))
         .route("/api/internal/window/action", post(window_action_route))
+        .route("/api/ai/models", post(ai_list_models))
+        .route("/api/ai/chat", post(ai_chat))
         .fallback(static_asset_handler)
         .with_state(state)
 }
@@ -1386,6 +1388,361 @@ async fn static_asset_handler(headers: HeaderMap, uri: Uri) -> Response {
     };
     res.headers_mut().insert(header::CACHE_CONTROL, cache_ctrl);
     res
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AiModelsBody {
+    provider: Option<String>,
+    base_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AiChatBody {
+    provider: Option<String>,
+    base_url: Option<String>,
+    model: Option<String>,
+    system_prompt: Option<String>,
+    user_prompt: Option<String>,
+}
+
+fn parse_loopback_base_url(raw: &str) -> Result<(String, u16, String), String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let rest = trimmed
+        .strip_prefix("http://")
+        .ok_or_else(|| "Only http:// local server URLs are allowed.".to_string())?;
+    let (authority, path_part) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], rest[idx..].trim_end_matches('/').to_string()),
+        None => (rest, String::new()),
+    };
+
+    let (host, port) = if let Some(after_bracket) = authority.strip_prefix('[') {
+        let close = after_bracket
+            .find(']')
+            .ok_or_else(|| "Invalid IPv6 loopback URL.".to_string())?;
+        let ip = &after_bracket[..close];
+        if ip != "::1" {
+            return Err(
+                "Local AI server URL must point to 127.0.0.1, localhost, or [::1].".to_string(),
+            );
+        }
+        let remainder = &after_bracket[close + 1..];
+        let port = if let Some(p) = remainder.strip_prefix(':') {
+            p.parse::<u16>()
+                .map_err(|_| "Invalid port number.".to_string())?
+        } else if remainder.is_empty() {
+            80
+        } else {
+            return Err("Invalid URL authority.".to_string());
+        };
+        ("::1".to_string(), port)
+    } else {
+        let (h, p_opt) = match authority.rsplit_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        };
+        let lower = h.to_ascii_lowercase();
+        if lower != "127.0.0.1" && lower != "localhost" {
+            return Err(
+                "Local AI server URL must point to 127.0.0.1, localhost, or [::1].".to_string(),
+            );
+        }
+        let port = match p_opt {
+            Some(p) => p
+                .parse::<u16>()
+                .map_err(|_| "Invalid port number.".to_string())?,
+            None => 80,
+        };
+        (lower, port)
+    };
+
+    Ok((host, port, path_part))
+}
+
+fn decode_chunked_body(raw: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while pos < raw.len() {
+        let line_end = raw[pos..]
+            .windows(2)
+            .position(|w| w == b"\r\n")
+            .ok_or_else(|| "Malformed chunked HTTP response.".to_string())?;
+        let size_line = std::str::from_utf8(&raw[pos..pos + line_end])
+            .map_err(|_| "Invalid chunk size encoding.".to_string())?;
+        let hex_str = size_line.split(';').next().unwrap_or("").trim();
+        let chunk_len = usize::from_str_radix(hex_str, 16)
+            .map_err(|_| "Invalid chunk size.".to_string())?;
+        pos += line_end + 2;
+        if chunk_len == 0 {
+            break;
+        }
+        if pos + chunk_len > raw.len() {
+            return Err("Truncated chunked HTTP response.".to_string());
+        }
+        out.extend_from_slice(&raw[pos..pos + chunk_len]);
+        pos += chunk_len;
+        if raw.get(pos..pos + 2) == Some(b"\r\n") {
+            pos += 2;
+        }
+    }
+    Ok(out)
+}
+
+async fn local_http_request(
+    method: &str,
+    host: &str,
+    port: u16,
+    path: &str,
+    body: Option<&[u8]>,
+    timeout_secs: u64,
+) -> Result<(u16, Vec<u8>), String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::time::{timeout, Duration};
+
+    let addr = if host == "::1" {
+        format!("[::1]:{}", port)
+    } else {
+        format!("{}:{}", host, port)
+    };
+    let host_header = addr.clone();
+    let payload = body.unwrap_or(&[]);
+    let mut req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n"
+    );
+    if !payload.is_empty() {
+        req.push_str(&format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            payload.len()
+        ));
+    }
+    req.push_str("\r\n");
+
+    let dur = Duration::from_secs(timeout_secs);
+    let resp_bytes = timeout(dur, async {
+        let mut stream = tokio::net::TcpStream::connect(&addr)
+            .await
+            .map_err(|_| format!("Could not reach local AI server at http://{addr}."))?;
+        stream
+            .write_all(req.as_bytes())
+            .await
+            .map_err(|e| format!("Failed writing to local AI server: {e}"))?;
+        if !payload.is_empty() {
+            stream
+                .write_all(payload)
+                .await
+                .map_err(|e| format!("Failed sending payload to local AI server: {e}"))?;
+        }
+        stream
+            .flush()
+            .await
+            .map_err(|e| format!("Failed flushing request: {e}"))?;
+        let mut buf = Vec::new();
+        stream
+            .take(8 * 1024 * 1024)
+            .read_to_end(&mut buf)
+            .await
+            .map_err(|e| format!("Failed reading from local AI server: {e}"))?;
+        Ok::<Vec<u8>, String>(buf)
+    })
+    .await
+    .map_err(|_| "Local AI server timed out.".to_string())??;
+
+    let header_end = resp_bytes
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or_else(|| "Invalid HTTP response from local AI server.".to_string())?;
+    let header_str = String::from_utf8_lossy(&resp_bytes[..header_end]);
+    let mut lines = header_str.split("\r\n");
+    let status_line = lines.next().unwrap_or("");
+    let status = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(502);
+    let is_chunked = lines.any(|line| {
+        let lower = line.to_ascii_lowercase();
+        lower.starts_with("transfer-encoding:") && lower.contains("chunked")
+    });
+    let raw_body = &resp_bytes[header_end + 4..];
+    let body_out = if is_chunked {
+        decode_chunked_body(raw_body)?
+    } else {
+        raw_body.to_vec()
+    };
+    Ok((status, body_out))
+}
+
+async fn ai_list_models(Json(body): Json<AiModelsBody>) -> Response {
+    let provider = if body.provider.as_deref() == Some("openai-local") {
+        "openai-local"
+    } else {
+        "ollama"
+    };
+    let default_base = if provider == "openai-local" {
+        "http://127.0.0.1:1234"
+    } else {
+        "http://127.0.0.1:11434"
+    };
+    let raw_base = body
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(default_base);
+
+    let (host, port, base_path) = match parse_loopback_base_url(raw_base) {
+        Ok(parts) => parts,
+        Err(msg) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
+    };
+    let suffix = if provider == "openai-local" {
+        "/v1/models"
+    } else {
+        "/api/tags"
+    };
+    let path = format!("{base_path}{suffix}");
+
+    match local_http_request("GET", &host, port, &path, None, 5).await {
+        Ok((status, bytes)) if (200..300).contains(&status) => {
+            let val: serde_json::Value =
+                serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
+            let arr = if provider == "openai-local" {
+                val.get("data").and_then(|v| v.as_array())
+            } else {
+                val.get("models").and_then(|v| v.as_array())
+            };
+            let models: Vec<String> = arr
+                .into_iter()
+                .flatten()
+                .filter_map(|item| {
+                    item.get("name")
+                        .and_then(|v| v.as_str())
+                        .or_else(|| item.get("id").and_then(|v| v.as_str()))
+                })
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            (StatusCode::OK, Json(json!({ "ok": true, "models": models }))).into_response()
+        }
+        Ok((status, _)) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "error": format!("Local AI server returned HTTP {status}.") })),
+        )
+            .into_response(),
+        Err(msg) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "error": msg })),
+        )
+            .into_response(),
+    }
+}
+
+async fn ai_chat(Json(body): Json<AiChatBody>) -> Response {
+    let provider = if body.provider.as_deref() == Some("openai-local") {
+        "openai-local"
+    } else {
+        "ollama"
+    };
+    let model = body.model.as_deref().unwrap_or("").trim();
+    let system_prompt = body.system_prompt.as_deref().unwrap_or("");
+    let user_prompt = body.user_prompt.as_deref().unwrap_or("");
+
+    if model.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Missing model name." })),
+        )
+            .into_response();
+    }
+    if user_prompt.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Missing prompt text." })),
+        )
+            .into_response();
+    }
+
+    let default_base = if provider == "openai-local" {
+        "http://127.0.0.1:1234"
+    } else {
+        "http://127.0.0.1:11434"
+    };
+    let raw_base = body
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(default_base);
+
+    let (host, port, base_path) = match parse_loopback_base_url(raw_base) {
+        Ok(parts) => parts,
+        Err(msg) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
+    };
+
+    let mut messages = Vec::new();
+    if !system_prompt.trim().is_empty() {
+        messages.push(json!({ "role": "system", "content": system_prompt }));
+    }
+    messages.push(json!({ "role": "user", "content": user_prompt }));
+
+    let payload = json!({
+        "model": model,
+        "messages": messages,
+        "stream": false
+    });
+    let payload_bytes = serde_json::to_vec(&payload).unwrap_or_default();
+    let suffix = if provider == "openai-local" {
+        "/v1/chat/completions"
+    } else {
+        "/api/chat"
+    };
+    let path = format!("{base_path}{suffix}");
+
+    match local_http_request("POST", &host, port, &path, Some(&payload_bytes), 120).await {
+        Ok((status, bytes)) if (200..300).contains(&status) => {
+            let val: serde_json::Value =
+                serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
+            let text = if provider == "openai-local" {
+                val.get("choices")
+                    .and_then(|v| v.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|c| c.get("message"))
+                    .and_then(|m| m.get("content"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+            } else {
+                val.get("message")
+                    .and_then(|m| m.get("content"))
+                    .and_then(|v| v.as_str())
+                    .or_else(|| val.get("response").and_then(|v| v.as_str()))
+                    .unwrap_or("")
+            };
+            (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "text": text.trim() })),
+            )
+                .into_response()
+        }
+        Ok((status, bytes)) => {
+            let val: serde_json::Value =
+                serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
+            let err_msg = val
+                .get("error")
+                .and_then(|v| v.as_str().or_else(|| v.get("message").and_then(|m| m.as_str())))
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("Local AI server returned HTTP {status}."));
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "error": err_msg })),
+            )
+                .into_response()
+        }
+        Err(msg) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "error": msg })),
+        )
+            .into_response(),
+    }
 }
 
 #[cfg(test)]
@@ -2609,5 +2966,24 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn parse_loopback_base_url_blocks_non_local_hosts() {
+        assert_eq!(
+            parse_loopback_base_url("http://127.0.0.1:11434/").unwrap(),
+            ("127.0.0.1".to_string(), 11434, "".to_string())
+        );
+        assert_eq!(
+            parse_loopback_base_url("http://localhost:1234/api").unwrap(),
+            ("localhost".to_string(), 1234, "/api".to_string())
+        );
+        assert_eq!(
+            parse_loopback_base_url("http://[::1]:11434").unwrap(),
+            ("::1".to_string(), 11434, "".to_string())
+        );
+        assert!(parse_loopback_base_url("https://example.com").is_err());
+        assert!(parse_loopback_base_url("http://169.254.169.254").is_err());
+        assert!(parse_loopback_base_url("http://192.168.1.5:11434").is_err());
     }
 }

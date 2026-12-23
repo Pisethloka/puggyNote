@@ -28,6 +28,17 @@ import { markdownToTiptapHtml, tiptapJsonToMarkdown } from "@/lib/markdown-doc";
 import { sanitizeLinkHref } from "@/lib/markdown";
 import { openExternalUrl } from "@/lib/external-links";
 import {
+  PREFS_CHANGED_EVENT,
+  loadDesktopPrefs,
+  type DesktopUserPreferences,
+} from "@/lib/user-preferences";
+import {
+  AI_ACTIONS,
+  AI_ACTION_MAP,
+  runAiStudyAction,
+  type AiActionId,
+} from "@/lib/ai-assistant";
+import {
   AppCodeBlock,
   Callout,
   DocumentImage,
@@ -35,6 +46,7 @@ import {
   InkColor,
   InlineMath,
   MathBlock,
+  SmartTypography,
   WikiLink,
   findReplacePluginKey,
   type InkColorId,
@@ -151,7 +163,24 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
   { id: "flashcard", label: "Flashcard (Q / A)", keywords: "qa study quiz flashcard deck", hint: "Q:" },
   { id: "divider", label: "Horizontal Divider", keywords: "hr rule line separator", hint: "---" },
   { id: "link", label: "Web Link", keywords: "url link href", hint: "https" },
+  { id: "ai-summarize", label: "AI: Summarize Note", keywords: "ai summary bullets tldr", hint: "/ai" },
+  { id: "ai-flashcards", label: "AI: Make Flashcards", keywords: "ai flashcard quiz qa study", hint: "Q/A" },
+  { id: "ai-explain", label: "AI: Explain Topic", keywords: "ai explain simple tutor", hint: "/ai" },
+  { id: "ai-cleanup", label: "AI: Clean Up Note", keywords: "ai fix grammar polish format", hint: "/ai" },
 ];
+
+function looksLikeMarkdown(raw: string): boolean {
+  const text = raw.trim();
+  if (!text) return false;
+  if (/^#{1,3}\s+\S/m.test(text)) return true;
+  if (/^```/m.test(text)) return true;
+  if (/^\$\$/m.test(text)) return true;
+  if (/^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*(?::?-{3,}:?\s*)?\|?\s*$/m.test(text)) return true;
+  if (/(?:^|\n)\s*(?:[-*]|\d+\.)\s+\S/.test(text)) return true;
+  if (/^>\s+\S/m.test(text)) return true;
+  if (/\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^)\s]+\)/.test(text)) return true;
+  return false;
+}
 
 function getActiveBlockStyle(
   editor: Editor | null
@@ -215,8 +244,40 @@ export const RichDocumentEditor = forwardRef<
     useState<SelectionBubbleState | null>(null);
   const [bubbleColorOpen, setBubbleColorOpen] = useState(false);
   const [bubbleLinkOpen, setBubbleLinkOpen] = useState(false);
+  const [bubbleAiOpen, setBubbleAiOpen] = useState(false);
   const [bubbleLinkInput, setBubbleLinkInput] = useState("");
   const [, setSelectionRevision] = useState(0);
+  const [editorPrefs, setEditorPrefs] = useState<DesktopUserPreferences>(() =>
+    loadDesktopPrefs()
+  );
+  const [aiPanel, setAiPanel] = useState<{
+    action: AiActionId;
+    loading: boolean;
+    error: string | null;
+    result: string;
+    selectionRange: { from: number; to: number } | null;
+  } | null>(null);
+  const aiAbortRef = useRef<AbortController | null>(null);
+  const smartTypographyRef = useRef(editorPrefs.smartTypography);
+  const smartMarkdownPasteRef = useRef(editorPrefs.smartMarkdownPaste);
+  const editorPrefsRef = useRef(editorPrefs);
+
+  useEffect(() => {
+    smartTypographyRef.current = editorPrefs.smartTypography;
+    smartMarkdownPasteRef.current = editorPrefs.smartMarkdownPaste;
+    editorPrefsRef.current = editorPrefs;
+  }, [editorPrefs]);
+
+  useEffect(() => {
+    const onPrefs = () => setEditorPrefs(loadDesktopPrefs());
+    window.addEventListener(PREFS_CHANGED_EVENT, onPrefs);
+    window.addEventListener("storage", onPrefs);
+    return () => {
+      window.removeEventListener(PREFS_CHANGED_EVENT, onPrefs);
+      window.removeEventListener("storage", onPrefs);
+      aiAbortRef.current?.abort();
+    };
+  }, []);
 
   const pendingSyncTimerRef = useRef<number | null>(null);
   const lastEmittedMarkdownRef = useRef(initialMarkdown);
@@ -289,15 +350,18 @@ export const RichDocumentEditor = forwardRef<
 
   const slashCandidates = useMemo(() => {
     if (!slashTrigger) return [];
+    const available = editorPrefs.aiEnabled
+      ? SLASH_COMMANDS
+      : SLASH_COMMANDS.filter((cmd) => !cmd.id.startsWith("ai-"));
     const q = slashTrigger.query.trim().toLowerCase();
-    if (!q) return SLASH_COMMANDS;
-    return SLASH_COMMANDS.filter(
+    if (!q) return available;
+    return available.filter(
       (cmd) =>
         cmd.label.toLowerCase().includes(q) ||
         cmd.keywords.toLowerCase().includes(q) ||
         cmd.id.toLowerCase().includes(q)
     );
-  }, [slashTrigger]);
+  }, [editorPrefs.aiEnabled, slashTrigger]);
 
   const wikiTriggerRef = useRef<WikiTriggerState | null>(null);
   const wikiCandidatesRef = useRef<NoteItem[]>([]);
@@ -333,6 +397,61 @@ export const RichDocumentEditor = forwardRef<
     return md;
   }, []);
 
+  const triggerAiStudy = useCallback(
+    async (action: AiActionId, useSelection: boolean) => {
+      const instance = editorRef.current;
+      if (!instance || instance.isDestroyed) return;
+      const { from, to, empty } = instance.state.selection;
+      const selectionRange = useSelection && !empty ? { from, to } : null;
+      const sourceText = selectionRange
+        ? instance.state.doc.textBetween(from, to, "\n\n").trim()
+        : tiptapJsonToMarkdown(instance.getJSON()).trim();
+
+      setBubbleAiOpen(false);
+      aiAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      aiAbortRef.current = ctrl;
+
+      setAiPanel({
+        action,
+        loading: true,
+        error: null,
+        result: "",
+        selectionRange,
+      });
+
+      try {
+        const result = await runAiStudyAction({
+          action,
+          text: sourceText,
+          prefs: editorPrefsRef.current,
+          signal: ctrl.signal,
+        });
+        if (ctrl.signal.aborted) return;
+        setAiPanel({
+          action,
+          loading: false,
+          error: null,
+          result,
+          selectionRange,
+        });
+      } catch (err) {
+        if (ctrl.signal.aborted) return;
+        setAiPanel({
+          action,
+          loading: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : "Could not run AI assistant. Check Settings > AI Study.",
+          result: "",
+          selectionRange,
+        });
+      }
+    },
+    []
+  );
+
   const executeSlashCommand = useCallback(
     (commandId: string, deleteRange?: { from: number; to: number }) => {
       const instance = editorRef.current;
@@ -343,6 +462,15 @@ export const RichDocumentEditor = forwardRef<
       }
       setSlashTrigger(null);
       setInsertMenuOpen(false);
+
+      if (commandId.startsWith("ai-")) {
+        if (deleteRange) {
+          chain.run();
+        }
+        const aiAction = commandId.slice(3) as AiActionId;
+        void triggerAiStudy(aiAction, false);
+        return;
+      }
 
       switch (commandId) {
         case "h1":
@@ -417,7 +545,7 @@ export const RichDocumentEditor = forwardRef<
           break;
       }
     },
-    []
+    [triggerAiStudy]
   );
 
   const detectWikiAtSelection = useCallback(
@@ -584,6 +712,9 @@ export const RichDocumentEditor = forwardRef<
       Placeholder.configure({
         placeholder: "Type '/' for commands, '[[' to link notes, or drop files...",
       }),
+      SmartTypography.configure({
+        enabled: () => smartTypographyRef.current,
+      }),
       FindReplaceExtension,
     ],
     editorProps: {
@@ -591,13 +722,40 @@ export const RichDocumentEditor = forwardRef<
         class: "tiptap-doc focus:outline-none min-h-[420px]",
         "aria-label": "Note document editor",
       },
-      handlePaste: (_view, event) => {
+      handlePaste: (view, event) => {
         const files = event.clipboardData?.files;
         if (files && files.length > 0) {
           event.preventDefault();
           onUploadFilesRef.current(files);
           return true;
         }
+        const plain = event.clipboardData?.getData("text/plain") ?? "";
+        const html = event.clipboardData?.getData("text/html") ?? "";
+
+        // Smart Link Paste: pasting a URL over selected text turns it into a link
+        if (!view.state.selection.empty && /^https?:\/\/\S+$/i.test(plain.trim())) {
+          const safeUrl = sanitizeLinkHref(plain.trim());
+          if (safeUrl) {
+            event.preventDefault();
+            editorRef.current?.chain().focus().setLink({ href: safeUrl }).run();
+            return true;
+          }
+        }
+
+        // Smart Markdown Paste: convert plain-text Markdown into structured editor blocks
+        const inCodeBlock = view.state.selection.$from.parent.type.name === "codeBlock";
+        if (
+          smartMarkdownPasteRef.current &&
+          !inCodeBlock &&
+          !html.trim() &&
+          looksLikeMarkdown(plain)
+        ) {
+          event.preventDefault();
+          const converted = markdownToTiptapHtml(plain);
+          editorRef.current?.chain().focus().insertContent(converted).run();
+          return true;
+        }
+
         return false;
       },
       handleDrop: (_view, event, _slice, moved) => {
@@ -681,6 +839,21 @@ export const RichDocumentEditor = forwardRef<
         } else if (activeSlash && event.key === "Escape") {
           event.preventDefault();
           setSlashTrigger(null);
+          return true;
+        }
+
+        // Keep Tab / Shift+Tab inside lists so focus does not jump out of the editor
+        if (
+          event.key === "Tab" &&
+          (editor?.isActive("listItem") || editor?.isActive("taskItem"))
+        ) {
+          event.preventDefault();
+          const itemType = editor.isActive("taskItem") ? "taskItem" : "listItem";
+          if (event.shiftKey) {
+            editor.chain().focus().liftListItem(itemType).run();
+          } else {
+            editor.chain().focus().sinkListItem(itemType).run();
+          }
           return true;
         }
 
@@ -2053,6 +2226,26 @@ export const RichDocumentEditor = forwardRef<
             </div>
           )}
 
+          {bubbleAiOpen && editorPrefs.aiEnabled && (
+            <div
+              className="flex flex-wrap items-center gap-1 border-b pb-1"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              {AI_ACTIONS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => void triggerAiStudy(item.id, true)}
+                  className="ui-press min-h-[28px] rounded px-2 text-[11.5px] font-semibold hover:bg-[var(--surface-hover)]"
+                  style={{ color: "var(--accent)" }}
+                >
+                  {item.shortLabel}
+                </button>
+              ))}
+            </div>
+          )}
+
           {bubbleLinkOpen && (
             <form
               onSubmit={handleConfirmBubbleLink}
@@ -2274,7 +2467,136 @@ export const RichDocumentEditor = forwardRef<
             >
               <LinkGlyph size={13} />
             </button>
+
+            {editorPrefs.aiEnabled && (
+              <button
+                type="button"
+                aria-label="AI study actions"
+                title="AI study actions"
+                aria-expanded={bubbleAiOpen}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setBubbleAiOpen((v) => !v);
+                  setBubbleColorOpen(false);
+                  setBubbleLinkOpen(false);
+                }}
+                className="ui-press min-h-[30px] rounded px-2 text-[11.5px] font-bold hover:bg-[var(--surface-hover)]"
+                style={{
+                  backgroundColor: bubbleAiOpen
+                    ? "var(--surface-selected)"
+                    : "transparent",
+                  color: bubbleAiOpen ? "var(--accent)" : "var(--text-primary)",
+                }}
+              >
+                AI
+              </button>
+            )}
           </div>
+        </div>
+      )}
+
+      {aiPanel && (
+        <div
+          role="region"
+          aria-label="AI study assistant output"
+          className="surface-pop mt-2 rounded-lg border p-3"
+          style={{
+            backgroundColor: "var(--bg-elevated)",
+            borderColor: aiPanel.error ? "var(--danger)" : "var(--accent)",
+          }}
+        >
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="text-[12px] font-bold uppercase tracking-[0.05em] text-[var(--text-primary)]">
+              AI: {AI_ACTION_MAP[aiPanel.action].label}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                aiAbortRef.current?.abort();
+                setAiPanel(null);
+              }}
+              className="rounded px-2 py-0.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+            >
+              Dismiss
+            </button>
+          </div>
+
+          {aiPanel.loading ? (
+            <p className="py-2 text-[13px] text-[var(--text-secondary)]">
+              Thinking with {editorPrefs.aiModel || editorPrefs.aiProvider}...
+            </p>
+          ) : aiPanel.error ? (
+            <p className="py-1 text-[13px]" style={{ color: "var(--danger)" }}>
+              {aiPanel.error}
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              <pre
+                className="max-h-56 overflow-y-auto rounded border p-2.5 font-mono text-[12px] whitespace-pre-wrap text-[var(--text-primary)]"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  backgroundColor: "var(--bg-canvas)",
+                }}
+              >
+                {aiPanel.result}
+              </pre>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const html = markdownToTiptapHtml(aiPanel.result);
+                    const instance = editorRef.current;
+                    if (!instance || instance.isDestroyed) return;
+                    const endPos = instance.state.doc.content.size;
+                    instance
+                      .chain()
+                      .focus()
+                      .insertContentAt(endPos, html)
+                      .run();
+                    setAiPanel(null);
+                  }}
+                  className="ui-press min-h-[32px] rounded px-3 text-[12px] font-semibold"
+                  style={{
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                  }}
+                >
+                  Insert Below
+                </button>
+                {aiPanel.selectionRange && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const html = markdownToTiptapHtml(aiPanel.result);
+                      const instance = editorRef.current;
+                      if (!instance || instance.isDestroyed || !aiPanel.selectionRange) return;
+                      instance
+                        .chain()
+                        .focus()
+                        .deleteRange(aiPanel.selectionRange)
+                        .insertContentAt(aiPanel.selectionRange.from, html)
+                        .run();
+                      setAiPanel(null);
+                    }}
+                    className="ui-press min-h-[32px] rounded border px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                    style={{ borderColor: "var(--border-control)" }}
+                  >
+                    Replace Selection
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(aiPanel.result);
+                  }}
+                  className="ui-press min-h-[32px] rounded border px-3 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  Copy
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

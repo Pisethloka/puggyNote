@@ -1370,9 +1370,41 @@
   padding-left: 1.45em;
 }
 
+.tiptap-doc ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) {
+  list-style-type: circle;
+}
+
+.tiptap-doc ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) {
+  list-style-type: square;
+}
+
+.tiptap-doc ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) {
+  list-style-type: disc;
+}
+
+.tiptap-doc ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) {
+  list-style-type: circle;
+}
+
+.tiptap-doc ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) {
+  list-style-type: square;
+}
+
 .tiptap-doc ol {
   list-style-type: decimal;
   padding-left: 1.55em;
+}
+
+.tiptap-doc ol ol {
+  list-style-type: lower-alpha;
+}
+
+.tiptap-doc ol ol ol {
+  list-style-type: lower-roman;
+}
+
+.tiptap-doc ol ol ol ol {
+  list-style-type: decimal;
 }
 
 .tiptap-doc li {

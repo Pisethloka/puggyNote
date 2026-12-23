@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { Extension, Mark, Node, findChildren, mergeAttributes } from "@tiptap/core";
+import { Extension, InputRule, Mark, Node, findChildren, mergeAttributes } from "@tiptap/core";
 import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
 import Image, { type ImageOptions } from "@tiptap/extension-image";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
@@ -1257,5 +1257,42 @@ export const FindReplaceExtension = Extension.create<{
         },
       }),
     ];
+  },
+});
+
+const SMART_SYMBOL_RULES: Array<{ find: RegExp; symbol: string }> = [
+  { find: /->\s$/, symbol: "→ " },
+  { find: /<-\s$/, symbol: "← " },
+  { find: /=>\s$/, symbol: "⇒ " },
+  { find: /!=\s$/, symbol: "≠ " },
+  { find: /<=\s$/, symbol: "≤ " },
+  { find: />=\s$/, symbol: "≥ " },
+];
+
+export const SmartTypography = Extension.create<{ enabled: () => boolean }>({
+  name: "smartTypography",
+
+  addOptions() {
+    return {
+      enabled: () => true,
+    };
+  },
+
+  addInputRules() {
+    const isEnabled = this.options.enabled;
+    return SMART_SYMBOL_RULES.map(
+      ({ find, symbol }) =>
+        new InputRule({
+          find,
+          handler: ({ state, range }) => {
+            if (!isEnabled()) return null;
+            const { $from } = state.selection;
+            if ($from.parent.type.name === "codeBlock") return null;
+            const codeMark = state.schema.marks.code;
+            if (codeMark && codeMark.isInSet($from.marks())) return null;
+            state.tr.insertText(symbol, range.from, range.to);
+          },
+        })
+    );
   },
 });

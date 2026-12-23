@@ -3257,6 +3257,8 @@ export function NotesWorkspace() {
                   );
                   announce(`Restored version of ${restored.title}`);
                 }}
+                calendarTasks={calendarTasks}
+                onCreateCalendarTask={handleCreateCalendarTask}
                 sidebarToggle={sidebarToggleControl}
                 theme={theme}
                 onChangeTheme={applyTheme}

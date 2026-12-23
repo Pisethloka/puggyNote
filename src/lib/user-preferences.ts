@@ -16,6 +16,8 @@ const PAPER_STORAGE_KEY = "personal-notes-editor-paper";
 const ZOOM_STORAGE_KEY = "personal-notes-editor-zoom";
 const SORT_STORAGE_KEY = "notes-sort";
 
+export type AiProviderId = "ollama" | "openai-local" | "gemini";
+
 export interface DesktopUserPreferences {
   // Quick Access visibility toggles
   showFocusTimer: boolean;
@@ -24,6 +26,17 @@ export interface DesktopUserPreferences {
   showFlashcardsBtn: boolean;
   showSplitNoteBtn: boolean;
   showWordCountBar: boolean;
+
+  // Smart Writing & Paste
+  smartTypography: boolean;
+  smartMarkdownPaste: boolean;
+
+  // Local / Optional AI Study Assistant
+  aiEnabled: boolean;
+  aiProvider: AiProviderId;
+  aiBaseUrl: string;
+  aiModel: string;
+  aiGeminiKey: string;
 
   // Writing & Workspace defaults
   editorFont: EditorFontFamily;
@@ -40,12 +53,23 @@ export const DEFAULT_DESKTOP_PREFS: DesktopUserPreferences = {
   showFlashcardsBtn: true,
   showSplitNoteBtn: true,
   showWordCountBar: true,
+  smartTypography: true,
+  smartMarkdownPaste: true,
+  aiEnabled: true,
+  aiProvider: "ollama",
+  aiBaseUrl: "http://127.0.0.1:11434",
+  aiModel: "",
+  aiGeminiKey: "",
   editorFont: "sans",
   editorWidth: "normal",
   editorPaper: "plain",
   editorZoom: 100,
   sortMode: "name",
 };
+
+function isValidAiProvider(val: unknown): val is AiProviderId {
+  return val === "ollama" || val === "openai-local" || val === "gemini";
+}
 
 function isValidFont(val: unknown): val is EditorFontFamily {
   return val === "sans" || val === "serif" || val === "mono";
@@ -128,6 +152,33 @@ export function loadDesktopPrefs(): DesktopUserPreferences {
         typeof parsed.showWordCountBar === "boolean"
           ? parsed.showWordCountBar
           : DEFAULT_DESKTOP_PREFS.showWordCountBar,
+      smartTypography:
+        typeof parsed.smartTypography === "boolean"
+          ? parsed.smartTypography
+          : DEFAULT_DESKTOP_PREFS.smartTypography,
+      smartMarkdownPaste:
+        typeof parsed.smartMarkdownPaste === "boolean"
+          ? parsed.smartMarkdownPaste
+          : DEFAULT_DESKTOP_PREFS.smartMarkdownPaste,
+      aiEnabled:
+        typeof parsed.aiEnabled === "boolean"
+          ? parsed.aiEnabled
+          : DEFAULT_DESKTOP_PREFS.aiEnabled,
+      aiProvider: isValidAiProvider(parsed.aiProvider)
+        ? parsed.aiProvider
+        : DEFAULT_DESKTOP_PREFS.aiProvider,
+      aiBaseUrl:
+        typeof parsed.aiBaseUrl === "string" && parsed.aiBaseUrl.trim()
+          ? parsed.aiBaseUrl.trim()
+          : DEFAULT_DESKTOP_PREFS.aiBaseUrl,
+      aiModel:
+        typeof parsed.aiModel === "string"
+          ? parsed.aiModel.trim()
+          : DEFAULT_DESKTOP_PREFS.aiModel,
+      aiGeminiKey:
+        typeof parsed.aiGeminiKey === "string"
+          ? parsed.aiGeminiKey.trim()
+          : DEFAULT_DESKTOP_PREFS.aiGeminiKey,
       editorFont:
         legacy.editorFont ??
         (isValidFont(parsed.editorFont)

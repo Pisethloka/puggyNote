@@ -18,6 +18,9 @@ import type {
 } from "react";
 import type {
   AttachmentItem,
+  CalendarTaskCategory,
+  CalendarTaskItem,
+  CalendarTaskRecurrence,
   EditorFontFamily,
   EditorPaperStyle,
   EditorWidthMode,
@@ -26,6 +29,7 @@ import type {
   NoteRevisionItem,
   ThemeId,
 } from "@/types/notes";
+import { extractDatedChecklistTasks } from "@/lib/inline-tasks";
 import {
   ATTACHMENT_ACCEPT_ATTR,
   MAX_ATTACHMENT_BYTES,
@@ -135,6 +139,14 @@ interface NoteEditorProps {
   onChangeTheme?: (theme: ThemeId) => void;
   onOpenShortcuts?: () => void;
   onFlashcardDeckComplete?: (cardCount: number) => void;
+  calendarTasks?: CalendarTaskItem[];
+  onCreateCalendarTask?: (input: {
+    title: string;
+    dueDate: string;
+    category: CalendarTaskCategory;
+    noteId?: string | null;
+    recurrence?: CalendarTaskRecurrence;
+  }) => Promise<void>;
 }
 
 type SaveState = "saved" | "saving" | "unsaved" | "error";
@@ -348,6 +360,8 @@ function NoteEditorInner({
   onChangeTheme,
   onOpenShortcuts,
   onFlashcardDeckComplete,
+  calendarTasks = [],
+  onCreateCalendarTask,
 }: NoteEditorProps) {
   const [title, setTitle] = useState(note.title);
   const [content, setContent] = useState(note.content);
@@ -1496,6 +1510,11 @@ function NoteEditorInner({
   }, [katexVersion, splitNote, splitNoteIsLocked]);
 
   const flashcards = useMemo(() => extractFlashcards(content), [content]);
+  const datedChecklistTasks = useMemo(
+    () => extractDatedChecklistTasks(content),
+    [content]
+  );
+  const [addingInlineTaskKey, setAddingInlineTaskKey] = useState<string | null>(null);
 
   const handleInsertSampleFlashcard = useCallback(() => {
     const sampleBlock =
@@ -3083,6 +3102,76 @@ function NoteEditorInner({
         </div>
           );
         })()}
+
+        {/* Detected inline dated checklist tasks (@today, @tomorrow, @dec 25, @YYYY-MM-DD) */}
+        {onCreateCalendarTask && datedChecklistTasks.length > 0 && (
+          <div
+            role="region"
+            aria-label="Detected dated checklist tasks"
+            className="mt-2.5 flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-[12px]"
+            style={{
+              borderColor: "var(--border-subtle)",
+              backgroundColor: "var(--bg-chrome)",
+            }}
+          >
+            <span className="font-semibold text-[var(--text-secondary)]">
+              Calendar dates:
+            </span>
+            {datedChecklistTasks.map((cand) => {
+              const key = `${cand.title.toLowerCase()}|${cand.dueDate}`;
+              const alreadyAdded = calendarTasks.some(
+                (t) =>
+                  t.dueDate === cand.dueDate &&
+                  t.title.trim().toLowerCase() === cand.title.toLowerCase()
+              );
+              const busy = addingInlineTaskKey === key;
+              return (
+                <div
+                  key={key}
+                  className="inline-flex items-center gap-1.5 rounded border px-2 py-1"
+                  style={{
+                    borderColor: alreadyAdded ? "var(--border-subtle)" : "var(--accent)",
+                    backgroundColor: "var(--bg-canvas)",
+                  }}
+                >
+                  <span className="max-w-[200px] truncate font-medium text-[var(--text-primary)]">
+                    {cand.title}
+                  </span>
+                  <span className="font-mono text-[11px] text-[var(--text-secondary)]">
+                    {cand.dateLabel}
+                  </span>
+                  {alreadyAdded ? (
+                    <span className="rounded px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--text-secondary)]">
+                      Added
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setAddingInlineTaskKey(key);
+                        void onCreateCalendarTask({
+                          title: cand.title,
+                          dueDate: cand.dueDate,
+                          category: "important",
+                          noteId: note.id,
+                          recurrence: "none",
+                        }).finally(() => setAddingInlineTaskKey(null));
+                      }}
+                      className="ui-press cursor-pointer rounded px-2 py-0.5 text-[11px] font-semibold disabled:opacity-60"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
+                    >
+                      {busy ? "Adding..." : "Add to Calendar"}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* Status & Zoom footer bar */}
         {desktopPrefs.showWordCountBar && (

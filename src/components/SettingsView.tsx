@@ -15,8 +15,15 @@ import {
   loadDesktopPrefs,
   resetDesktopPrefs,
   saveDesktopPrefs,
+  type AiProviderId,
   type DesktopUserPreferences,
 } from "@/lib/user-preferences";
+import {
+  GEMINI_FREE_MODELS,
+  defaultBaseUrlForProvider,
+  fetchInstalledAiModels,
+  runRawAiPrompt,
+} from "@/lib/ai-assistant";
 import { spawnClickRipple } from "@/lib/motion";
 import {
   ArrowLeftGlyph,
@@ -27,7 +34,7 @@ import {
   SyncGlyph,
 } from "@/components/icons/UiGlyphs";
 
-type SettingsTabId = "quick" | "writing" | "look" | "timer";
+type SettingsTabId = "quick" | "writing" | "ai" | "look" | "timer";
 
 interface SettingsViewProps {
   notesCount: number;
@@ -58,6 +65,7 @@ interface SettingsViewProps {
 const TABS: Array<{ id: SettingsTabId; label: string }> = [
   { id: "quick", label: "Quick Access" },
   { id: "writing", label: "Writing & Page" },
+  { id: "ai", label: "AI Study" },
   { id: "look", label: "Look & Feel" },
   { id: "timer", label: "Timer & Backup" },
 ];
@@ -226,7 +234,73 @@ export function SettingsView({
   const [prefs, setPrefs] = useState<DesktopUserPreferences>(() => loadDesktopPrefs());
   const [savedNotice, setSavedNotice] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
+  const [aiModels, setAiModels] = useState<string[]>([]);
+  const [aiModelsLoading, setAiModelsLoading] = useState(false);
+  const [aiTestBusy, setAiTestBusy] = useState(false);
+  const [aiStatusMsg, setAiStatusMsg] = useState<{
+    kind: "ok" | "error";
+    text: string;
+  } | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
+
+  const handleDetectAiModels = async () => {
+    setAiModelsLoading(true);
+    setAiStatusMsg(null);
+    try {
+      const list = await fetchInstalledAiModels(prefs);
+      setAiModels(list);
+      if (list.length === 0) {
+        setAiStatusMsg({
+          kind: "error",
+          text: "Server responded, but no models were found. Pull or load a model first.",
+        });
+      } else {
+        if (!prefs.aiModel || !list.includes(prefs.aiModel)) {
+          updatePrefs({ aiModel: list[0] });
+        }
+        setAiStatusMsg({
+          kind: "ok",
+          text: `Found ${list.length} installed model${list.length === 1 ? "" : "s"}.`,
+        });
+      }
+    } catch (err) {
+      setAiStatusMsg({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Could not reach your local AI server. Start Ollama or LM Studio and click Detect Models.",
+      });
+    } finally {
+      setAiModelsLoading(false);
+    }
+  };
+
+  const handleTestAiConnection = async () => {
+    setAiTestBusy(true);
+    setAiStatusMsg(null);
+    try {
+      const reply = await runRawAiPrompt({
+        prefs,
+        systemPrompt: "Reply with exactly: OK",
+        userPrompt: "Connection check. Reply OK.",
+      });
+      setAiStatusMsg({
+        kind: "ok",
+        text: `Connected (${prefs.aiModel || GEMINI_FREE_MODELS[0]}): ${reply.slice(0, 60)}`,
+      });
+    } catch (err) {
+      setAiStatusMsg({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Connection test failed. Check your server URL and model name.",
+      });
+    } finally {
+      setAiTestBusy(false);
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -698,6 +772,310 @@ export function SettingsView({
                   </div>
                 </div>
               </div>
+            </div>
+
+            <div
+              className="space-y-3 border-t pt-5"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <h3 className="text-[16px] font-bold text-[var(--text-primary)]">
+                Smart Writing
+              </h3>
+              <p className="text-[13px] text-[var(--text-secondary)]">
+                Offline helpers that speed up typing and pasting without leaving the keyboard.
+              </p>
+              <div className="space-y-2.5 pt-1">
+                <ToggleRow
+                  label="Smart Typing Symbols"
+                  description="Convert ->, <-, =>, !=, <=, and >= into clean arrows and math symbols as you type."
+                  checked={prefs.smartTypography}
+                  onToggle={() => updatePrefs({ smartTypography: !prefs.smartTypography })}
+                />
+                <ToggleRow
+                  label="Smart Markdown Paste"
+                  description="Automatically convert pasted Markdown headings, nested lists, tables, and code blocks into formatted note blocks."
+                  checked={prefs.smartMarkdownPaste}
+                  onToggle={() => updatePrefs({ smartMarkdownPaste: !prefs.smartMarkdownPaste })}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === "ai" && (
+          <div className="space-y-6">
+            <div>
+              <h3 className="text-[16px] font-bold text-[var(--text-primary)]">
+                AI Study Assistant
+              </h3>
+              <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
+                Use models already installed on your laptop via Ollama or LM Studio, or optionally add a free Gemini API key.
+              </p>
+            </div>
+
+            <ToggleRow
+              label="Enable AI Study Assistant"
+              description="Shows /ai slash commands and an AI button in the bottom selection bar when highlighting text."
+              checked={prefs.aiEnabled}
+              onToggle={() => updatePrefs({ aiEnabled: !prefs.aiEnabled })}
+            />
+
+            <div
+              className="space-y-4 rounded-lg border p-4"
+              style={{
+                borderColor: "var(--border-subtle)",
+                backgroundColor: "var(--bg-canvas)",
+              }}
+            >
+              <div>
+                <p className="mb-2 text-[12.5px] font-semibold text-[var(--text-secondary)]">
+                  Provider
+                </p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {(
+                    [
+                      { id: "ollama", label: "Local Ollama", desc: "100% offline on port 11434" },
+                      { id: "openai-local", label: "LM Studio / Local API", desc: "OpenAI-compatible on port 1234" },
+                      { id: "gemini", label: "Gemini API", desc: "Optional free cloud key" },
+                    ] as Array<{ id: AiProviderId; label: string; desc: string }>
+                  ).map((opt) => {
+                    const active = prefs.aiProvider === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setAiStatusMsg(null);
+                          setAiModels(opt.id === "gemini" ? GEMINI_FREE_MODELS : []);
+                          updatePrefs({
+                            aiProvider: opt.id,
+                            aiBaseUrl:
+                              opt.id === "gemini"
+                                ? prefs.aiBaseUrl
+                                : defaultBaseUrlForProvider(opt.id),
+                            aiModel:
+                              opt.id === "gemini"
+                                ? GEMINI_FREE_MODELS[0]
+                                : prefs.aiProvider === "gemini"
+                                  ? ""
+                                  : prefs.aiModel,
+                          });
+                        }}
+                        className="ui-press cursor-pointer rounded-lg border px-3 py-3 text-left transition-colors hover:bg-[var(--surface-hover)]"
+                        style={{
+                          borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                          backgroundColor: active
+                            ? "var(--surface-selected)"
+                            : "var(--bg-elevated)",
+                        }}
+                      >
+                        <p
+                          className="text-[13.5px] font-semibold"
+                          style={{ color: active ? "var(--accent)" : "var(--text-primary)" }}
+                        >
+                          {opt.label}
+                        </p>
+                        <p className="mt-0.5 text-[11.5px] text-[var(--text-secondary)]">
+                          {opt.desc}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {prefs.aiProvider !== "gemini" ? (
+                <div className="space-y-3">
+                  <div>
+                    <label
+                      htmlFor="ai-base-url-input"
+                      className="mb-1 block text-[12.5px] font-semibold text-[var(--text-secondary)]"
+                    >
+                      Local Server URL
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        id="ai-base-url-input"
+                        type="url"
+                        value={prefs.aiBaseUrl}
+                        onChange={(e) => updatePrefs({ aiBaseUrl: e.target.value })}
+                        placeholder={defaultBaseUrlForProvider(prefs.aiProvider)}
+                        className="min-h-[40px] min-w-[220px] flex-1 rounded-lg border px-3 text-[13px] text-[var(--text-primary)]"
+                        style={{
+                          borderColor: "var(--border-control)",
+                          backgroundColor: "var(--bg-elevated)",
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={aiModelsLoading}
+                        onClick={() => void handleDetectAiModels()}
+                        className="ui-press min-h-[40px] cursor-pointer rounded-lg border px-4 text-[13px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-60"
+                        style={{
+                          borderColor: "var(--accent)",
+                          backgroundColor: "var(--surface-selected)",
+                          color: "var(--accent)",
+                        }}
+                      >
+                        {aiModelsLoading ? "Checking..." : "Detect Models"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {aiModels.length > 0 && (
+                    <div>
+                      <p className="mb-1.5 text-[12px] font-semibold text-[var(--text-secondary)]">
+                        Installed Models
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {aiModels.map((modelName) => {
+                          const selected = prefs.aiModel === modelName;
+                          return (
+                            <button
+                              key={modelName}
+                              type="button"
+                              aria-pressed={selected}
+                              onClick={() => updatePrefs({ aiModel: modelName })}
+                              className="ui-press cursor-pointer rounded-md border px-2.5 py-1.5 font-mono text-[12px] font-medium transition-colors hover:bg-[var(--surface-hover)]"
+                              style={{
+                                borderColor: selected
+                                  ? "var(--accent)"
+                                  : "var(--border-subtle)",
+                                backgroundColor: selected
+                                  ? "var(--surface-selected)"
+                                  : "var(--bg-elevated)",
+                                color: selected
+                                  ? "var(--accent)"
+                                  : "var(--text-primary)",
+                              }}
+                            >
+                              {modelName}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <label
+                      htmlFor="ai-model-name-input"
+                      className="mb-1 block text-[12.5px] font-semibold text-[var(--text-secondary)]"
+                    >
+                      Active Model Name
+                    </label>
+                    <input
+                      id="ai-model-name-input"
+                      type="text"
+                      value={prefs.aiModel}
+                      onChange={(e) => updatePrefs({ aiModel: e.target.value })}
+                      placeholder={
+                        prefs.aiProvider === "openai-local"
+                          ? "e.g. llama-3.2-3b-instruct"
+                          : "e.g. llama3.2, qwen2.5, mistral"
+                      }
+                      className="min-h-[40px] w-full rounded-lg border px-3 font-mono text-[13px] text-[var(--text-primary)]"
+                      style={{
+                        borderColor: "var(--border-control)",
+                        backgroundColor: "var(--bg-elevated)",
+                      }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div>
+                    <label
+                      htmlFor="ai-gemini-key-input"
+                      className="mb-1 block text-[12.5px] font-semibold text-[var(--text-secondary)]"
+                    >
+                      Gemini API Key
+                    </label>
+                    <input
+                      id="ai-gemini-key-input"
+                      type="password"
+                      value={prefs.aiGeminiKey}
+                      onChange={(e) => updatePrefs({ aiGeminiKey: e.target.value })}
+                      placeholder="Stored only on this device"
+                      className="min-h-[40px] w-full rounded-lg border px-3 text-[13px] text-[var(--text-primary)]"
+                      style={{
+                        borderColor: "var(--border-control)",
+                        backgroundColor: "var(--bg-elevated)",
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <p className="mb-1.5 text-[12px] font-semibold text-[var(--text-secondary)]">
+                      Model
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {GEMINI_FREE_MODELS.map((m) => {
+                        const selected = (prefs.aiModel || GEMINI_FREE_MODELS[0]) === m;
+                        return (
+                          <button
+                            key={m}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => updatePrefs({ aiModel: m })}
+                            className="ui-press cursor-pointer rounded-md border px-3 py-1.5 font-mono text-[12px] font-medium"
+                            style={{
+                              borderColor: selected
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
+                              backgroundColor: selected
+                                ? "var(--surface-selected)"
+                                : "var(--bg-elevated)",
+                              color: selected
+                                ? "var(--accent)"
+                                : "var(--text-primary)",
+                            }}
+                          >
+                            {m}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <button
+                  type="button"
+                  disabled={aiTestBusy}
+                  onClick={() => void handleTestAiConnection()}
+                  className="ui-press min-h-[40px] cursor-pointer rounded-lg px-4 text-[13px] font-semibold disabled:opacity-60"
+                  style={{
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                  }}
+                >
+                  {aiTestBusy ? "Testing..." : "Test Connection"}
+                </button>
+                <span className="text-[12px] text-[var(--text-secondary)]">
+                  Local servers are restricted to 127.0.0.1, localhost, or [::1].
+                </span>
+              </div>
+
+              {aiStatusMsg && (
+                <div
+                  role="status"
+                  className="rounded-md border px-3 py-2 text-[12.5px] font-medium"
+                  style={{
+                    borderColor:
+                      aiStatusMsg.kind === "ok" ? "var(--accent)" : "var(--danger)",
+                    color:
+                      aiStatusMsg.kind === "ok" ? "var(--text-primary)" : "var(--danger)",
+                    backgroundColor:
+                      aiStatusMsg.kind === "ok"
+                        ? "var(--surface-selected)"
+                        : "var(--danger-hover-bg)",
+                  }}
+                >
+                  {aiStatusMsg.text}
+                </div>
+              )}
             </div>
           </div>
         )}
