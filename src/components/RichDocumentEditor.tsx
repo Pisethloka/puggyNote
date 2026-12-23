@@ -146,6 +146,10 @@ interface SlashCommandOption {
 }
 
 const SLASH_COMMANDS: SlashCommandOption[] = [
+  { id: "ai-summarize", label: "AI: Summarize Note", keywords: "ai summary bullets tldr", hint: "/ai" },
+  { id: "ai-flashcards", label: "AI: Make Flashcards", keywords: "ai flashcard quiz qa study", hint: "Q/A" },
+  { id: "ai-explain", label: "AI: Explain Topic", keywords: "ai explain simple tutor", hint: "/ai" },
+  { id: "ai-cleanup", label: "AI: Clean Up Note", keywords: "ai fix grammar polish format", hint: "/ai" },
   { id: "h1", label: "Heading 1", keywords: "h1 title large", hint: "#" },
   { id: "h2", label: "Heading 2", keywords: "h2 section subtitle", hint: "##" },
   { id: "h3", label: "Heading 3", keywords: "h3 subheading", hint: "###" },
@@ -163,10 +167,6 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
   { id: "flashcard", label: "Flashcard (Q / A)", keywords: "qa study quiz flashcard deck", hint: "Q:" },
   { id: "divider", label: "Horizontal Divider", keywords: "hr rule line separator", hint: "---" },
   { id: "link", label: "Web Link", keywords: "url link href", hint: "https" },
-  { id: "ai-summarize", label: "AI: Summarize Note", keywords: "ai summary bullets tldr", hint: "/ai" },
-  { id: "ai-flashcards", label: "AI: Make Flashcards", keywords: "ai flashcard quiz qa study", hint: "Q/A" },
-  { id: "ai-explain", label: "AI: Explain Topic", keywords: "ai explain simple tutor", hint: "/ai" },
-  { id: "ai-cleanup", label: "AI: Clean Up Note", keywords: "ai fix grammar polish format", hint: "/ai" },
 ];
 
 function looksLikeMarkdown(raw: string): boolean {
@@ -232,6 +232,7 @@ export const RichDocumentEditor = forwardRef<
 
   const [colorMenuOpen, setColorMenuOpen] = useState(false);
   const [insertMenuOpen, setInsertMenuOpen] = useState(false);
+  const [aiMenuOpen, setAiMenuOpen] = useState(false);
   const [linkMenuOpen, setLinkMenuOpen] = useState(false);
   const [linkUrlInput, setLinkUrlInput] = useState("");
   const [wikiTrigger, setWikiTrigger] = useState<WikiTriggerState | null>(null);
@@ -293,6 +294,8 @@ export const RichDocumentEditor = forwardRef<
   const colorTriggerRef = useRef<HTMLButtonElement>(null);
   const insertMenuRef = useRef<HTMLDivElement>(null);
   const insertTriggerRef = useRef<HTMLButtonElement>(null);
+  const aiMenuRef = useRef<HTMLDivElement>(null);
+  const aiTriggerRef = useRef<HTMLButtonElement>(null);
   const linkMenuRef = useRef<HTMLFormElement>(null);
   const linkTriggerRef = useRef<HTMLButtonElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
@@ -462,6 +465,7 @@ export const RichDocumentEditor = forwardRef<
       }
       setSlashTrigger(null);
       setInsertMenuOpen(false);
+      setAiMenuOpen(false);
 
       if (commandId.startsWith("ai-")) {
         if (deleteRange) {
@@ -1172,7 +1176,7 @@ export const RichDocumentEditor = forwardRef<
 
   // Close small toolbar popovers on outside click or Escape
   useEffect(() => {
-    if (!colorMenuOpen && !insertMenuOpen && !linkMenuOpen) return;
+    if (!colorMenuOpen && !insertMenuOpen && !aiMenuOpen && !linkMenuOpen) return;
     const onPointerDown = (e: PointerEvent) => {
       if (
         colorMenuOpen &&
@@ -1191,6 +1195,14 @@ export const RichDocumentEditor = forwardRef<
         setInsertMenuOpen(false);
       }
       if (
+        aiMenuOpen &&
+        aiMenuRef.current &&
+        !aiMenuRef.current.contains(e.target as Node) &&
+        !aiTriggerRef.current?.contains(e.target as Node)
+      ) {
+        setAiMenuOpen(false);
+      }
+      if (
         linkMenuOpen &&
         linkMenuRef.current &&
         !linkMenuRef.current.contains(e.target as Node) &&
@@ -1204,6 +1216,7 @@ export const RichDocumentEditor = forwardRef<
         e.preventDefault();
         setColorMenuOpen(false);
         setInsertMenuOpen(false);
+        setAiMenuOpen(false);
         setLinkMenuOpen(false);
       }
     };
@@ -1213,7 +1226,7 @@ export const RichDocumentEditor = forwardRef<
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [colorMenuOpen, insertMenuOpen, linkMenuOpen]);
+  }, [colorMenuOpen, insertMenuOpen, aiMenuOpen, linkMenuOpen]);
 
   const scrollRangeIntoView = useCallback(
     (from: number, to: number) => {
@@ -1583,6 +1596,7 @@ export const RichDocumentEditor = forwardRef<
             onClick={() => {
               setColorMenuOpen((v) => !v);
               setInsertMenuOpen(false);
+              setAiMenuOpen(false);
               setLinkMenuOpen(false);
             }}
             className="ui-press ui-ripple-host flex min-h-[34px] min-w-[32px] shrink-0 items-center justify-center rounded px-1.5 hover:bg-[var(--surface-hover)]"
@@ -1674,6 +1688,7 @@ export const RichDocumentEditor = forwardRef<
             title="Insert quote, code, or link"
             onClick={() => {
               setInsertMenuOpen((v) => !v);
+              setAiMenuOpen(false);
               setColorMenuOpen(false);
               setLinkMenuOpen(false);
             }}
@@ -1708,6 +1723,39 @@ export const RichDocumentEditor = forwardRef<
               }`}
             />
           </button>
+
+          {editorPrefs.aiEnabled && (
+            <button
+              ref={aiTriggerRef}
+              type="button"
+              aria-expanded={aiMenuOpen}
+              aria-haspopup="menu"
+              aria-label="AI study assistant"
+              title="AI study assistant (/ai)"
+              onClick={() => {
+                setAiMenuOpen((v) => !v);
+                setInsertMenuOpen(false);
+                setColorMenuOpen(false);
+                setLinkMenuOpen(false);
+              }}
+              className="ui-press ui-ripple-host flex min-h-[34px] shrink-0 items-center gap-1 rounded border px-2 text-[12.5px] font-semibold hover:bg-[var(--surface-hover)]"
+              style={{
+                borderColor: aiMenuOpen ? "var(--accent)" : "var(--border-subtle)",
+                backgroundColor: aiMenuOpen
+                  ? "var(--surface-selected)"
+                  : "transparent",
+                color: aiMenuOpen ? "var(--accent)" : "var(--text-primary)",
+              }}
+            >
+              <span>AI</span>
+              <ChevronDownGlyph
+                size={12}
+                className={`transition-transform duration-150 ${
+                  aiMenuOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+          )}
         </div>
 
         {(utilityControls || toolbarStuck) && (
@@ -1763,6 +1811,55 @@ export const RichDocumentEditor = forwardRef<
                 </svg>
               </button>
             )}
+          </div>
+        )}
+
+        {aiMenuOpen && editorPrefs.aiEnabled && (
+          <div
+            ref={aiMenuRef}
+            role="menu"
+            aria-label="AI study actions"
+            className="surface-pop absolute left-0 top-full z-40 mt-1 w-64 rounded-lg border p-1.5 shadow-xl sm:left-64"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            {AI_ACTIONS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setAiMenuOpen(false);
+                  const hasSelection = Boolean(
+                    editor && !editor.isDestroyed && !editor.state.selection.empty
+                  );
+                  void triggerAiStudy(item.id, hasSelection);
+                }}
+                className="flex min-h-[42px] w-full flex-col items-start justify-center rounded px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)]"
+              >
+                <span className="flex w-full items-center justify-between gap-2">
+                  <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                    {item.label}
+                  </span>
+                  <span className="font-mono text-[10.5px] text-[var(--text-secondary)]">
+                    /ai
+                  </span>
+                </span>
+                <span className="text-[11px] text-[var(--text-secondary)]">
+                  {item.description}
+                </span>
+              </button>
+            ))}
+            <div
+              className="mt-1 border-t px-2.5 pt-1.5 pb-1 text-[11px] text-[var(--text-secondary)]"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              {editorPrefs.aiModel
+                ? `Model: ${editorPrefs.aiModel}`
+                : "Select model in Settings > AI Study"}
+            </div>
           </div>
         )}
 
