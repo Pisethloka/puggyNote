@@ -3070,6 +3070,8 @@ function NoteEditorInner({
                 <LazyRichDocumentEditor
                   ref={richEditorRef}
                   initialMarkdown={content}
+                  noteTitle={title}
+                  noteTags={note.tags}
                   fontClass={fontClass}
                   editorFontPx={editorFontPx}
                   widthMode={widthMode}

@@ -35,9 +35,16 @@ import {
 import {
   AI_ACTIONS,
   AI_ACTION_MAP,
+  runAiRefineAction,
   runAiStudyAction,
   type AiActionId,
+  type AiStudyContext,
 } from "@/lib/ai-assistant";
+import {
+  analyzeUserNoteStyle,
+  findRelatedNotes,
+  type RelatedNoteMatch,
+} from "@/lib/note-style";
 import {
   AppCodeBlock,
   Callout,
@@ -94,6 +101,8 @@ export interface RichDocumentHandle {
 
 interface RichDocumentEditorProps {
   initialMarkdown: string;
+  noteTitle?: string;
+  noteTags?: string[];
   fontClass: string;
   editorFontPx: number;
   widthMode: "page" | "normal" | "wide";
@@ -146,10 +155,13 @@ interface SlashCommandOption {
 }
 
 const SLASH_COMMANDS: SlashCommandOption[] = [
+  { id: "ai-ask", label: "AI: Ask Anything...", keywords: "ai ask prompt custom write help", hint: "/ai" },
   { id: "ai-summarize", label: "AI: Summarize Note", keywords: "ai summary bullets tldr", hint: "/ai" },
   { id: "ai-flashcards", label: "AI: Make Flashcards", keywords: "ai flashcard quiz qa study", hint: "Q/A" },
   { id: "ai-explain", label: "AI: Explain Topic", keywords: "ai explain simple tutor", hint: "/ai" },
   { id: "ai-cleanup", label: "AI: Clean Up Note", keywords: "ai fix grammar polish format", hint: "/ai" },
+  { id: "ai-table", label: "AI: Make Table", keywords: "ai table compare matrix gfm", hint: "/ai" },
+  { id: "ai-continue", label: "AI: Continue Writing", keywords: "ai continue expand draft write", hint: "/ai" },
   { id: "h1", label: "Heading 1", keywords: "h1 title large", hint: "#" },
   { id: "h2", label: "Heading 2", keywords: "h2 section subtitle", hint: "##" },
   { id: "h3", label: "Heading 3", keywords: "h3 subheading", hint: "###" },
@@ -192,12 +204,59 @@ function getActiveBlockStyle(
   return "paragraph";
 }
 
+const EMPTY_TAGS: string[] = [];
+
+interface AiPanelState {
+  action: AiActionId;
+  loading: boolean;
+  refining: boolean;
+  error: string | null;
+  result: string;
+  showRaw: boolean;
+  copied: boolean;
+  promptInput: string;
+  refineInput: string;
+  includeRelated: boolean;
+  relatedNotes: RelatedNoteMatch[];
+  cursorPos: number;
+  selectionRange: { from: number; to: number } | null;
+}
+
+const SELECTION_AI_QUICK_IDS: AiActionId[] = [
+  "explain",
+  "summarize",
+  "flashcards",
+  "table",
+  "cleanup",
+];
+
+function extractDocumentHeadings(editor: Editor): string[] {
+  const headings: string[] = [];
+  editor.state.doc.descendants((node) => {
+    if (node.type.name === "heading") {
+      const text = node.textContent.trim();
+      if (text) headings.push(text);
+    }
+  });
+  return headings;
+}
+
+function buildAiPreviewHtml(markdown: string): string {
+  const html = markdownToTiptapHtml(markdown);
+  return html.replace(
+    /<div data-math-block="true" data-latex="([^"]*)"><\/div>/g,
+    '<pre class="ai-math-preview"><code>$$$$&#10;$1&#10;$$$$</code></pre>'
+  );
+}
+
 export const RichDocumentEditor = forwardRef<
   RichDocumentHandle,
   RichDocumentEditorProps
 >(function RichDocumentEditor(
   {
     initialMarkdown,
+    noteTitle = "",
+    noteTags = EMPTY_TAGS,
     fontClass,
     editorFontPx,
     widthMode,
@@ -251,23 +310,53 @@ export const RichDocumentEditor = forwardRef<
   const [editorPrefs, setEditorPrefs] = useState<DesktopUserPreferences>(() =>
     loadDesktopPrefs()
   );
-  const [aiPanel, setAiPanel] = useState<{
-    action: AiActionId;
-    loading: boolean;
-    error: string | null;
-    result: string;
-    selectionRange: { from: number; to: number } | null;
-  } | null>(null);
+  const [aiPanel, setAiPanel] = useState<AiPanelState | null>(null);
+  const [aiPanelOpenRevision, setAiPanelOpenRevision] = useState(0);
   const aiAbortRef = useRef<AbortController | null>(null);
+  const aiPromptInputRef = useRef<HTMLInputElement>(null);
+  const aiCopyTimerRef = useRef<number | null>(null);
   const smartTypographyRef = useRef(editorPrefs.smartTypography);
   const smartMarkdownPasteRef = useRef(editorPrefs.smartMarkdownPaste);
   const editorPrefsRef = useRef(editorPrefs);
+  const allNotesRef = useRef(allNotes);
+  const currentNoteIdRef = useRef(currentNoteId);
+  const noteTitleRef = useRef(noteTitle);
+  const noteTagsRef = useRef(noteTags);
 
   useEffect(() => {
     smartTypographyRef.current = editorPrefs.smartTypography;
     smartMarkdownPasteRef.current = editorPrefs.smartMarkdownPaste;
     editorPrefsRef.current = editorPrefs;
   }, [editorPrefs]);
+
+  useEffect(() => {
+    allNotesRef.current = allNotes;
+    currentNoteIdRef.current = currentNoteId;
+    noteTitleRef.current = noteTitle;
+    noteTagsRef.current = noteTags;
+  }, [allNotes, currentNoteId, noteTitle, noteTags]);
+
+  const styleProfile = useMemo(
+    () => analyzeUserNoteStyle(allNotes, currentNoteId),
+    [allNotes, currentNoteId]
+  );
+  const styleProfileRef = useRef(styleProfile);
+  useEffect(() => {
+    styleProfileRef.current = styleProfile;
+  }, [styleProfile]);
+
+  useEffect(() => {
+    if (aiPanelOpenRevision > 0 && aiPanel && aiPanel.action === "ask" && !aiPanel.loading) {
+      requestAnimationFrame(() => aiPromptInputRef.current?.focus());
+    }
+    // Only focus when the user explicitly opens/re-opens the prompt bar
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiPanelOpenRevision]);
+
+  const aiPreviewHtml = useMemo(
+    () => (aiPanel?.result ? buildAiPreviewHtml(aiPanel.result) : ""),
+    [aiPanel?.result]
+  );
 
   useEffect(() => {
     const onPrefs = () => setEditorPrefs(loadDesktopPrefs());
@@ -277,6 +366,9 @@ export const RichDocumentEditor = forwardRef<
       window.removeEventListener(PREFS_CHANGED_EVENT, onPrefs);
       window.removeEventListener("storage", onPrefs);
       aiAbortRef.current?.abort();
+      if (aiCopyTimerRef.current !== null) {
+        window.clearTimeout(aiCopyTimerRef.current);
+      }
     };
   }, []);
 
@@ -400,59 +492,227 @@ export const RichDocumentEditor = forwardRef<
     return md;
   }, []);
 
-  const triggerAiStudy = useCallback(
-    async (action: AiActionId, useSelection: boolean) => {
+  const resolveRelatedForEditor = useCallback((instance: Editor): RelatedNoteMatch[] => {
+    const contentMd = tiptapJsonToMarkdown(instance.getJSON());
+    return findRelatedNotes({
+      currentNoteId: currentNoteIdRef.current,
+      title: noteTitleRef.current,
+      tags: noteTagsRef.current,
+      content: contentMd,
+      allNotes: allNotesRef.current,
+      limit: 2,
+    });
+  }, []);
+
+  const openAiAskPanel = useCallback(
+    (useSelection: boolean) => {
       const instance = editorRef.current;
       if (!instance || instance.isDestroyed) return;
       const { from, to, empty } = instance.state.selection;
       const selectionRange = useSelection && !empty ? { from, to } : null;
+      const relatedNotes = resolveRelatedForEditor(instance);
+
+      setBubbleAiOpen(false);
+      aiAbortRef.current?.abort();
+
+      setAiPanel((prev) => ({
+        action: "ask",
+        loading: false,
+        refining: false,
+        error: null,
+        result: prev?.result ?? "",
+        showRaw: false,
+        copied: false,
+        promptInput: prev?.promptInput ?? "",
+        refineInput: prev?.refineInput ?? "",
+        includeRelated: relatedNotes.length > 0,
+        relatedNotes,
+        cursorPos: from,
+        selectionRange,
+      }));
+      setAiPanelOpenRevision((v) => v + 1);
+    },
+    [resolveRelatedForEditor]
+  );
+
+  const triggerAiStudy = useCallback(
+    async (
+      action: AiActionId,
+      useSelection: boolean,
+      options?: {
+        customPrompt?: string;
+        overrideIncludeRelated?: boolean;
+        preserveCursorPos?: number;
+        preserveSelectionRange?: { from: number; to: number } | null;
+      }
+    ) => {
+      const instance = editorRef.current;
+      if (!instance || instance.isDestroyed) return;
+      const { from, to, empty } = instance.state.selection;
+      const selectionRange =
+        options?.preserveSelectionRange !== undefined
+          ? options.preserveSelectionRange
+          : useSelection && !empty
+            ? { from, to }
+            : null;
+      const cursorPos =
+        options?.preserveCursorPos !== undefined ? options.preserveCursorPos : from;
+
+      const fullMarkdown = tiptapJsonToMarkdown(instance.getJSON()).trim();
       const sourceText = selectionRange
-        ? instance.state.doc.textBetween(from, to, "\n\n").trim()
-        : tiptapJsonToMarkdown(instance.getJSON()).trim();
+        ? instance.state.doc
+            .textBetween(selectionRange.from, selectionRange.to, "\n\n")
+            .trim()
+        : fullMarkdown;
+
+      const relatedNotes = resolveRelatedForEditor(instance);
+      const includeRelated =
+        options?.overrideIncludeRelated !== undefined
+          ? options.overrideIncludeRelated && relatedNotes.length > 0
+          : relatedNotes.length > 0;
+      const noteHeadings = extractDocumentHeadings(instance);
 
       setBubbleAiOpen(false);
       aiAbortRef.current?.abort();
       const ctrl = new AbortController();
       aiAbortRef.current = ctrl;
 
-      setAiPanel({
+      setAiPanel((prev) => ({
         action,
         loading: true,
+        refining: false,
         error: null,
         result: "",
+        showRaw: false,
+        copied: false,
+        promptInput:
+          options?.customPrompt !== undefined
+            ? options.customPrompt
+            : (prev?.promptInput ?? ""),
+        refineInput: "",
+        includeRelated,
+        relatedNotes,
+        cursorPos,
         selectionRange,
-      });
+      }));
+
+      const context: AiStudyContext = {
+        noteTitle: noteTitleRef.current,
+        noteTags: noteTagsRef.current,
+        noteHeadings,
+        stylePromptBlock: styleProfileRef.current.promptBlock || undefined,
+        relatedNotes: includeRelated ? relatedNotes : undefined,
+      };
 
       try {
         const result = await runAiStudyAction({
           action,
           text: sourceText,
+          customPrompt: options?.customPrompt,
+          context,
           prefs: editorPrefsRef.current,
           signal: ctrl.signal,
         });
         if (ctrl.signal.aborted) return;
-        setAiPanel({
-          action,
-          loading: false,
-          error: null,
-          result,
-          selectionRange,
-        });
+        setAiPanel((prev) =>
+          prev
+            ? {
+                ...prev,
+                loading: false,
+                refining: false,
+                error: null,
+                result,
+              }
+            : null
+        );
       } catch (err) {
         if (ctrl.signal.aborted) return;
-        setAiPanel({
-          action,
-          loading: false,
-          error:
-            err instanceof Error
-              ? err.message
-              : "Could not run AI assistant. Check Settings > AI Study.",
-          result: "",
-          selectionRange,
-        });
+        setAiPanel((prev) =>
+          prev
+            ? {
+                ...prev,
+                loading: false,
+                refining: false,
+                error:
+                  err instanceof Error
+                    ? err.message
+                    : "Could not run AI assistant. Check Settings > AI Study.",
+                result: "",
+              }
+            : null
+        );
       }
     },
-    []
+    [resolveRelatedForEditor]
+  );
+
+  const handleRefineAiResult = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!aiPanel || aiPanel.loading || aiPanel.refining || !aiPanel.result.trim()) {
+        return;
+      }
+      const instruction = aiPanel.refineInput.trim();
+      if (!instruction) return;
+
+      const instance = editorRef.current;
+      const noteHeadings =
+        instance && !instance.isDestroyed ? extractDocumentHeadings(instance) : [];
+      const currentDraft = aiPanel.result;
+      const context: AiStudyContext = {
+        noteTitle: noteTitleRef.current,
+        noteTags: noteTagsRef.current,
+        noteHeadings,
+        stylePromptBlock: styleProfileRef.current.promptBlock || undefined,
+        relatedNotes: aiPanel.includeRelated ? aiPanel.relatedNotes : undefined,
+      };
+
+      aiAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      aiAbortRef.current = ctrl;
+
+      setAiPanel((prev) =>
+        prev ? { ...prev, refining: true, error: null, copied: false } : null
+      );
+
+      try {
+        const refined = await runAiRefineAction({
+          currentDraft,
+          instruction,
+          action: aiPanel.action,
+          context,
+          prefs: editorPrefsRef.current,
+          signal: ctrl.signal,
+        });
+        if (ctrl.signal.aborted) return;
+        setAiPanel((prev) =>
+          prev
+            ? {
+                ...prev,
+                refining: false,
+                error: null,
+                result: refined,
+                refineInput: "",
+              }
+            : null
+        );
+      } catch (err) {
+        if (ctrl.signal.aborted) return;
+        setAiPanel((prev) =>
+          prev
+            ? {
+                ...prev,
+                refining: false,
+                error:
+                  err instanceof Error
+                    ? err.message
+                    : "Could not refine the draft. Check Settings > AI Study.",
+              }
+            : null
+        );
+      }
+    },
+    [aiPanel]
   );
 
   const executeSlashCommand = useCallback(
@@ -472,7 +732,11 @@ export const RichDocumentEditor = forwardRef<
           chain.run();
         }
         const aiAction = commandId.slice(3) as AiActionId;
-        void triggerAiStudy(aiAction, false);
+        if (aiAction === "ask") {
+          openAiAskPanel(false);
+        } else {
+          void triggerAiStudy(aiAction, false);
+        }
         return;
       }
 
@@ -549,7 +813,7 @@ export const RichDocumentEditor = forwardRef<
           break;
       }
     },
-    [triggerAiStudy]
+    [openAiAskPanel, triggerAiStudy]
   );
 
   const detectWikiAtSelection = useCallback(
@@ -1825,6 +2089,38 @@ export const RichDocumentEditor = forwardRef<
               borderColor: "var(--border-subtle)",
             }}
           >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setAiMenuOpen(false);
+                const hasSelection = Boolean(
+                  editor && !editor.isDestroyed && !editor.state.selection.empty
+                );
+                openAiAskPanel(hasSelection);
+              }}
+              className="flex min-h-[42px] w-full flex-col items-start justify-center rounded px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)]"
+              style={{ backgroundColor: "var(--surface-selected)" }}
+            >
+              <span className="flex w-full items-center justify-between gap-2">
+                <span
+                  className="text-[12.5px] font-semibold"
+                  style={{ color: "var(--accent)" }}
+                >
+                  Ask AI...
+                </span>
+                <span className="font-mono text-[10.5px] text-[var(--text-secondary)]">
+                  /ai
+                </span>
+              </span>
+              <span className="text-[11px] text-[var(--text-secondary)]">
+                Write any prompt using this note
+              </span>
+            </button>
+            <div
+              className="my-1 border-t"
+              style={{ borderColor: "var(--border-subtle)" }}
+            />
             {AI_ACTIONS.map((item) => (
               <button
                 key={item.id}
@@ -1837,14 +2133,11 @@ export const RichDocumentEditor = forwardRef<
                   );
                   void triggerAiStudy(item.id, hasSelection);
                 }}
-                className="flex min-h-[42px] w-full flex-col items-start justify-center rounded px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)]"
+                className="flex min-h-[40px] w-full flex-col items-start justify-center rounded px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)]"
               >
                 <span className="flex w-full items-center justify-between gap-2">
                   <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">
                     {item.label}
-                  </span>
-                  <span className="font-mono text-[10.5px] text-[var(--text-secondary)]">
-                    /ai
                   </span>
                 </span>
                 <span className="text-[11px] text-[var(--text-secondary)]">
@@ -1853,12 +2146,20 @@ export const RichDocumentEditor = forwardRef<
               </button>
             ))}
             <div
-              className="mt-1 border-t px-2.5 pt-1.5 pb-1 text-[11px] text-[var(--text-secondary)]"
+              className="mt-1 space-y-0.5 border-t px-2.5 pt-1.5 pb-1 text-[11px] text-[var(--text-secondary)]"
               style={{ borderColor: "var(--border-subtle)" }}
             >
-              {editorPrefs.aiModel
-                ? `Model: ${editorPrefs.aiModel}`
-                : "Select model in Settings > AI Study"}
+              <div>
+                {editorPrefs.aiModel
+                  ? `Model: ${editorPrefs.aiModel}`
+                  : "Select model in Settings > AI Study"}
+              </div>
+              {styleProfile.analyzedCount > 0 && (
+                <div>
+                  Style learned from {styleProfile.analyzedCount}{" "}
+                  {styleProfile.analyzedCount === 1 ? "note" : "notes"}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -2328,18 +2629,33 @@ export const RichDocumentEditor = forwardRef<
               className="flex flex-wrap items-center gap-1 border-b pb-1"
               style={{ borderColor: "var(--border-subtle)" }}
             >
-              {AI_ACTIONS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => void triggerAiStudy(item.id, true)}
-                  className="ui-press min-h-[28px] rounded px-2 text-[11.5px] font-semibold hover:bg-[var(--surface-hover)]"
-                  style={{ color: "var(--accent)" }}
-                >
-                  {item.shortLabel}
-                </button>
-              ))}
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => openAiAskPanel(true)}
+                className="ui-press min-h-[28px] rounded px-2 text-[11.5px] font-semibold hover:bg-[var(--surface-hover)]"
+                style={{
+                  backgroundColor: "var(--surface-selected)",
+                  color: "var(--accent)",
+                }}
+              >
+                Ask AI...
+              </button>
+              {SELECTION_AI_QUICK_IDS.map((actionId) => {
+                const item = AI_ACTION_MAP[actionId];
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => void triggerAiStudy(item.id, true)}
+                    className="ui-press min-h-[28px] rounded px-2 text-[11.5px] font-semibold hover:bg-[var(--surface-hover)]"
+                    style={{ color: "var(--accent)" }}
+                  >
+                    {item.shortLabel}
+                  </button>
+                );
+              })}
             </div>
           )}
 
@@ -2595,17 +2911,31 @@ export const RichDocumentEditor = forwardRef<
       {aiPanel && (
         <div
           role="region"
-          aria-label="AI study assistant output"
+          aria-label="AI study assistant"
           className="surface-pop mt-2 rounded-lg border p-3"
           style={{
             backgroundColor: "var(--bg-elevated)",
             borderColor: aiPanel.error ? "var(--danger)" : "var(--accent)",
           }}
         >
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-[12px] font-bold uppercase tracking-[0.05em] text-[var(--text-primary)]">
-              AI: {AI_ACTION_MAP[aiPanel.action].label}
-            </span>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[12px] font-bold uppercase tracking-[0.05em] text-[var(--text-primary)]">
+                AI: {AI_ACTION_MAP[aiPanel.action].label}
+              </span>
+              {styleProfile.analyzedCount > 0 && (
+                <span
+                  className="rounded border px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-canvas)",
+                  }}
+                >
+                  Matched to your style ({styleProfile.analyzedCount}{" "}
+                  {styleProfile.analyzedCount === 1 ? "note" : "notes"})
+                </span>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => {
@@ -2618,26 +2948,167 @@ export const RichDocumentEditor = forwardRef<
             </button>
           </div>
 
-          {aiPanel.loading ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!aiPanel.promptInput.trim() || aiPanel.loading) return;
+              void triggerAiStudy("ask", Boolean(aiPanel.selectionRange), {
+                customPrompt: aiPanel.promptInput,
+                overrideIncludeRelated: aiPanel.includeRelated,
+                preserveCursorPos: aiPanel.cursorPos,
+                preserveSelectionRange: aiPanel.selectionRange,
+              });
+            }}
+            className="mb-2 flex items-center gap-1.5"
+          >
+            <input
+              ref={aiPromptInputRef}
+              type="text"
+              aria-label="Ask AI prompt"
+              value={aiPanel.promptInput}
+              onChange={(e) =>
+                setAiPanel((prev) =>
+                  prev ? { ...prev, promptInput: e.target.value } : null
+                )
+              }
+              placeholder={
+                aiPanel.selectionRange
+                  ? "Ask anything about the selected text..."
+                  : "Ask anything about this note..."
+              }
+              className="min-h-[34px] min-w-0 flex-1 rounded border px-2.5 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              style={{
+                backgroundColor: "var(--bg-canvas)",
+                borderColor: "var(--border-control)",
+              }}
+            />
+            <button
+              type="submit"
+              disabled={aiPanel.loading || !aiPanel.promptInput.trim()}
+              className="ui-press min-h-[34px] shrink-0 rounded px-3 text-[12px] font-semibold disabled:opacity-50"
+              style={{
+                backgroundColor: "var(--accent)",
+                color: "var(--accent-fg)",
+              }}
+            >
+              Run
+            </button>
+          </form>
+
+          <div className="mb-2 flex flex-wrap items-center gap-1.5">
+            {AI_ACTIONS.map((item) => {
+              const isActive = aiPanel.action === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={aiPanel.loading || aiPanel.refining}
+                  onClick={() =>
+                    void triggerAiStudy(item.id, Boolean(aiPanel.selectionRange), {
+                      overrideIncludeRelated: aiPanel.includeRelated,
+                      preserveCursorPos: aiPanel.cursorPos,
+                      preserveSelectionRange: aiPanel.selectionRange,
+                    })
+                  }
+                  className="ui-press min-h-[28px] rounded border px-2.5 text-[11.5px] font-medium hover:bg-[var(--surface-hover)] disabled:opacity-50"
+                  style={{
+                    borderColor: isActive ? "var(--accent)" : "var(--border-subtle)",
+                    backgroundColor: isActive
+                      ? "var(--surface-selected)"
+                      : "var(--bg-canvas)",
+                    color: isActive ? "var(--accent)" : "var(--text-primary)",
+                  }}
+                >
+                  {item.shortLabel}
+                </button>
+              );
+            })}
+            {aiPanel.relatedNotes.length > 0 && (
+              <button
+                type="button"
+                aria-pressed={aiPanel.includeRelated}
+                onClick={() =>
+                  setAiPanel((prev) =>
+                    prev ? { ...prev, includeRelated: !prev.includeRelated } : null
+                  )
+                }
+                className="ui-press ml-auto min-h-[28px] max-w-full truncate rounded border px-2.5 text-[11px] font-medium hover:bg-[var(--surface-hover)]"
+                style={{
+                  borderColor: aiPanel.includeRelated
+                    ? "var(--accent)"
+                    : "var(--border-subtle)",
+                  backgroundColor: aiPanel.includeRelated
+                    ? "var(--surface-selected)"
+                    : "transparent",
+                  color: aiPanel.includeRelated
+                    ? "var(--accent)"
+                    : "var(--text-secondary)",
+                }}
+              >
+                Related notes ({aiPanel.relatedNotes.length}):{" "}
+                {aiPanel.relatedNotes.map((r) => r.title).join(", ")}
+              </button>
+            )}
+          </div>
+
+          {aiPanel.loading || aiPanel.refining ? (
             <p className="py-2 text-[13px] text-[var(--text-secondary)]">
-              Thinking with {editorPrefs.aiModel || editorPrefs.aiProvider}...
+              {aiPanel.refining ? "Refining" : "Thinking"} with{" "}
+              {editorPrefs.aiModel || editorPrefs.aiProvider}...
             </p>
-          ) : aiPanel.error ? (
+          ) : null}
+
+          {aiPanel.error && (
             <p className="py-1 text-[13px]" style={{ color: "var(--danger)" }}>
               {aiPanel.error}
             </p>
-          ) : (
+          )}
+
+          {!aiPanel.loading && aiPanel.result && (
             <div className="space-y-2.5">
-              <pre
-                className="max-h-56 overflow-y-auto rounded border p-2.5 font-mono text-[12px] whitespace-pre-wrap text-[var(--text-primary)]"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  backgroundColor: "var(--bg-canvas)",
-                }}
-              >
-                {aiPanel.result}
-              </pre>
+              {aiPanel.showRaw ? (
+                <pre
+                  className="max-h-64 overflow-y-auto rounded border p-2.5 font-mono text-[12px] whitespace-pre-wrap text-[var(--text-primary)]"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-canvas)",
+                  }}
+                >
+                  {aiPanel.result}
+                </pre>
+              ) : (
+                <div
+                  className={`tiptap-doc max-h-64 overflow-y-auto rounded border px-3.5 py-2.5 text-[13.5px] leading-[1.6] text-[var(--text-primary)] ${fontClass}`}
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-canvas)",
+                  }}
+                  dangerouslySetInnerHTML={{ __html: aiPreviewHtml }}
+                />
+              )}
+
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const html = markdownToTiptapHtml(aiPanel.result);
+                    const instance = editorRef.current;
+                    if (!instance || instance.isDestroyed) return;
+                    const safePos = Math.min(
+                      Math.max(1, aiPanel.cursorPos),
+                      instance.state.doc.content.size
+                    );
+                    instance.chain().focus().insertContentAt(safePos, html).run();
+                    setAiPanel(null);
+                  }}
+                  className="ui-press min-h-[32px] rounded px-3 text-[12px] font-semibold"
+                  style={{
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                  }}
+                >
+                  Insert at Cursor
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -2652,11 +3123,8 @@ export const RichDocumentEditor = forwardRef<
                       .run();
                     setAiPanel(null);
                   }}
-                  className="ui-press min-h-[32px] rounded px-3 text-[12px] font-semibold"
-                  style={{
-                    backgroundColor: "var(--accent)",
-                    color: "var(--accent-fg)",
-                  }}
+                  className="ui-press min-h-[32px] rounded border px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                  style={{ borderColor: "var(--border-control)" }}
                 >
                   Insert Below
                 </button>
@@ -2685,13 +3153,64 @@ export const RichDocumentEditor = forwardRef<
                   type="button"
                   onClick={() => {
                     void navigator.clipboard?.writeText(aiPanel.result);
+                    if (aiCopyTimerRef.current !== null) {
+                      window.clearTimeout(aiCopyTimerRef.current);
+                    }
+                    setAiPanel((prev) => (prev ? { ...prev, copied: true } : null));
+                    aiCopyTimerRef.current = window.setTimeout(() => {
+                      setAiPanel((prev) => (prev ? { ...prev, copied: false } : null));
+                    }, 1500);
                   }}
                   className="ui-press min-h-[32px] rounded border px-3 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                   style={{ borderColor: "var(--border-subtle)" }}
                 >
-                  Copy
+                  {aiPanel.copied ? "Copied" : "Copy"}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={aiPanel.showRaw}
+                  onClick={() =>
+                    setAiPanel((prev) =>
+                      prev ? { ...prev, showRaw: !prev.showRaw } : null
+                    )
+                  }
+                  className="ui-press ml-auto min-h-[32px] rounded border px-3 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  {aiPanel.showRaw ? "Preview" : "Raw"}
                 </button>
               </div>
+
+              <form
+                onSubmit={(e) => void handleRefineAiResult(e)}
+                className="flex items-center gap-1.5 border-t pt-2"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <input
+                  type="text"
+                  aria-label="Refine AI output"
+                  value={aiPanel.refineInput}
+                  onChange={(e) =>
+                    setAiPanel((prev) =>
+                      prev ? { ...prev, refineInput: e.target.value } : null
+                    )
+                  }
+                  placeholder="Refine... e.g. shorter, simpler, add example"
+                  className="min-h-[32px] min-w-0 flex-1 rounded border px-2.5 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                  style={{
+                    backgroundColor: "var(--bg-canvas)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                />
+                <button
+                  type="submit"
+                  disabled={aiPanel.refining || !aiPanel.refineInput.trim()}
+                  className="ui-press min-h-[32px] shrink-0 rounded border px-3 text-[12px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-50"
+                  style={{ borderColor: "var(--border-control)" }}
+                >
+                  Refine
+                </button>
+              </form>
             </div>
           )}
         </div>
