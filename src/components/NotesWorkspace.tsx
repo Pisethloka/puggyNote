@@ -594,7 +594,7 @@ export function NotesWorkspace() {
 
   const showSelectedBar =
     selectedItems.length > 0 &&
-    !(viewMode !== "trash" && selectedItems.length === 1 && selectedFolderObj);
+    (viewMode === "trash" || selectedItems.length > 1);
 
   const handleSelectItem = useCallback(
     (
