@@ -22,6 +22,7 @@ import {
   GEMINI_FREE_MODELS,
   defaultBaseUrlForProvider,
   fetchInstalledAiModels,
+  normalizeGeminiModel,
   runRawAiPrompt,
 } from "@/lib/ai-assistant";
 import { spawnClickRipple } from "@/lib/motion";
@@ -287,7 +288,11 @@ export function SettingsView({
       });
       setAiStatusMsg({
         kind: "ok",
-        text: `Connected (${prefs.aiModel || GEMINI_FREE_MODELS[0]}): ${reply.slice(0, 60)}`,
+        text: `Connected (${
+          prefs.aiProvider === "gemini"
+            ? normalizeGeminiModel(prefs.aiModel)
+            : prefs.aiModel
+        }): ${reply.slice(0, 60)}`,
       });
     } catch (err) {
       setAiStatusMsg({
@@ -1011,7 +1016,7 @@ export function SettingsView({
                     </p>
                     <div className="flex flex-wrap gap-2">
                       {GEMINI_FREE_MODELS.map((m) => {
-                        const selected = (prefs.aiModel || GEMINI_FREE_MODELS[0]) === m;
+                        const selected = normalizeGeminiModel(prefs.aiModel) === m;
                         return (
                           <button
                             key={m}
@@ -1036,6 +1041,26 @@ export function SettingsView({
                         );
                       })}
                     </div>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="ai-gemini-model-input"
+                      className="mb-1 block text-[12.5px] font-semibold text-[var(--text-secondary)]"
+                    >
+                      Custom Gemini Model Name
+                    </label>
+                    <input
+                      id="ai-gemini-model-input"
+                      type="text"
+                      value={normalizeGeminiModel(prefs.aiModel)}
+                      onChange={(e) => updatePrefs({ aiModel: e.target.value })}
+                      placeholder="gemini-3.5-flash-lite"
+                      className="min-h-[40px] w-full rounded-lg border px-3 font-mono text-[13px] text-[var(--text-primary)]"
+                      style={{
+                        borderColor: "var(--border-control)",
+                        backgroundColor: "var(--bg-elevated)",
+                      }}
+                    />
                   </div>
                 </div>
               )}

@@ -53,9 +53,21 @@ export const AI_ACTION_MAP: Record<AiActionId, AiActionSpec> = {
 };
 
 export const GEMINI_FREE_MODELS = [
-  "gemini-2.5-flash",
-  "gemini-2.5-flash-lite",
+  "gemini-3.5-flash-lite",
+  "gemini-3.5-flash",
 ];
+
+export function normalizeGeminiModel(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    !trimmed ||
+    trimmed === "gemini-2.5-flash" ||
+    trimmed === "gemini-2.5-flash-lite"
+  ) {
+    return GEMINI_FREE_MODELS[0];
+  }
+  return trimmed;
+}
 
 export function defaultBaseUrlForProvider(provider: AiProviderId): string {
   if (provider === "openai-local") return "http://127.0.0.1:1234";
@@ -105,8 +117,9 @@ export async function runAiStudyAction(params: {
   }
 
   const model =
-    prefs.aiModel.trim() ||
-    (prefs.aiProvider === "gemini" ? GEMINI_FREE_MODELS[0] : "");
+    prefs.aiProvider === "gemini"
+      ? normalizeGeminiModel(prefs.aiModel)
+      : prefs.aiModel.trim();
   if (!model) {
     throw new Error(
       "Choose a model in Settings > AI Study first (click Detect Models to find installed models)."
@@ -133,8 +146,9 @@ export async function runRawAiPrompt(params: {
 }): Promise<string> {
   const { prefs, systemPrompt, userPrompt, signal } = params;
   const model =
-    prefs.aiModel.trim() ||
-    (prefs.aiProvider === "gemini" ? GEMINI_FREE_MODELS[0] : "");
+    prefs.aiProvider === "gemini"
+      ? normalizeGeminiModel(prefs.aiModel)
+      : prefs.aiModel.trim();
   if (!model) {
     throw new Error("Select or enter a model name first.");
   }
