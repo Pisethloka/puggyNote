@@ -36,7 +36,6 @@ export interface DesktopUserPreferences {
   aiProvider: AiProviderId;
   aiBaseUrl: string;
   aiModel: string;
-  aiGeminiKey: string;
 
   // Writing & Workspace defaults
   editorFont: EditorFontFamily;
@@ -59,7 +58,6 @@ export const DEFAULT_DESKTOP_PREFS: DesktopUserPreferences = {
   aiProvider: "ollama",
   aiBaseUrl: "http://127.0.0.1:11434",
   aiModel: "",
-  aiGeminiKey: "",
   editorFont: "sans",
   editorWidth: "normal",
   editorPaper: "plain",
@@ -115,6 +113,127 @@ function readLegacyOverrides(): Partial<DesktopUserPreferences> {
   return overrides;
 }
 
+function normalizePrefsObject(
+  parsed: Partial<Record<string, unknown>>,
+  legacy: Partial<DesktopUserPreferences> = {}
+): DesktopUserPreferences {
+  return {
+    showFocusTimer:
+      typeof parsed.showFocusTimer === "boolean"
+        ? parsed.showFocusTimer
+        : DEFAULT_DESKTOP_PREFS.showFocusTimer,
+    showPugMeadow:
+      typeof parsed.showPugMeadow === "boolean"
+        ? parsed.showPugMeadow
+        : DEFAULT_DESKTOP_PREFS.showPugMeadow,
+    showOutlineBtn:
+      typeof parsed.showOutlineBtn === "boolean"
+        ? parsed.showOutlineBtn
+        : DEFAULT_DESKTOP_PREFS.showOutlineBtn,
+    showFlashcardsBtn:
+      typeof parsed.showFlashcardsBtn === "boolean"
+        ? parsed.showFlashcardsBtn
+        : DEFAULT_DESKTOP_PREFS.showFlashcardsBtn,
+    showSplitNoteBtn:
+      typeof parsed.showSplitNoteBtn === "boolean"
+        ? parsed.showSplitNoteBtn
+        : DEFAULT_DESKTOP_PREFS.showSplitNoteBtn,
+    showWordCountBar:
+      typeof parsed.showWordCountBar === "boolean"
+        ? parsed.showWordCountBar
+        : DEFAULT_DESKTOP_PREFS.showWordCountBar,
+    smartTypography:
+      typeof parsed.smartTypography === "boolean"
+        ? parsed.smartTypography
+        : DEFAULT_DESKTOP_PREFS.smartTypography,
+    smartMarkdownPaste:
+      typeof parsed.smartMarkdownPaste === "boolean"
+        ? parsed.smartMarkdownPaste
+        : DEFAULT_DESKTOP_PREFS.smartMarkdownPaste,
+    aiEnabled:
+      typeof parsed.aiEnabled === "boolean"
+        ? parsed.aiEnabled
+        : DEFAULT_DESKTOP_PREFS.aiEnabled,
+    aiProvider: isValidAiProvider(parsed.aiProvider)
+      ? parsed.aiProvider
+      : DEFAULT_DESKTOP_PREFS.aiProvider,
+    aiBaseUrl:
+      typeof parsed.aiBaseUrl === "string" && parsed.aiBaseUrl.trim()
+        ? parsed.aiBaseUrl.trim()
+        : DEFAULT_DESKTOP_PREFS.aiBaseUrl,
+    aiModel:
+      typeof parsed.aiModel === "string"
+        ? parsed.aiModel.trim()
+        : DEFAULT_DESKTOP_PREFS.aiModel,
+    editorFont:
+      legacy.editorFont ??
+      (isValidFont(parsed.editorFont)
+        ? parsed.editorFont
+        : DEFAULT_DESKTOP_PREFS.editorFont),
+    editorWidth:
+      legacy.editorWidth ??
+      (isValidWidth(parsed.editorWidth)
+        ? parsed.editorWidth
+        : DEFAULT_DESKTOP_PREFS.editorWidth),
+    editorPaper:
+      legacy.editorPaper ??
+      (isValidPaper(parsed.editorPaper)
+        ? parsed.editorPaper
+        : DEFAULT_DESKTOP_PREFS.editorPaper),
+    editorZoom:
+      legacy.editorZoom ??
+      (parsed.editorZoom !== undefined
+        ? clampZoomPercent(parsed.editorZoom)
+        : DEFAULT_DESKTOP_PREFS.editorZoom),
+    sortMode:
+      legacy.sortMode ??
+      (isValidSort(parsed.sortMode)
+        ? parsed.sortMode
+        : DEFAULT_DESKTOP_PREFS.sortMode),
+  };
+}
+
+let serverSyncTimer: number | null = null;
+
+function sanitizePrefsForPersistence(
+  prefs: DesktopUserPreferences
+): DesktopUserPreferences {
+  const { ...clean } = prefs as DesktopUserPreferences & { aiGeminiKey?: string };
+  delete clean.aiGeminiKey;
+  return clean;
+}
+
+function writePrefsToLocalStorage(next: DesktopUserPreferences): void {
+  const clean = sanitizePrefsForPersistence(next);
+  window.localStorage.setItem(DESKTOP_PREFS_STORAGE_KEY, JSON.stringify(clean));
+  window.localStorage.setItem(FONT_STORAGE_KEY, clean.editorFont);
+  window.localStorage.setItem(WIDTH_STORAGE_KEY, clean.editorWidth);
+  window.localStorage.setItem(PAPER_STORAGE_KEY, clean.editorPaper);
+  window.localStorage.setItem(
+    ZOOM_STORAGE_KEY,
+    String(Number((clean.editorZoom / 100).toFixed(2)))
+  );
+  window.localStorage.setItem(SORT_STORAGE_KEY, clean.sortMode);
+}
+
+function scheduleServerPrefsSync(next: DesktopUserPreferences): void {
+  if (typeof window === "undefined") return;
+  if (serverSyncTimer !== null) {
+    window.clearTimeout(serverSyncTimer);
+  }
+  const payload = sanitizePrefsForPersistence(next);
+  serverSyncTimer = window.setTimeout(() => {
+    serverSyncTimer = null;
+    void fetch("/api/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ desktopPrefs: payload }),
+    }).catch(() => {
+      // Best-effort persistence sync
+    });
+  }, 180);
+}
+
 export function loadDesktopPrefs(): DesktopUserPreferences {
   if (typeof window === "undefined") return { ...DEFAULT_DESKTOP_PREFS };
   const legacy = readLegacyOverrides();
@@ -126,85 +245,8 @@ export function loadDesktopPrefs(): DesktopUserPreferences {
         ...legacy,
       };
     }
-    const parsed = JSON.parse(raw) as Partial<DesktopUserPreferences>;
-    return {
-      showFocusTimer:
-        typeof parsed.showFocusTimer === "boolean"
-          ? parsed.showFocusTimer
-          : DEFAULT_DESKTOP_PREFS.showFocusTimer,
-      showPugMeadow:
-        typeof parsed.showPugMeadow === "boolean"
-          ? parsed.showPugMeadow
-          : DEFAULT_DESKTOP_PREFS.showPugMeadow,
-      showOutlineBtn:
-        typeof parsed.showOutlineBtn === "boolean"
-          ? parsed.showOutlineBtn
-          : DEFAULT_DESKTOP_PREFS.showOutlineBtn,
-      showFlashcardsBtn:
-        typeof parsed.showFlashcardsBtn === "boolean"
-          ? parsed.showFlashcardsBtn
-          : DEFAULT_DESKTOP_PREFS.showFlashcardsBtn,
-      showSplitNoteBtn:
-        typeof parsed.showSplitNoteBtn === "boolean"
-          ? parsed.showSplitNoteBtn
-          : DEFAULT_DESKTOP_PREFS.showSplitNoteBtn,
-      showWordCountBar:
-        typeof parsed.showWordCountBar === "boolean"
-          ? parsed.showWordCountBar
-          : DEFAULT_DESKTOP_PREFS.showWordCountBar,
-      smartTypography:
-        typeof parsed.smartTypography === "boolean"
-          ? parsed.smartTypography
-          : DEFAULT_DESKTOP_PREFS.smartTypography,
-      smartMarkdownPaste:
-        typeof parsed.smartMarkdownPaste === "boolean"
-          ? parsed.smartMarkdownPaste
-          : DEFAULT_DESKTOP_PREFS.smartMarkdownPaste,
-      aiEnabled:
-        typeof parsed.aiEnabled === "boolean"
-          ? parsed.aiEnabled
-          : DEFAULT_DESKTOP_PREFS.aiEnabled,
-      aiProvider: isValidAiProvider(parsed.aiProvider)
-        ? parsed.aiProvider
-        : DEFAULT_DESKTOP_PREFS.aiProvider,
-      aiBaseUrl:
-        typeof parsed.aiBaseUrl === "string" && parsed.aiBaseUrl.trim()
-          ? parsed.aiBaseUrl.trim()
-          : DEFAULT_DESKTOP_PREFS.aiBaseUrl,
-      aiModel:
-        typeof parsed.aiModel === "string"
-          ? parsed.aiModel.trim()
-          : DEFAULT_DESKTOP_PREFS.aiModel,
-      aiGeminiKey:
-        typeof parsed.aiGeminiKey === "string"
-          ? parsed.aiGeminiKey.trim()
-          : DEFAULT_DESKTOP_PREFS.aiGeminiKey,
-      editorFont:
-        legacy.editorFont ??
-        (isValidFont(parsed.editorFont)
-          ? parsed.editorFont
-          : DEFAULT_DESKTOP_PREFS.editorFont),
-      editorWidth:
-        legacy.editorWidth ??
-        (isValidWidth(parsed.editorWidth)
-          ? parsed.editorWidth
-          : DEFAULT_DESKTOP_PREFS.editorWidth),
-      editorPaper:
-        legacy.editorPaper ??
-        (isValidPaper(parsed.editorPaper)
-          ? parsed.editorPaper
-          : DEFAULT_DESKTOP_PREFS.editorPaper),
-      editorZoom:
-        legacy.editorZoom ??
-        (parsed.editorZoom !== undefined
-          ? clampZoomPercent(parsed.editorZoom)
-          : DEFAULT_DESKTOP_PREFS.editorZoom),
-      sortMode:
-        legacy.sortMode ??
-        (isValidSort(parsed.sortMode)
-          ? parsed.sortMode
-          : DEFAULT_DESKTOP_PREFS.sortMode),
-    };
+    const parsed = JSON.parse(raw) as Partial<Record<string, unknown>>;
+    return normalizePrefsObject(parsed, legacy);
   } catch {
     return {
       ...DEFAULT_DESKTOP_PREFS,
@@ -213,18 +255,71 @@ export function loadDesktopPrefs(): DesktopUserPreferences {
   }
 }
 
+export async function hydrateDesktopPrefsFromServer(): Promise<DesktopUserPreferences | null> {
+  if (typeof window === "undefined") return null;
+  try {
+    const res = await fetch("/api/settings", { cache: "no-store" });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      desktopPrefs?: Partial<Record<string, unknown>> | null;
+    };
+    if (
+      !data.desktopPrefs ||
+      typeof data.desktopPrefs !== "object" ||
+      Array.isArray(data.desktopPrefs)
+    ) {
+      return null;
+    }
+    const normalized = normalizePrefsObject(data.desktopPrefs);
+    writePrefsToLocalStorage(normalized);
+    window.dispatchEvent(new CustomEvent(PREFS_CHANGED_EVENT, { detail: normalized }));
+    return normalized;
+  } catch {
+    return null;
+  }
+}
+
+export async function migrateLegacyLocalStorageGeminiKey(): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  try {
+    const raw = window.localStorage.getItem(DESKTOP_PREFS_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const legacyKey =
+      typeof parsed.aiGeminiKey === "string" ? parsed.aiGeminiKey.trim() : "";
+    if (!("aiGeminiKey" in parsed)) return false;
+
+    let migrated = false;
+    if (legacyKey) {
+      const res = await fetch("/api/ai/secret", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ geminiKey: legacyKey }),
+      });
+      if (!res.ok) return false;
+      migrated = true;
+    }
+
+    delete parsed.aiGeminiKey;
+    window.localStorage.setItem(DESKTOP_PREFS_STORAGE_KEY, JSON.stringify(parsed));
+    return migrated;
+  } catch {
+    return false;
+  }
+}
+
 export function saveDesktopPrefs(
   patch: Partial<DesktopUserPreferences>
 ): DesktopUserPreferences {
   const current = loadDesktopPrefs();
-  const next: DesktopUserPreferences = {
+  const next = sanitizePrefsForPersistence({
     ...current,
     ...patch,
     editorZoom:
       patch.editorZoom !== undefined
         ? clampZoomPercent(patch.editorZoom)
         : current.editorZoom,
-  };
+  });
   if (typeof window === "undefined") return next;
   try {
     window.localStorage.setItem(DESKTOP_PREFS_STORAGE_KEY, JSON.stringify(next));
@@ -246,6 +341,7 @@ export function saveDesktopPrefs(
     if (patch.sortMode !== undefined) {
       window.localStorage.setItem(SORT_STORAGE_KEY, next.sortMode);
     }
+    scheduleServerPrefsSync(next);
     window.dispatchEvent(new CustomEvent(PREFS_CHANGED_EVENT, { detail: next }));
   } catch {
     // Ignore storage write errors
@@ -254,15 +350,11 @@ export function saveDesktopPrefs(
 }
 
 export function resetDesktopPrefs(): DesktopUserPreferences {
-  const next = { ...DEFAULT_DESKTOP_PREFS };
+  const next = sanitizePrefsForPersistence({ ...DEFAULT_DESKTOP_PREFS });
   if (typeof window === "undefined") return next;
   try {
-    window.localStorage.setItem(DESKTOP_PREFS_STORAGE_KEY, JSON.stringify(next));
-    window.localStorage.setItem(FONT_STORAGE_KEY, next.editorFont);
-    window.localStorage.setItem(WIDTH_STORAGE_KEY, next.editorWidth);
-    window.localStorage.setItem(PAPER_STORAGE_KEY, next.editorPaper);
-    window.localStorage.setItem(ZOOM_STORAGE_KEY, "1");
-    window.localStorage.setItem(SORT_STORAGE_KEY, next.sortMode);
+    writePrefsToLocalStorage(next);
+    scheduleServerPrefsSync(next);
     window.dispatchEvent(new CustomEvent(PREFS_CHANGED_EVENT, { detail: next }));
   } catch {
     // Ignore storage write errors

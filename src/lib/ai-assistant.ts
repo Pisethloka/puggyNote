@@ -160,8 +160,63 @@ export function defaultBaseUrlForProvider(provider: AiProviderId): string {
   return "http://127.0.0.1:11434";
 }
 
+export interface GeminiSecretStatus {
+  hasGeminiKey: boolean;
+  maskedKey: string | null;
+  storage: string;
+}
+
+export async function fetchGeminiKeyStatus(): Promise<GeminiSecretStatus> {
+  const res = await fetch("/api/ai/secret", { cache: "no-store" });
+  const data = (await res.json().catch(() => ({}))) as Partial<GeminiSecretStatus> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || "Could not check saved Gemini API key.");
+  }
+  return {
+    hasGeminiKey: Boolean(data.hasGeminiKey),
+    maskedKey: typeof data.maskedKey === "string" ? data.maskedKey : null,
+    storage: typeof data.storage === "string" ? data.storage : "encrypted-file",
+  };
+}
+
+export async function saveGeminiKey(geminiKey: string): Promise<GeminiSecretStatus> {
+  const res = await fetch("/api/ai/secret", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ geminiKey: geminiKey.trim() }),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<GeminiSecretStatus> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || "Could not save Gemini API key.");
+  }
+  return {
+    hasGeminiKey: Boolean(data.hasGeminiKey),
+    maskedKey: typeof data.maskedKey === "string" ? data.maskedKey : null,
+    storage: typeof data.storage === "string" ? data.storage : "encrypted-file",
+  };
+}
+
+export async function deleteGeminiKey(): Promise<GeminiSecretStatus> {
+  const res = await fetch("/api/ai/secret", { method: "DELETE" });
+  const data = (await res.json().catch(() => ({}))) as Partial<GeminiSecretStatus> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || "Could not remove Gemini API key.");
+  }
+  return {
+    hasGeminiKey: Boolean(data.hasGeminiKey),
+    maskedKey: null,
+    storage: typeof data.storage === "string" ? data.storage : "encrypted-file",
+  };
+}
+
 export async function fetchInstalledAiModels(
-  prefs: Pick<DesktopUserPreferences, "aiProvider" | "aiBaseUrl" | "aiGeminiKey">
+  prefs: Pick<DesktopUserPreferences, "aiProvider" | "aiBaseUrl">
 ): Promise<string[]> {
   if (prefs.aiProvider === "gemini") {
     return GEMINI_FREE_MODELS;
@@ -310,34 +365,25 @@ export async function runRawAiPrompt(params: {
   }
 
   if (prefs.aiProvider === "gemini") {
-    const apiKey = prefs.aiGeminiKey.trim();
-    if (!apiKey) {
-      throw new Error("Enter your Gemini API key in Settings > AI Study.");
-    }
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-    const res = await fetch(url, {
+    const res = await fetch("/api/ai/chat", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+        provider: "gemini",
+        model,
+        systemPrompt,
+        userPrompt,
       }),
       signal,
     });
     const data = (await res.json().catch(() => ({}))) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      error?: { message?: string };
+      text?: string;
+      error?: string;
     };
     if (!res.ok) {
-      throw new Error(data.error?.message || `Gemini returned HTTP ${res.status}.`);
+      throw new Error(data.error || `Gemini returned HTTP ${res.status}.`);
     }
-    const out = (data.candidates?.[0]?.content?.parts ?? [])
-      .map((p) => p.text ?? "")
-      .join("")
-      .trim();
+    const out = (data.text ?? "").trim();
     if (!out) {
       throw new Error("Gemini returned an empty response.");
     }

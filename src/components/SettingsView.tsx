@@ -12,6 +12,7 @@ import type {
 } from "@/types/notes";
 import type { AmbientSoundId } from "@/lib/useFocusTimer";
 import {
+  PREFS_CHANGED_EVENT,
   loadDesktopPrefs,
   resetDesktopPrefs,
   saveDesktopPrefs,
@@ -21,9 +22,13 @@ import {
 import {
   GEMINI_FREE_MODELS,
   defaultBaseUrlForProvider,
+  deleteGeminiKey,
+  fetchGeminiKeyStatus,
   fetchInstalledAiModels,
   normalizeGeminiModel,
   runRawAiPrompt,
+  saveGeminiKey,
+  type GeminiSecretStatus,
 } from "@/lib/ai-assistant";
 import { spawnClickRipple } from "@/lib/motion";
 import {
@@ -242,7 +247,98 @@ export function SettingsView({
     kind: "ok" | "error";
     text: string;
   } | null>(null);
+  const [geminiSecret, setGeminiSecret] = useState<GeminiSecretStatus | null>(null);
+  const [geminiKeyDraft, setGeminiKeyDraft] = useState("");
+  const [editingGeminiKey, setEditingGeminiKey] = useState(false);
+  const [geminiSecretBusy, setGeminiSecretBusy] = useState(false);
+  const geminiCancelRef = useRef(false);
   const noticeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const syncPrefs = () => setPrefs(loadDesktopPrefs());
+    window.addEventListener(PREFS_CHANGED_EVENT, syncPrefs);
+    return () => window.removeEventListener(PREFS_CHANGED_EVENT, syncPrefs);
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== "ai") return;
+    let active = true;
+    void fetchGeminiKeyStatus()
+      .then((status) => {
+        if (active) setGeminiSecret(status);
+      })
+      .catch(() => {
+        if (active) {
+          setGeminiSecret({
+            hasGeminiKey: false,
+            maskedKey: null,
+            storage: "encrypted-file",
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeTab]);
+
+  const handleSaveGeminiKey = async (rawValue?: string): Promise<boolean> => {
+    const candidate = (rawValue ?? geminiKeyDraft).trim();
+    if (!candidate) {
+      setAiStatusMsg({
+        kind: "error",
+        text: "Paste a Gemini API key before saving.",
+      });
+      return false;
+    }
+    setGeminiSecretBusy(true);
+    setAiStatusMsg(null);
+    try {
+      const next = await saveGeminiKey(candidate);
+      setGeminiSecret(next);
+      setGeminiKeyDraft("");
+      setEditingGeminiKey(false);
+      flashSaved();
+      setAiStatusMsg({
+        kind: "ok",
+        text:
+          next.storage === "windows-dpapi"
+            ? "Gemini API key saved with Windows DPAPI encryption."
+            : "Gemini API key saved encrypted on this device.",
+      });
+      return true;
+    } catch (err) {
+      setAiStatusMsg({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Could not save Gemini API key.",
+      });
+      return false;
+    } finally {
+      setGeminiSecretBusy(false);
+    }
+  };
+
+  const handleDeleteGeminiKey = async () => {
+    setGeminiSecretBusy(true);
+    setAiStatusMsg(null);
+    try {
+      const next = await deleteGeminiKey();
+      setGeminiSecret(next);
+      setGeminiKeyDraft("");
+      setEditingGeminiKey(false);
+      flashSaved();
+      setAiStatusMsg({
+        kind: "ok",
+        text: "Saved Gemini API key removed from this device.",
+      });
+    } catch (err) {
+      setAiStatusMsg({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Could not remove Gemini API key.",
+      });
+    } finally {
+      setGeminiSecretBusy(false);
+    }
+  };
 
   const handleDetectAiModels = async () => {
     setAiModelsLoading(true);
@@ -281,6 +377,10 @@ export function SettingsView({
     setAiTestBusy(true);
     setAiStatusMsg(null);
     try {
+      if (prefs.aiProvider === "gemini" && geminiKeyDraft.trim()) {
+        const saved = await handleSaveGeminiKey(geminiKeyDraft);
+        if (!saved) return;
+      }
       const reply = await runRawAiPrompt({
         prefs,
         systemPrompt: "Reply with exactly: OK",
@@ -997,18 +1097,114 @@ export function SettingsView({
                     >
                       Gemini API Key
                     </label>
-                    <input
-                      id="ai-gemini-key-input"
-                      type="password"
-                      value={prefs.aiGeminiKey}
-                      onChange={(e) => updatePrefs({ aiGeminiKey: e.target.value })}
-                      placeholder="Stored only on this device"
-                      className="min-h-[40px] w-full rounded-lg border px-3 text-[13px] text-[var(--text-primary)]"
-                      style={{
-                        borderColor: "var(--border-control)",
-                        backgroundColor: "var(--bg-elevated)",
-                      }}
-                    />
+                    {geminiSecret?.hasGeminiKey && !editingGeminiKey ? (
+                      <div
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2.5"
+                        style={{
+                          borderColor: "var(--border-control)",
+                          backgroundColor: "var(--bg-elevated)",
+                        }}
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="font-mono text-[13px] font-semibold text-[var(--text-primary)]">
+                            {geminiSecret.maskedKey || "Saved"}
+                          </p>
+                          <p className="text-[11.5px] text-[var(--text-secondary)]">
+                            {geminiSecret.storage === "windows-dpapi"
+                              ? "Saved securely with Windows DPAPI (excluded from backups)"
+                              : "Saved encrypted on this device (excluded from backups)"}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={geminiSecretBusy}
+                            onClick={() => {
+                              setEditingGeminiKey(true);
+                              setGeminiKeyDraft("");
+                              setAiStatusMsg(null);
+                            }}
+                            className="ui-press min-h-[34px] cursor-pointer rounded-md border px-3 text-[12px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-60"
+                            style={{ borderColor: "var(--border-control)" }}
+                          >
+                            Replace Key
+                          </button>
+                          <button
+                            type="button"
+                            disabled={geminiSecretBusy}
+                            onClick={() => void handleDeleteGeminiKey()}
+                            className="ui-press min-h-[34px] cursor-pointer rounded-md border px-3 text-[12px] font-semibold hover:bg-[var(--danger-hover-bg)] disabled:opacity-60"
+                            style={{
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--danger)",
+                            }}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void handleSaveGeminiKey();
+                        }}
+                        className="flex flex-wrap items-center gap-2"
+                      >
+                        <input
+                          id="ai-gemini-key-input"
+                          type="password"
+                          autoComplete="off"
+                          spellCheck={false}
+                          value={geminiKeyDraft}
+                          onChange={(e) => setGeminiKeyDraft(e.target.value)}
+                          onBlur={() => {
+                            if (geminiCancelRef.current) {
+                              geminiCancelRef.current = false;
+                              return;
+                            }
+                            if (geminiKeyDraft.trim() && !geminiSecretBusy) {
+                              void handleSaveGeminiKey(geminiKeyDraft);
+                            }
+                          }}
+                          placeholder="Paste your Gemini API key"
+                          className="min-h-[40px] min-w-[220px] flex-1 rounded-lg border px-3 text-[13px] text-[var(--text-primary)]"
+                          style={{
+                            borderColor: "var(--border-control)",
+                            backgroundColor: "var(--bg-elevated)",
+                          }}
+                        />
+                        <button
+                          type="submit"
+                          disabled={geminiSecretBusy || !geminiKeyDraft.trim()}
+                          className="ui-press min-h-[40px] cursor-pointer rounded-lg border px-4 text-[13px] font-semibold hover:bg-[var(--surface-hover)] disabled:opacity-50"
+                          style={{
+                            borderColor: "var(--accent)",
+                            backgroundColor: "var(--surface-selected)",
+                            color: "var(--accent)",
+                          }}
+                        >
+                          {geminiSecretBusy ? "Saving..." : "Save Key"}
+                        </button>
+                        {geminiSecret?.hasGeminiKey && (
+                          <button
+                            type="button"
+                            onMouseDown={() => {
+                              geminiCancelRef.current = true;
+                            }}
+                            onClick={() => {
+                              geminiCancelRef.current = false;
+                              setGeminiKeyDraft("");
+                              setEditingGeminiKey(false);
+                            }}
+                            className="ui-press min-h-[40px] cursor-pointer rounded-lg border px-3 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          >
+                            Cancel
+                          </button>
+                        )}
+                      </form>
+                    )}
                   </div>
                   <div>
                     <p className="mb-1.5 text-[12px] font-semibold text-[var(--text-secondary)]">
@@ -1079,7 +1275,9 @@ export function SettingsView({
                   {aiTestBusy ? "Testing..." : "Test Connection"}
                 </button>
                 <span className="text-[12px] text-[var(--text-secondary)]">
-                  Local servers are restricted to 127.0.0.1, localhost, or [::1].
+                  {prefs.aiProvider === "gemini"
+                    ? "Key is encrypted on this device and excluded from backups."
+                    : "Local servers are restricted to 127.0.0.1, localhost, or [::1]."}
                 </span>
               </div>
 

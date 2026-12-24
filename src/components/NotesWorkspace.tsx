@@ -32,7 +32,12 @@ import { formatShortDateLabel, toLocalDateKey } from "@/lib/calendar";
 import { isTaskCompletedOnDate } from "@/lib/calendar-tasks";
 import { formatTimerClock, useFocusTimer } from "@/lib/useFocusTimer";
 import { installGlobalClickMotion, spawnClickRipple } from "@/lib/motion";
-import { loadDesktopPrefs, saveDesktopPrefs } from "@/lib/user-preferences";
+import {
+  hydrateDesktopPrefsFromServer,
+  loadDesktopPrefs,
+  migrateLegacyLocalStorageGeminiKey,
+  saveDesktopPrefs,
+} from "@/lib/user-preferences";
 import { StyledSelect, type StyledSelectOption } from "@/components/StyledSelect";
 import { Sidebar, type DragPayload } from "@/components/Sidebar";
 import { DesktopTitlebar } from "@/components/DesktopTitlebar";
@@ -360,6 +365,15 @@ export function NotesWorkspace() {
       setLoading(false);
     }
   }, [applyWorkspace]);
+
+  useEffect(() => {
+    void hydrateDesktopPrefsFromServer().then((hydrated) => {
+      if (hydrated) {
+        setSortMode(hydrated.sortMode);
+      }
+    });
+    void migrateLegacyLocalStorageGeminiKey();
+  }, []);
 
   useEffect(() => {
     let active = true;

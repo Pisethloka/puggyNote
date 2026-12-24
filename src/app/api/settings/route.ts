@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   getAutoSyncExports,
+  getDesktopPrefsJson,
   getHintsDismissed,
   setAutoSyncExports,
+  setDesktopPrefsJson,
   setHintsDismissed,
 } from "@/lib/db";
 
@@ -15,6 +17,7 @@ export async function GET() {
       {
         autoSyncExports: getAutoSyncExports(),
         hintsDismissed: getHintsDismissed(),
+        desktopPrefs: getDesktopPrefsJson(),
       },
       { status: 200 }
     );
@@ -26,7 +29,11 @@ export async function GET() {
 }
 
 export async function PATCH(request: NextRequest) {
-  let body: { autoSyncExports?: unknown; hintsDismissed?: unknown };
+  let body: {
+    autoSyncExports?: unknown;
+    hintsDismissed?: unknown;
+    desktopPrefs?: unknown;
+  };
   try {
     body = await request.json();
   } catch {
@@ -35,9 +42,11 @@ export async function PATCH(request: NextRequest) {
 
   const hasAutoSync = typeof body.autoSyncExports === "boolean";
   const hasHintsDismissed = typeof body.hintsDismissed === "boolean";
-  if (!hasAutoSync && !hasHintsDismissed) {
+  const hasDesktopPrefs =
+    body.desktopPrefs !== undefined && body.desktopPrefs !== null;
+  if (!hasAutoSync && !hasHintsDismissed && !hasDesktopPrefs) {
     return NextResponse.json(
-      { error: "At least one settings boolean is required." },
+      { error: "At least one settings field is required." },
       { status: 400 }
     );
   }
@@ -48,10 +57,15 @@ export async function PATCH(request: NextRequest) {
       hintsDismissed = setHintsDismissed(body.hintsDismissed as boolean);
     }
 
+    let desktopPrefs = getDesktopPrefsJson();
+    if (hasDesktopPrefs) {
+      desktopPrefs = setDesktopPrefsJson(body.desktopPrefs);
+    }
+
     if (hasAutoSync) {
       const syncResult = setAutoSyncExports(body.autoSyncExports as boolean);
       return NextResponse.json(
-        { ...syncResult, hintsDismissed },
+        { ...syncResult, hintsDismissed, desktopPrefs },
         { status: 200 }
       );
     }
@@ -60,6 +74,7 @@ export async function PATCH(request: NextRequest) {
       {
         autoSyncExports: getAutoSyncExports(),
         hintsDismissed,
+        desktopPrefs,
       },
       { status: 200 }
     );

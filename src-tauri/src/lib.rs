@@ -1,5 +1,6 @@
 mod db;
 mod lock;
+mod secrets;
 mod server;
 
 use serde::{Deserialize, Serialize};

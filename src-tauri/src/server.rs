@@ -133,6 +133,7 @@ struct UpdateCalendarTaskBody {
 struct UpdateSettingsBody {
     auto_sync_exports: Option<bool>,
     hints_dismissed: Option<bool>,
+    desktop_prefs: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -313,6 +314,12 @@ pub fn build_router_with_callbacks(
         .route("/api/internal/window/action", post(window_action_route))
         .route("/api/ai/models", post(ai_list_models))
         .route("/api/ai/chat", post(ai_chat))
+        .route(
+            "/api/ai/secret",
+            get(ai_get_secret)
+                .put(ai_put_secret)
+                .delete(ai_delete_secret),
+        )
         .fallback(static_asset_handler)
         .with_state(state)
 }
@@ -824,11 +831,16 @@ async fn get_settings(State(state): State<AppState>) -> Response {
         Ok(v) => v,
         Err(err) => return error_response(err),
     };
+    let desktop_prefs = match state.db.get_desktop_prefs() {
+        Ok(v) => v,
+        Err(err) => return error_response(err),
+    };
     (
         StatusCode::OK,
         Json(json!({
             "autoSyncExports": auto_sync,
-            "hintsDismissed": hints_dismissed
+            "hintsDismissed": hints_dismissed,
+            "desktopPrefs": desktop_prefs,
         })),
     )
         .into_response()
@@ -838,10 +850,13 @@ async fn update_settings(
     State(state): State<AppState>,
     Json(body): Json<UpdateSettingsBody>,
 ) -> Response {
-    if body.auto_sync_exports.is_none() && body.hints_dismissed.is_none() {
+    if body.auto_sync_exports.is_none()
+        && body.hints_dismissed.is_none()
+        && body.desktop_prefs.is_none()
+    {
         return (
             StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "At least one settings boolean is required." })),
+            Json(json!({ "error": "At least one settings field is required." })),
         )
             .into_response();
     }
@@ -858,6 +873,18 @@ async fn update_settings(
         }
     };
 
+    let desktop_prefs = if let Some(prefs) = body.desktop_prefs {
+        match state.db.set_desktop_prefs(prefs) {
+            Ok(v) => Some(v),
+            Err(err) => return error_response(err),
+        }
+    } else {
+        match state.db.get_desktop_prefs() {
+            Ok(v) => v,
+            Err(err) => return error_response(err),
+        }
+    };
+
     if let Some(enabled) = body.auto_sync_exports {
         return match state.db.set_auto_sync_exports(enabled) {
             Ok(result) => (
@@ -868,6 +895,7 @@ async fn update_settings(
                     "exportedFolders": result.exported_folders,
                     "exportDir": result.export_dir,
                     "hintsDismissed": hints_dismissed,
+                    "desktopPrefs": desktop_prefs,
                 })),
             )
                 .into_response(),
@@ -884,6 +912,7 @@ async fn update_settings(
         Json(json!({
             "autoSyncExports": auto_sync,
             "hintsDismissed": hints_dismissed,
+            "desktopPrefs": desktop_prefs,
         })),
     )
         .into_response()
@@ -1637,15 +1666,98 @@ async fn ai_list_models(Json(body): Json<AiModelsBody>) -> Response {
     }
 }
 
-async fn ai_chat(Json(body): Json<AiChatBody>) -> Response {
-    let provider = if body.provider.as_deref() == Some("openai-local") {
-        "openai-local"
-    } else {
-        "ollama"
-    };
-    let model = body.model.as_deref().unwrap_or("").trim();
-    let system_prompt = body.system_prompt.as_deref().unwrap_or("");
-    let user_prompt = body.user_prompt.as_deref().unwrap_or("");
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AiSecretBody {
+    gemini_key: Option<String>,
+}
+
+async fn ai_get_secret(State(state): State<AppState>) -> Response {
+    let data_dir = state.db.data_dir().to_path_buf();
+    let res = tokio::task::spawn_blocking(move || crate::secrets::get_gemini_key_status(&data_dir))
+        .await
+        .unwrap_or_else(|_| Err("Failed to inspect saved API key.".to_string()));
+    match res {
+        Ok((has_key, masked_key)) => (
+            StatusCode::OK,
+            Json(json!({
+                "hasGeminiKey": has_key,
+                "maskedKey": masked_key,
+                "storage": crate::secrets::storage_backend_name(),
+            })),
+        )
+            .into_response(),
+        Err(msg) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": msg })),
+        )
+            .into_response(),
+    }
+}
+
+async fn ai_put_secret(
+    State(state): State<AppState>,
+    Json(body): Json<AiSecretBody>,
+) -> Response {
+    let raw = body.gemini_key.unwrap_or_default();
+    if let Err(msg) = crate::secrets::validate_api_key(&raw) {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
+    }
+    let data_dir = state.db.data_dir().to_path_buf();
+    let res = tokio::task::spawn_blocking(move || crate::secrets::save_gemini_key(&data_dir, &raw))
+        .await
+        .unwrap_or_else(|_| Err("Failed to save API key.".to_string()));
+    match res {
+        Ok(masked_key) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "hasGeminiKey": true,
+                "maskedKey": masked_key,
+                "storage": crate::secrets::storage_backend_name(),
+            })),
+        )
+            .into_response(),
+        Err(msg) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": msg })),
+        )
+            .into_response(),
+    }
+}
+
+async fn ai_delete_secret(State(state): State<AppState>) -> Response {
+    let data_dir = state.db.data_dir().to_path_buf();
+    let res = tokio::task::spawn_blocking(move || crate::secrets::delete_gemini_key(&data_dir))
+        .await
+        .unwrap_or_else(|_| Err("Failed to delete API key.".to_string()));
+    match res {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "hasGeminiKey": false,
+                "maskedKey": serde_json::Value::Null,
+                "storage": crate::secrets::storage_backend_name(),
+            })),
+        )
+            .into_response(),
+        Err(msg) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": msg })),
+        )
+            .into_response(),
+    }
+}
+
+async fn ai_chat(
+    State(state): State<AppState>,
+    Json(body): Json<AiChatBody>,
+) -> Response {
+    let provider_raw = body.provider.as_deref().unwrap_or("ollama");
+    let model = body.model.as_deref().unwrap_or("").trim().to_string();
+    let system_prompt = body.system_prompt.as_deref().unwrap_or("").to_string();
+    let user_prompt = body.user_prompt.as_deref().unwrap_or("").to_string();
 
     if model.is_empty() {
         return (
@@ -1661,6 +1773,68 @@ async fn ai_chat(Json(body): Json<AiChatBody>) -> Response {
         )
             .into_response();
     }
+
+    if provider_raw == "gemini" {
+        let valid_model = match crate::secrets::validate_gemini_model(&model) {
+            Ok(m) => m,
+            Err(msg) => {
+                return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
+            }
+        };
+        let data_dir = state.db.data_dir().to_path_buf();
+        let key_opt = match tokio::task::spawn_blocking(move || {
+            crate::secrets::load_gemini_key(&data_dir)
+        })
+        .await
+        .unwrap_or_else(|_| Err("Failed to load saved Gemini API key.".to_string()))
+        {
+            Ok(k) => k,
+            Err(msg) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": msg })),
+                )
+                    .into_response();
+            }
+        };
+        let Some(api_key) = key_opt else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "Save your Gemini API key in Settings > AI Study first." })),
+            )
+                .into_response();
+        };
+
+        let result = tokio::task::spawn_blocking(move || {
+            crate::secrets::call_gemini_generate_content(
+                &api_key,
+                &valid_model,
+                &system_prompt,
+                &user_prompt,
+            )
+        })
+        .await
+        .unwrap_or_else(|_| Err("Gemini request failed unexpectedly.".to_string()));
+
+        return match result {
+            Ok(text) => (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "text": text })),
+            )
+                .into_response(),
+            Err(msg) => (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "error": msg })),
+            )
+                .into_response(),
+        };
+    }
+
+    let provider = if provider_raw == "openai-local" {
+        "openai-local"
+    } else {
+        "ollama"
+    };
 
     let default_base = if provider == "openai-local" {
         "http://127.0.0.1:1234"
@@ -2985,5 +3159,175 @@ mod tests {
         assert!(parse_loopback_base_url("https://example.com").is_err());
         assert!(parse_loopback_base_url("http://169.254.169.254").is_err());
         assert!(parse_loopback_base_url("http://192.168.1.5:11434").is_err());
+    }
+
+    #[tokio::test]
+    async fn ai_secret_put_get_delete_never_leaks_raw_key_or_enters_backup() {
+        let dir = std::env::temp_dir().join(format!("notes_secret_srv_{}", Uuid::new_v4()));
+        let db = DbState::open(&dir).expect("open db");
+        let app = build_router(db.clone());
+        let raw_key = "AIzaSyVerySecretTestKey1234567890XYZW";
+
+        let put_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/ai/secret")
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "geminiKey": raw_key }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(put_res.status(), StatusCode::OK);
+        let put_bytes = to_bytes(put_res.into_body(), 1024 * 1024).await.unwrap();
+        let put_text = String::from_utf8_lossy(&put_bytes);
+        assert!(!put_text.contains(raw_key));
+        let put_json: serde_json::Value = serde_json::from_slice(&put_bytes).unwrap();
+        assert_eq!(put_json["hasGeminiKey"], json!(true));
+        assert_eq!(put_json["maskedKey"], json!("AIza••••XYZW"));
+
+        let get_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/ai/secret")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(get_res.status(), StatusCode::OK);
+        let get_bytes = to_bytes(get_res.into_body(), 1024 * 1024).await.unwrap();
+        let get_text = String::from_utf8_lossy(&get_bytes);
+        assert!(!get_text.contains(raw_key));
+        let get_json: serde_json::Value = serde_json::from_slice(&get_bytes).unwrap();
+        assert_eq!(get_json["hasGeminiKey"], json!(true));
+        assert_eq!(get_json["maskedKey"], json!("AIza••••XYZW"));
+
+        let backup_bytes = db.create_backup_zip().expect("backup zip");
+        let backup_str = String::from_utf8_lossy(&backup_bytes);
+        assert!(!backup_str.contains("gemini-key.dpapi"));
+        assert!(!backup_str.contains(raw_key));
+
+        let del_res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/api/ai/secret")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(del_res.status(), StatusCode::OK);
+        let del_json: serde_json::Value =
+            serde_json::from_slice(&to_bytes(del_res.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(del_json["hasGeminiKey"], json!(false));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn ai_chat_gemini_requires_saved_key_and_valid_model() {
+        let (app, dir) = test_router();
+
+        let bad_model_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/ai/chat")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "provider": "gemini",
+                            "model": "../evil",
+                            "userPrompt": "Hello"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_model_res.status(), StatusCode::BAD_REQUEST);
+
+        let no_key_res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/ai/chat")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "provider": "gemini",
+                            "model": "gemini-3.5-flash-lite",
+                            "userPrompt": "Hello"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(no_key_res.status(), StatusCode::BAD_REQUEST);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn settings_persists_desktop_prefs_and_strips_gemini_key() {
+        let (app, dir) = test_router();
+
+        let patch_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PATCH")
+                    .uri("/api/settings")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "desktopPrefs": {
+                                "aiProvider": "gemini",
+                                "aiModel": "gemini-3.5-flash-lite",
+                                "aiGeminiKey": "should-never-store"
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(patch_res.status(), StatusCode::OK);
+
+        let get_res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/settings")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(get_res.status(), StatusCode::OK);
+        let get_bytes = to_bytes(get_res.into_body(), 1024 * 1024).await.unwrap();
+        let get_text = String::from_utf8_lossy(&get_bytes);
+        assert!(!get_text.contains("should-never-store"));
+        let get_json: serde_json::Value = serde_json::from_slice(&get_bytes).unwrap();
+        assert_eq!(get_json["desktopPrefs"]["aiProvider"], json!("gemini"));
+        assert_eq!(
+            get_json["desktopPrefs"]["aiModel"],
+            json!("gemini-3.5-flash-lite")
+        );
+        assert!(get_json["desktopPrefs"].get("aiGeminiKey").is_none());
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

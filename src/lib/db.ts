@@ -666,6 +666,42 @@ export function setHintsDismissed(dismissed: boolean): boolean {
   return dismissed;
 }
 
+export function getDesktopPrefsJson(): Record<string, unknown> | null {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT value FROM meta WHERE key = 'desktop_prefs'")
+    .get() as { value: string } | undefined;
+  if (!row?.value) return null;
+  try {
+    const parsed = JSON.parse(row.value) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    const clean = { ...(parsed as Record<string, unknown>) };
+    delete clean.aiGeminiKey;
+    return clean;
+  } catch {
+    return null;
+  }
+}
+
+export function setDesktopPrefsJson(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("desktopPrefs must be a JSON object.");
+  }
+  const clean = { ...(raw as Record<string, unknown>) };
+  delete clean.aiGeminiKey;
+  const serialized = JSON.stringify(clean);
+  if (serialized.length > 16 * 1024) {
+    throw new Error("desktopPrefs payload exceeds 16 KB limit.");
+  }
+  const db = getDb();
+  db.prepare(
+    "INSERT OR REPLACE INTO meta (key, value) VALUES ('desktop_prefs', ?)"
+  ).run(serialized);
+  return clean;
+}
+
 export function getWorkspaceData(): WorkspaceData {
   const db = getDb();
   const activeLockMap = buildActiveFolderLockMap(db);

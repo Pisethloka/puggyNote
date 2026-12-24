@@ -602,6 +602,10 @@ impl DbState {
         })
     }
 
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
     fn with_conn<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T, DbError>) -> Result<T, DbError> {
         let mut guard = self
             .conn
@@ -2572,6 +2576,58 @@ impl DbState {
             self.maybe_auto_sync_exports();
         }
         Ok(result)
+    }
+
+    pub fn get_desktop_prefs(&self) -> Result<Option<serde_json::Value>, DbError> {
+        self.with_conn(|conn| {
+            let val: Option<String> = conn
+                .query_row(
+                    "SELECT value FROM meta WHERE key = 'desktop_prefs'",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| DbError::Internal(e.to_string()))?;
+            let Some(raw) = val else {
+                return Ok(None);
+            };
+            let Ok(mut parsed) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                return Ok(None);
+            };
+            if let Some(map) = parsed.as_object_mut() {
+                map.remove("aiGeminiKey");
+                Ok(Some(parsed))
+            } else {
+                Ok(None)
+            }
+        })
+    }
+
+    pub fn set_desktop_prefs(
+        &self,
+        mut val: serde_json::Value,
+    ) -> Result<serde_json::Value, DbError> {
+        let Some(map) = val.as_object_mut() else {
+            return Err(DbError::BadRequest(
+                "desktopPrefs must be a JSON object.".to_string(),
+            ));
+        };
+        map.remove("aiGeminiKey");
+        let serialized = serde_json::to_string(&val)
+            .map_err(|e| DbError::BadRequest(format!("Invalid desktopPrefs JSON: {e}")))?;
+        if serialized.len() > 16 * 1024 {
+            return Err(DbError::BadRequest(
+                "desktopPrefs payload exceeds 16 KB limit.".to_string(),
+            ));
+        }
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('desktop_prefs', ?1)",
+                params![serialized],
+            )
+            .map_err(|e| DbError::Internal(e.to_string()))?;
+            Ok(val)
+        })
     }
 
     pub fn get_auto_sync_exports(&self) -> Result<bool, DbError> {

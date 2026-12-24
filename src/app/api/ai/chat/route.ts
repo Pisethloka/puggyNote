@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { loadGeminiSecret, validateGeminiModel } from "@/lib/ai-secret-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,7 +30,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  const provider = body.provider === "openai-local" ? "openai-local" : "ollama";
+  const rawProvider = typeof body.provider === "string" ? body.provider : "ollama";
   const model = typeof body.model === "string" ? body.model.trim() : "";
   const systemPrompt =
     typeof body.systemPrompt === "string" ? body.systemPrompt : "";
@@ -41,6 +42,83 @@ export async function POST(request: NextRequest) {
   if (!userPrompt.trim()) {
     return NextResponse.json({ error: "Missing prompt text." }, { status: 400 });
   }
+
+  if (rawProvider === "gemini") {
+    let validModel: string;
+    try {
+      validModel = validateGeminiModel(model);
+    } catch (err) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : "Invalid Gemini model name." },
+        { status: 400 }
+      );
+    }
+
+    let apiKey: string | null;
+    try {
+      apiKey = loadGeminiSecret();
+    } catch (err) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : "Failed to load saved Gemini API key." },
+        { status: 500 }
+      );
+    }
+
+    if (!apiKey) {
+      return NextResponse.json(
+        { error: "Save your Gemini API key in Settings > AI Study first." },
+        { status: 400 }
+      );
+    }
+
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(validModel)}:generateContent`;
+    const geminiBody = systemPrompt.trim()
+      ? {
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+        }
+      : {
+          contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+        };
+
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        body: JSON.stringify(geminiBody),
+        signal: AbortSignal.timeout(120000),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        const msg = (data.error?.message || `Gemini returned HTTP ${res.status}.`).replaceAll(
+          apiKey,
+          "[redacted]"
+        );
+        return NextResponse.json({ error: msg }, { status: 502 });
+      }
+      const out = (data.candidates?.[0]?.content?.parts ?? [])
+        .map((p) => p.text ?? "")
+        .join("")
+        .trim();
+      if (!out) {
+        return NextResponse.json({ error: "Gemini returned an empty response." }, { status: 502 });
+      }
+      return NextResponse.json({ ok: true, text: out }, { status: 200 });
+    } catch {
+      return NextResponse.json(
+        { error: "Could not reach Gemini API. Check your internet connection." },
+        { status: 502 }
+      );
+    }
+  }
+
+  const provider = rawProvider === "openai-local" ? "openai-local" : "ollama";
 
   const rawBase =
     typeof body.baseUrl === "string" && body.baseUrl.trim()
