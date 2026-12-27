@@ -58,6 +58,7 @@ import { spawnClickRipple } from "@/lib/motion";
 import {
   loadDesktopPrefs,
   PREFS_CHANGED_EVENT,
+  saveDesktopPrefs,
   type DesktopUserPreferences,
 } from "@/lib/user-preferences";
 import { FolderIcon } from "@/components/icons/FolderIcon";
@@ -456,6 +457,10 @@ function NoteEditorInner({
   const noteIdRef = useRef(note.id);
   const lastSavedRef = useRef({ title: note.title, content: note.content });
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveSeqRef = useRef(0);
+  const isFlushingRef = useRef(false);
+  const skipScheduleDuringFlushRef = useRef(false);
+  const mountedRef = useRef(true);
   const editorRootRef = useRef<HTMLDivElement>(null);
   const richEditorRef = useRef<RichDocumentHandle>(null);
   const rawTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -536,11 +541,7 @@ function NoteEditorInner({
     const rounded = Number(clampZoom(nextValue).toFixed(2));
     contentZoomRef.current = rounded;
     setContentZoom(rounded);
-    try {
-      window.localStorage.setItem(ZOOM_STORAGE_KEY, String(rounded));
-    } catch {
-      // Ignore storage write errors
-    }
+    saveDesktopPrefs({ editorZoom: Math.round(rounded * 100) });
   }, []);
 
   const stepContentZoom = useCallback(
@@ -551,27 +552,15 @@ function NoteEditorInner({
   );
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(FONT_STORAGE_KEY, fontFamily);
-    } catch {
-      // Ignore storage errors
-    }
+    saveDesktopPrefs({ editorFont: fontFamily });
   }, [fontFamily]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(WIDTH_STORAGE_KEY, widthMode);
-    } catch {
-      // Ignore storage errors
-    }
+    saveDesktopPrefs({ editorWidth: widthMode });
   }, [widthMode]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(PAPER_STORAGE_KEY, paperStyle);
-    } catch {
-      // Ignore storage errors
-    }
+    saveDesktopPrefs({ editorPaper: paperStyle });
   }, [paperStyle]);
 
   useEffect(() => {
@@ -592,12 +581,17 @@ function NoteEditorInner({
   }, [content]);
 
   const flushSave = useCallback(async () => {
+    if (!rawMarkdownMode && richEditorRef.current) {
+      skipScheduleDuringFlushRef.current = true;
+      try {
+        contentRef.current = richEditorRef.current.flushMarkdown();
+      } finally {
+        skipScheduleDuringFlushRef.current = false;
+      }
+    }
     if (timerRef.current) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
-    }
-    if (!rawMarkdownMode && richEditorRef.current) {
-      contentRef.current = richEditorRef.current.flushMarkdown();
     }
 
     const nextTitle = titleRef.current.trim() || "Untitled Note";
@@ -607,23 +601,44 @@ function NoteEditorInner({
       nextTitle === lastSavedRef.current.title &&
       nextContent === lastSavedRef.current.content
     ) {
-      setSaveState("saved");
+      if (!isFlushingRef.current) {
+        setSaveState("saved");
+      }
       return;
     }
 
+    const seq = ++saveSeqRef.current;
+    isFlushingRef.current = true;
     setSaveState("saving");
     setSaveError(null);
     try {
       await onSaveNote(note.id, { title: nextTitle, content: nextContent });
-      lastSavedRef.current = { title: nextTitle, content: nextContent };
-      setSaveState("saved");
+      if (seq === saveSeqRef.current) {
+        lastSavedRef.current = { title: nextTitle, content: nextContent };
+        if (mountedRef.current) {
+          const latestTitle = titleRef.current.trim() || "Untitled Note";
+          const latestContent = contentRef.current;
+          if (latestTitle === nextTitle && latestContent === nextContent) {
+            setSaveState("saved");
+          } else {
+            setSaveState("unsaved");
+          }
+        }
+      }
     } catch (err) {
-      setSaveState("error");
-      setSaveError(err instanceof Error ? err.message : "Could not save changes.");
+      if (seq === saveSeqRef.current && mountedRef.current) {
+        setSaveState("error");
+        setSaveError(err instanceof Error ? err.message : "Could not save changes.");
+      }
+    } finally {
+      if (seq === saveSeqRef.current) {
+        isFlushingRef.current = false;
+      }
     }
   }, [note.id, onSaveNote, rawMarkdownMode]);
 
   const scheduleSave = useCallback(() => {
+    if (skipScheduleDuringFlushRef.current) return;
     setSaveState("unsaved");
     if (timerRef.current) {
       clearTimeout(timerRef.current);
@@ -634,7 +649,38 @@ function NoteEditorInner({
   }, [flushSave]);
 
   useEffect(() => {
+    mountedRef.current = true;
+    const handleBeforeUnload = () => {
+      if (richEditorRef.current) {
+        skipScheduleDuringFlushRef.current = true;
+        try {
+          contentRef.current = richEditorRef.current.flushMarkdown();
+        } finally {
+          skipScheduleDuringFlushRef.current = false;
+        }
+      }
+      const nextTitle = titleRef.current.trim() || "Untitled Note";
+      const nextContent = contentRef.current;
+      if (
+        nextTitle !== lastSavedRef.current.title ||
+        nextContent !== lastSavedRef.current.content
+      ) {
+        try {
+          void fetch(`/api/notes/${encodeURIComponent(noteIdRef.current)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ title: nextTitle, content: nextContent }),
+            keepalive: true,
+          });
+        } catch {
+          // Best-effort unload save
+        }
+      }
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
     return () => {
+      mountedRef.current = false;
+      window.removeEventListener("beforeunload", handleBeforeUnload);
       if (timerRef.current) {
         clearTimeout(timerRef.current);
         timerRef.current = null;
@@ -660,14 +706,17 @@ function NoteEditorInner({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (flashcardsOpen || historyOpen || templateModalOpen || lightboxAttachment) {
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
         const lower = e.key.toLowerCase();
-        if (lower === "s") {
+        if (lower === "s" && !e.shiftKey) {
           e.preventDefault();
           void flushSave();
           return;
         }
-        if (lower === "f") {
+        if (lower === "f" && !e.shiftKey) {
           e.preventDefault();
           const selected = window.getSelection()?.toString().trim() || "";
           if (selected && !selected.includes("\n") && selected.length <= 80) {
@@ -681,7 +730,7 @@ function NoteEditorInner({
           });
           return;
         }
-        if (lower === "h") {
+        if (lower === "h" && !e.shiftKey) {
           e.preventDefault();
           setFindOpen(true);
           setReplaceOpen(true);
@@ -1067,8 +1116,19 @@ function NoteEditorInner({
     const match = rawFindMatches[normalized];
     const ta = rawTextareaRef.current;
     if (ta) {
-      ta.focus();
+      const prevFocused = document.activeElement as HTMLElement | null;
+      const keepFocusInFindBar =
+        prevFocused === findInputRef.current ||
+        prevFocused === replaceInputRef.current;
       ta.setSelectionRange(match.start, match.end);
+      const lineBefore = ta.value.slice(0, match.start).split("\n").length;
+      const lineHeight = Number.parseFloat(getComputedStyle(ta).lineHeight) || 24;
+      ta.scrollTop = Math.max(0, (lineBefore - 3) * lineHeight);
+      if (keepFocusInFindBar && prevFocused) {
+        prevFocused.focus({ preventScroll: true });
+      } else {
+        ta.focus({ preventScroll: true });
+      }
     }
   }
 
@@ -2665,6 +2725,13 @@ function NoteEditorInner({
                 scheduleSave();
               }}
               onBlur={() => void flushSave()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  if (rawMarkdownMode) rawTextareaRef.current?.focus();
+                  else richEditorRef.current?.focus();
+                }
+              }}
               placeholder="Untitled Note"
               className="w-full rounded bg-transparent px-1 py-1 text-[20px] font-bold tracking-tight text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] sm:text-[24px]"
             />
@@ -3417,7 +3484,10 @@ function NoteEditorInner({
                     <li key={entry.note.id}>
                       <button
                         type="button"
-                        onClick={() => onOpenNoteById(entry.note.id)}
+                        onClick={() => {
+                          void flushSave();
+                          onOpenNoteById(entry.note.id);
+                        }}
                         className="w-full rounded-md border px-3 py-2 text-left transition-colors hover:bg-[var(--surface-hover)]"
                         style={{
                           borderColor: "var(--border-subtle)",
@@ -3669,6 +3739,7 @@ function NoteEditorInner({
                     <button
                       type="button"
                       onClick={() => {
+                        void flushSave();
                         const targetId = splitNote.id;
                         setSplitNoteId(null);
                         onOpenNoteById(targetId);
@@ -3708,6 +3779,7 @@ function NoteEditorInner({
                     <button
                       type="button"
                       onClick={() => {
+                        void flushSave();
                         const targetId = splitNote.id;
                         setSplitNoteId(null);
                         onOpenNoteById(targetId);
@@ -3733,6 +3805,17 @@ function NoteEditorInner({
                       className={`tiptap-doc ${fontClass}`}
                       onClick={(e) => {
                         const target = e.target as HTMLElement | null;
+                        const wikiEl = target?.closest?.(
+                          "[data-wiki-link]"
+                        ) as HTMLElement | null;
+                        if (wikiEl) {
+                          const wikiTarget = wikiEl.getAttribute("data-target") || "";
+                          if (wikiTarget) {
+                            e.preventDefault();
+                            handleOpenWikiLink(wikiTarget);
+                          }
+                          return;
+                        }
                         const anchor = target?.closest?.(
                           "a[href]"
                         ) as HTMLAnchorElement | null;
@@ -3741,6 +3824,14 @@ function NoteEditorInner({
                         if (!href) return;
                         e.preventDefault();
                         if (href.startsWith("/api/attachments/")) {
+                          const splitAtt = splitNote.attachments.find(
+                            (a) => a.url === href
+                          );
+                          if (splitAtt && isPdfAttachment(splitAtt)) {
+                            setSplitNoteId(null);
+                            setPdfPreviewAttachment(splitAtt);
+                            return;
+                          }
                           handleOpenAttachmentUrl(
                             href,
                             anchor.textContent || "attachment"

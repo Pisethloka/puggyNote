@@ -425,7 +425,7 @@ function PixelSpeechBubble({
   return (
     <div
       key={`${side}:${message}`}
-      className={`pug-pixel-bubble pug-bubble-pop pointer-events-none absolute bottom-[38px] z-20 flex max-w-[228px] items-center gap-1.5 px-2.5 py-1.5 ${
+      className={`pug-pixel-bubble pug-bubble-pop pointer-events-none absolute bottom-[48px] z-20 flex max-w-[228px] items-center gap-1.5 px-2.5 py-1.5 ${
         side === "left" ? "left-1.5" : "right-1.5"
       }`}
       style={{
@@ -458,7 +458,7 @@ function PixelSpeechBubble({
         <rect x="2" y="2" width="3" height="2" fill={TONGUE} />
         <rect x="3" y="4" width="1" height="1" fill={TONGUE} />
       </svg>
-      <span className="font-mono text-[11px] font-semibold leading-tight tracking-[-0.01em] whitespace-nowrap">
+      <span className="truncate font-mono text-[11px] font-semibold leading-tight tracking-[-0.01em]">
         {message}
       </span>
       <svg
@@ -836,12 +836,20 @@ export function SidebarPugRunner({
     const sync = () => setReducedMotion(mq.matches);
     sync();
     mq.addEventListener("change", sync);
-    const syncVisibility = () => setPageHidden(document.hidden);
+    const syncVisibility = () => {
+      const hiddenByCss =
+        trackRef.current !== null &&
+        trackRef.current.offsetParent === null &&
+        trackRef.current.clientWidth === 0;
+      setPageHidden(document.hidden || hiddenByCss);
+    };
     syncVisibility();
     document.addEventListener("visibilitychange", syncVisibility);
+    window.addEventListener("resize", syncVisibility);
     return () => {
       mq.removeEventListener("change", sync);
       document.removeEventListener("visibilitychange", syncVisibility);
+      window.removeEventListener("resize", syncVisibility);
     };
   }, []);
 
@@ -852,6 +860,9 @@ export function SidebarPugRunner({
       const w = el.clientWidth;
       if (w > 0) {
         setMaxX(Math.max(TRACK_PADDING_X, w - PUG_WIDTH_PX - TRACK_PADDING_X));
+        setPageHidden(document.hidden);
+      } else {
+        setPageHidden(true);
       }
     };
     updateWidth();

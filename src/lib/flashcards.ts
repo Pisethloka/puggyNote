@@ -83,8 +83,8 @@ export function extractFlashcards(markdown: string): StudyFlashcard[] {
       }
     }
 
-    // 2. Term :: Definition
-    const pairMatch = /^(?:[-*]\s+)?([^:\n][^:\n]*?)\s*::\s*(.+)$/.exec(trimmed);
+    // 2. Term :: Definition (require surrounding whitespace so std::vector / div::before stay ignored)
+    const pairMatch = /^(?:[-*]\s+)?([^:\n][^:\n]*?)\s+::\s+(.+)$/.exec(trimmed);
     if (pairMatch && !trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
       const front = pairMatch[1].trim();
       const back = pairMatch[2].trim();

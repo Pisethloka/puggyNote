@@ -251,11 +251,19 @@ export function SettingsView({
   const [geminiKeyDraft, setGeminiKeyDraft] = useState("");
   const [editingGeminiKey, setEditingGeminiKey] = useState(false);
   const [geminiSecretBusy, setGeminiSecretBusy] = useState(false);
+  const [geminiModelDraft, setGeminiModelDraft] = useState(() =>
+    loadDesktopPrefs().aiModel
+  );
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const geminiCancelRef = useRef(false);
   const noticeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    const syncPrefs = () => setPrefs(loadDesktopPrefs());
+    const syncPrefs = () => {
+      const loaded = loadDesktopPrefs();
+      setPrefs(loaded);
+      setGeminiModelDraft(loaded.aiModel);
+    };
     window.addEventListener(PREFS_CHANGED_EVENT, syncPrefs);
     return () => window.removeEventListener(PREFS_CHANGED_EVENT, syncPrefs);
   }, []);
@@ -604,21 +612,42 @@ export function SettingsView({
         aria-label="Settings categories"
         className="mb-5 flex gap-2 overflow-x-auto pb-1"
       >
-        {TABS.map((tab) => {
+        {TABS.map((tab, tabIdx) => {
           const active = activeTab === tab.id;
           return (
             <button
               key={tab.id}
+              id={`settings-tab-${tab.id}`}
               type="button"
               role="tab"
               aria-selected={active}
+              aria-controls={`settings-panel-${tab.id}`}
+              tabIndex={active ? 0 : -1}
               onClick={(e) => {
                 spawnClickRipple(e);
                 setActiveTab(tab.id);
               }}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  const delta = e.key === "ArrowRight" ? 1 : -1;
+                  const next = TABS[(tabIdx + delta + TABS.length) % TABS.length];
+                  setActiveTab(next.id);
+                  document.getElementById(`settings-tab-${next.id}`)?.focus();
+                } else if (e.key === "Home") {
+                  e.preventDefault();
+                  setActiveTab(TABS[0].id);
+                  document.getElementById(`settings-tab-${TABS[0].id}`)?.focus();
+                } else if (e.key === "End") {
+                  e.preventDefault();
+                  const last = TABS[TABS.length - 1];
+                  setActiveTab(last.id);
+                  document.getElementById(`settings-tab-${last.id}`)?.focus();
+                }
+              }}
               className="ui-press ui-ripple-host min-h-[42px] shrink-0 cursor-pointer rounded-lg border px-4 text-[13.5px] font-semibold transition-colors hover:bg-[var(--surface-hover)]"
               style={{
-                borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                borderColor: active ? "var(--accent)" : "var(--border-control)",
                 backgroundColor: active ? "var(--surface-selected)" : "var(--bg-elevated)",
                 color: active ? "var(--accent)" : "var(--text-primary)",
               }}
@@ -631,6 +660,9 @@ export function SettingsView({
 
       {/* Tab Content */}
       <div
+        id={`settings-panel-${activeTab}`}
+        role="tabpanel"
+        aria-labelledby={`settings-tab-${activeTab}`}
         className="space-y-6 rounded-xl border p-5 sm:p-6"
         style={{
           borderColor: "var(--border-subtle)",
@@ -926,7 +958,10 @@ export function SettingsView({
             />
 
             <div
-              className="space-y-4 rounded-lg border p-4"
+              className={`space-y-4 rounded-lg border p-4 transition-opacity ${
+                prefs.aiEnabled ? "" : "opacity-55 pointer-events-none"
+              }`}
+              aria-disabled={!prefs.aiEnabled}
               style={{
                 borderColor: "var(--border-subtle)",
                 backgroundColor: "var(--bg-canvas)",
@@ -953,18 +988,22 @@ export function SettingsView({
                         onClick={() => {
                           setAiStatusMsg(null);
                           setAiModels(opt.id === "gemini" ? GEMINI_FREE_MODELS : []);
+                          const nextModel =
+                            opt.id === "gemini"
+                              ? GEMINI_FREE_MODELS[0]
+                              : opt.id !== prefs.aiProvider
+                                ? ""
+                                : prefs.aiModel;
+                          if (opt.id === "gemini") {
+                            setGeminiModelDraft(nextModel);
+                          }
                           updatePrefs({
                             aiProvider: opt.id,
                             aiBaseUrl:
                               opt.id === "gemini"
                                 ? prefs.aiBaseUrl
                                 : defaultBaseUrlForProvider(opt.id),
-                            aiModel:
-                              opt.id === "gemini"
-                                ? GEMINI_FREE_MODELS[0]
-                                : prefs.aiProvider === "gemini"
-                                  ? ""
-                                  : prefs.aiModel,
+                            aiModel: nextModel,
                           });
                         }}
                         className="ui-press cursor-pointer rounded-lg border px-3 py-3 text-left transition-colors hover:bg-[var(--surface-hover)]"
@@ -1158,15 +1197,6 @@ export function SettingsView({
                           spellCheck={false}
                           value={geminiKeyDraft}
                           onChange={(e) => setGeminiKeyDraft(e.target.value)}
-                          onBlur={() => {
-                            if (geminiCancelRef.current) {
-                              geminiCancelRef.current = false;
-                              return;
-                            }
-                            if (geminiKeyDraft.trim() && !geminiSecretBusy) {
-                              void handleSaveGeminiKey(geminiKeyDraft);
-                            }
-                          }}
                           placeholder="Paste your Gemini API key"
                           className="min-h-[40px] min-w-[220px] flex-1 rounded-lg border px-3 text-[13px] text-[var(--text-primary)]"
                           style={{
@@ -1218,7 +1248,10 @@ export function SettingsView({
                             key={m}
                             type="button"
                             aria-pressed={selected}
-                            onClick={() => updatePrefs({ aiModel: m })}
+                            onClick={() => {
+                              setGeminiModelDraft(m);
+                              updatePrefs({ aiModel: m });
+                            }}
                             className="ui-press cursor-pointer rounded-md border px-3 py-1.5 font-mono text-[12px] font-medium"
                             style={{
                               borderColor: selected
@@ -1248,8 +1281,13 @@ export function SettingsView({
                     <input
                       id="ai-gemini-model-input"
                       type="text"
-                      value={normalizeGeminiModel(prefs.aiModel)}
-                      onChange={(e) => updatePrefs({ aiModel: e.target.value })}
+                      value={geminiModelDraft}
+                      onChange={(e) => setGeminiModelDraft(e.target.value)}
+                      onBlur={() => {
+                        const normalized = normalizeGeminiModel(geminiModelDraft);
+                        setGeminiModelDraft(normalized);
+                        updatePrefs({ aiModel: normalized });
+                      }}
                       placeholder="gemini-3.5-flash-lite"
                       className="min-h-[40px] w-full rounded-lg border px-3 font-mono text-[13px] text-[var(--text-primary)]"
                       style={{
@@ -1542,6 +1580,9 @@ export function SettingsView({
                 <p className="text-[13.5px] font-semibold text-[var(--text-primary)]">
                   Background Sound
                 </p>
+                <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
+                  Plays gently during active Focus sessions.
+                </p>
                 <div className="mt-2.5 grid grid-cols-3 gap-2">
                   {(
                     [
@@ -1612,6 +1653,9 @@ export function SettingsView({
                   setSyncBusy(true);
                   void onToggleAutoSync(!autoSyncExports)
                     .then(() => flashSaved())
+                    .catch(() => {
+                      // Error handled by workspace banner
+                    })
                     .finally(() => setSyncBusy(false));
                 }}
               />
@@ -1633,21 +1677,48 @@ export function SettingsView({
                   <span>Open Backup &amp; Restore</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    spawnClickRipple(e);
-                    handleResetAll();
-                  }}
-                  className="ui-press ui-ripple-host flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border px-4 text-[13.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                  style={{
-                    borderColor: "var(--border-subtle)",
-                    backgroundColor: "var(--bg-canvas)",
-                  }}
-                >
-                  <ResetGlyph size={14} />
-                  <span>Reset Preferences</span>
-                </button>
+                {confirmResetOpen ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[12px] font-medium text-[var(--text-secondary)]">
+                      Reset Quick Access, Writing &amp; AI provider defaults? (Gemini key stays saved.)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmResetOpen(false)}
+                      className="ui-press min-h-[38px] cursor-pointer rounded-lg border px-3 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                      style={{ borderColor: "var(--border-control)" }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmResetOpen(false);
+                        handleResetAll();
+                      }}
+                      className="ui-press min-h-[38px] cursor-pointer rounded-lg px-3 text-[12.5px] font-semibold text-white"
+                      style={{ backgroundColor: "var(--danger)" }}
+                    >
+                      Confirm Reset
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      spawnClickRipple(e);
+                      setConfirmResetOpen(true);
+                    }}
+                    className="ui-press ui-ripple-host flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border px-4 text-[13.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      backgroundColor: "var(--bg-canvas)",
+                    }}
+                  >
+                    <ResetGlyph size={14} />
+                    <span>Reset Preferences</span>
+                  </button>
+                )}
               </div>
 
               <div className="flex items-center gap-2 pt-1 text-[12px] text-[var(--text-secondary)]">

@@ -7,6 +7,11 @@ import {
   stopAmbientSoundscape,
   syncAmbientSoundscape,
 } from "@/lib/ambient-audio";
+import {
+  PREFS_CHANGED_EVENT,
+  loadDesktopPrefs,
+  saveDesktopPrefs,
+} from "@/lib/user-preferences";
 
 export type FocusPhase = "focus" | "break";
 export type { AmbientSoundId };
@@ -235,6 +240,12 @@ export function useFocusTimer() {
   const cheerSeqRef = useRef(0);
   const soundEnabledRef = useRef(soundEnabled);
   const prefsLoadedRef = useRef(false);
+  const endTimeMsRef = useRef<number | null>(null);
+  const phaseFinishedGuardRef = useRef(false);
+  const secondsLeftRef = useRef(secondsLeft);
+  useEffect(() => {
+    secondsLeftRef.current = secondsLeft;
+  }, [secondsLeft]);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
@@ -261,6 +272,31 @@ export function useFocusTimer() {
   ]);
 
   useEffect(() => {
+    const syncFromDesktopPrefs = () => {
+      const dp = loadDesktopPrefs();
+      if (dp.timerFocusMinutes !== undefined) {
+        const nextF = clampMinutes(dp.timerFocusMinutes, 25);
+        setFocusMinutes(nextF);
+      }
+      if (dp.timerBreakMinutes !== undefined) {
+        const nextB = clampMinutes(dp.timerBreakMinutes, 5);
+        setBreakMinutes(nextB);
+      }
+      if (dp.timerSoundEnabled !== undefined) {
+        setSoundEnabled(dp.timerSoundEnabled);
+      }
+      if (dp.timerAmbientSound !== undefined) {
+        setAmbientSound(dp.timerAmbientSound);
+      }
+      if (dp.timerAmbientVolume !== undefined) {
+        setAmbientVolume(clampVolume(dp.timerAmbientVolume, 0.45));
+      }
+    };
+    window.addEventListener(PREFS_CHANGED_EVENT, syncFromDesktopPrefs);
+    return () => window.removeEventListener(PREFS_CHANGED_EVENT, syncFromDesktopPrefs);
+  }, []);
+
+  useEffect(() => {
     syncAmbientSoundscape(
       ambientSound,
       running && phase === "focus",
@@ -280,13 +316,34 @@ export function useFocusTimer() {
     const hydrateTimer = window.setTimeout(() => {
       if (!active) return;
       const stored = readStoredPrefs();
-      setFocusMinutes(stored.focusMinutes);
-      setBreakMinutes(stored.breakMinutes);
-      setSoundEnabled(stored.soundEnabled);
-      setAmbientSound(stored.ambientSound);
-      setAmbientVolume(stored.ambientVolume);
+      const dp = loadDesktopPrefs();
+      const nextF =
+        dp.timerFocusMinutes !== undefined
+          ? clampMinutes(dp.timerFocusMinutes, stored.focusMinutes)
+          : stored.focusMinutes;
+      const nextB =
+        dp.timerBreakMinutes !== undefined
+          ? clampMinutes(dp.timerBreakMinutes, stored.breakMinutes)
+          : stored.breakMinutes;
+      const nextSound =
+        dp.timerSoundEnabled !== undefined
+          ? dp.timerSoundEnabled
+          : stored.soundEnabled;
+      const nextAmbient =
+        dp.timerAmbientSound !== undefined
+          ? dp.timerAmbientSound
+          : stored.ambientSound;
+      const nextVol =
+        dp.timerAmbientVolume !== undefined
+          ? clampVolume(dp.timerAmbientVolume, stored.ambientVolume)
+          : stored.ambientVolume;
+      setFocusMinutes(nextF);
+      setBreakMinutes(nextB);
+      setSoundEnabled(nextSound);
+      setAmbientSound(nextAmbient);
+      setAmbientVolume(nextVol);
       setSecondsLeft((prev) =>
-        prev === DEFAULT_FOCUS_MINUTES * 60 ? stored.focusMinutes * 60 : prev
+        prev === DEFAULT_FOCUS_MINUTES * 60 ? nextF * 60 : prev
       );
       if (!statsFetched) {
         setCompletedSessions(stored.completedSessions);
@@ -312,59 +369,83 @@ export function useFocusTimer() {
     };
   }, []);
 
-  const emitPhaseFinished = useCallback((finished: FocusPhase) => {
-    cheerSeqRef.current += 1;
-    const pool =
-      finished === "focus" ? FOCUS_COMPLETE_CHEERS : BREAK_COMPLETE_CHEERS;
-    const message =
-      pool[Math.floor(Math.random() * pool.length)] ?? pool[0];
-    setPugCheer({
-      id: cheerSeqRef.current,
-      message,
-      phaseFinished: finished,
-    });
-    if (soundEnabledRef.current) {
-      playGentleChime(finished);
-    }
-    if (finished === "focus") {
-      setCompletedSessions((c) => c + 1);
-      const dk = todayKey();
-      const mins = focusMinutes;
-      void fetch("/api/focus-sessions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dateKey: dk, durationMinutes: mins }),
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data: FocusStatsSummary | null) => {
-          if (data && Array.isArray(data.last7Days)) {
-            setFocusStats(data);
-            setCompletedSessions(data.todaySessions);
-          }
+  const emitPhaseFinished = useCallback(
+    (finished: FocusPhase, logMinutesOverride?: number) => {
+      cheerSeqRef.current += 1;
+      const pool =
+        finished === "focus" ? FOCUS_COMPLETE_CHEERS : BREAK_COMPLETE_CHEERS;
+      const message =
+        pool[Math.floor(Math.random() * pool.length)] ?? pool[0];
+      setPugCheer({
+        id: cheerSeqRef.current,
+        message,
+        phaseFinished: finished,
+      });
+      if (soundEnabledRef.current) {
+        playGentleChime(finished);
+      }
+      const minsToLog =
+        logMinutesOverride !== undefined ? logMinutesOverride : focusMinutes;
+      if (finished === "focus" && minsToLog >= 1) {
+        setCompletedSessions((c) => c + 1);
+        const dk = todayKey();
+        void fetch("/api/focus-sessions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dateKey: dk, durationMinutes: minsToLog }),
         })
-        .catch(() => {
-          // Local count already updated above
-        });
-    }
-    const nextPhase: FocusPhase = finished === "focus" ? "break" : "focus";
-    setPhase(nextPhase);
-    setSecondsLeft(
-      (nextPhase === "focus" ? focusMinutes : breakMinutes) * 60
-    );
-  }, [breakMinutes, focusMinutes]);
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data: FocusStatsSummary | null) => {
+            if (data && Array.isArray(data.last7Days)) {
+              setFocusStats(data);
+              setCompletedSessions(data.todaySessions);
+            }
+          })
+          .catch(() => {
+            // Local count already updated above
+          });
+      }
+      const nextPhase: FocusPhase = finished === "focus" ? "break" : "focus";
+      endTimeMsRef.current = null;
+      setPhase(nextPhase);
+      setSecondsLeft(
+        (nextPhase === "focus" ? focusMinutes : breakMinutes) * 60
+      );
+    },
+    [breakMinutes, focusMinutes]
+  );
 
   useEffect(() => {
-    if (!running) return;
-    const id = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          emitPhaseFinished(phase);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
+    if (!running) {
+      endTimeMsRef.current = null;
+      phaseFinishedGuardRef.current = false;
+      return;
+    }
+    phaseFinishedGuardRef.current = false;
+    endTimeMsRef.current = Date.now() + secondsLeftRef.current * 1000;
+
+    const tick = () => {
+      if (endTimeMsRef.current === null || phaseFinishedGuardRef.current) return;
+      const remaining = Math.ceil((endTimeMsRef.current - Date.now()) / 1000);
+      if (remaining <= 0) {
+        phaseFinishedGuardRef.current = true;
+        endTimeMsRef.current = null;
+        setSecondsLeft(0);
+        emitPhaseFinished(phase);
+      } else {
+        setSecondsLeft(remaining);
+      }
+    };
+
+    const id = window.setInterval(tick, 500);
+    const onVisibility = () => {
+      if (!document.hidden) tick();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [emitPhaseFinished, phase, running]);
 
   const toggle = useCallback(() => {
@@ -373,36 +454,69 @@ export function useFocusTimer() {
 
   const reset = useCallback(() => {
     setRunning(false);
+    endTimeMsRef.current = null;
     setSecondsLeft((phase === "focus" ? focusMinutes : breakMinutes) * 60);
   }, [breakMinutes, focusMinutes, phase]);
 
   const skipPhase = useCallback(() => {
     setRunning(false);
-    emitPhaseFinished(phase);
-  }, [emitPhaseFinished, phase]);
+    endTimeMsRef.current = null;
+    const total = (phase === "focus" ? focusMinutes : breakMinutes) * 60;
+    const elapsedSeconds = Math.max(0, total - secondsLeftRef.current);
+    const loggedMinutes =
+      phase === "focus" && elapsedSeconds >= 60
+        ? Math.max(1, Math.round(elapsedSeconds / 60))
+        : 0;
+    emitPhaseFinished(phase, loggedMinutes);
+  }, [breakMinutes, emitPhaseFinished, focusMinutes, phase]);
 
   const updateDurations = useCallback(
     (nextFocus: number, nextBreak: number) => {
       const f = clampMinutes(nextFocus, focusMinutes);
       const b = clampMinutes(nextBreak, breakMinutes);
+      const activeChanged =
+        (phase === "focus" && f !== focusMinutes) ||
+        (phase === "break" && b !== breakMinutes);
       setFocusMinutes(f);
       setBreakMinutes(b);
-      setRunning(false);
-      setSecondsLeft((phase === "focus" ? f : b) * 60);
+      saveDesktopPrefs({ timerFocusMinutes: f, timerBreakMinutes: b });
+      if (activeChanged) {
+        setRunning(false);
+        endTimeMsRef.current = null;
+        setSecondsLeft((phase === "focus" ? f : b) * 60);
+      }
     },
     [breakMinutes, focusMinutes, phase]
   );
 
   const toggleSound = useCallback(() => {
-    setSoundEnabled((prev) => !prev);
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      saveDesktopPrefs({ timerSoundEnabled: next });
+      return next;
+    });
   }, []);
 
   const updateAmbientSound = useCallback((mode: AmbientSoundId) => {
     setAmbientSound(mode);
+    saveDesktopPrefs({ timerAmbientSound: mode });
   }, []);
 
   const updateAmbientVolume = useCallback((vol: number) => {
-    setAmbientVolume(clampVolume(vol, 0.45));
+    const next = clampVolume(vol, 0.45);
+    setAmbientVolume(next);
+    saveDesktopPrefs({ timerAmbientVolume: next });
+  }, []);
+
+  const reloadStats = useCallback(() => {
+    fetch(`/api/focus-sessions?today=${encodeURIComponent(todayKey())}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: FocusStatsSummary | null) => {
+        if (!data || !Array.isArray(data.last7Days)) return;
+        setFocusStats(data);
+        setCompletedSessions(data.todaySessions);
+      })
+      .catch(() => {});
   }, []);
 
   const dismissCheer = useCallback(() => {
@@ -450,5 +564,6 @@ export function useFocusTimer() {
     updateAmbientVolume,
     dismissCheer,
     triggerCustomCheer,
+    reloadStats,
   };
 }

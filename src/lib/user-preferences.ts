@@ -4,8 +4,11 @@ import type {
   EditorFontFamily,
   EditorPaperStyle,
   EditorWidthMode,
+  LayoutMode,
   SortMode,
+  ThemeId,
 } from "@/types/notes";
+import type { AmbientSoundId } from "@/lib/ambient-audio";
 
 export const DESKTOP_PREFS_STORAGE_KEY = "puggynote.desktopPrefs.v1";
 export const PREFS_CHANGED_EVENT = "puggynote-prefs-changed";
@@ -43,6 +46,14 @@ export interface DesktopUserPreferences {
   editorPaper: EditorPaperStyle;
   editorZoom: number;
   sortMode: SortMode;
+  theme?: ThemeId;
+  layoutMode?: LayoutMode;
+  sidebarCollapsed?: boolean;
+  timerFocusMinutes?: number;
+  timerBreakMinutes?: number;
+  timerSoundEnabled?: boolean;
+  timerAmbientSound?: AmbientSoundId;
+  timerAmbientVolume?: number;
 }
 
 export const DEFAULT_DESKTOP_PREFS: DesktopUserPreferences = {
@@ -85,12 +96,24 @@ function isValidSort(val: unknown): val is SortMode {
   return val === "name" || val === "updated";
 }
 
+function isValidThemeId(val: unknown): val is ThemeId {
+  return val === "light" || val === "sepia" || val === "slate" || val === "dark";
+}
+
+function isValidLayoutMode(val: unknown): val is LayoutMode {
+  return val === "grid" || val === "list";
+}
+
+function isValidAmbientSound(val: unknown): val is AmbientSoundId {
+  return val === "off" || val === "rain" || val === "hum";
+}
+
 function clampZoomPercent(val: unknown): number {
   const num = typeof val === "number" ? val : Number.parseFloat(String(val));
   if (!Number.isFinite(num)) return DEFAULT_DESKTOP_PREFS.editorZoom;
   // Legacy zoom storage may store scale factor (e.g. 1.1) instead of percent (110)
   const pct = num > 0 && num <= 3 ? Math.round(num * 100) : Math.round(num);
-  return Math.min(130, Math.max(85, pct));
+  return Math.min(220, Math.max(60, pct));
 }
 
 function readLegacyOverrides(): Partial<DesktopUserPreferences> {
@@ -190,6 +213,31 @@ function normalizePrefsObject(
       (isValidSort(parsed.sortMode)
         ? parsed.sortMode
         : DEFAULT_DESKTOP_PREFS.sortMode),
+    theme: isValidThemeId(parsed.theme) ? parsed.theme : undefined,
+    layoutMode: isValidLayoutMode(parsed.layoutMode) ? parsed.layoutMode : undefined,
+    sidebarCollapsed:
+      typeof parsed.sidebarCollapsed === "boolean"
+        ? parsed.sidebarCollapsed
+        : undefined,
+    timerFocusMinutes:
+      typeof parsed.timerFocusMinutes === "number" && Number.isFinite(parsed.timerFocusMinutes)
+        ? Math.min(120, Math.max(1, Math.round(parsed.timerFocusMinutes)))
+        : undefined,
+    timerBreakMinutes:
+      typeof parsed.timerBreakMinutes === "number" && Number.isFinite(parsed.timerBreakMinutes)
+        ? Math.min(120, Math.max(1, Math.round(parsed.timerBreakMinutes)))
+        : undefined,
+    timerSoundEnabled:
+      typeof parsed.timerSoundEnabled === "boolean"
+        ? parsed.timerSoundEnabled
+        : undefined,
+    timerAmbientSound: isValidAmbientSound(parsed.timerAmbientSound)
+      ? parsed.timerAmbientSound
+      : undefined,
+    timerAmbientVolume:
+      typeof parsed.timerAmbientVolume === "number" && Number.isFinite(parsed.timerAmbientVolume)
+        ? Math.min(1, Math.max(0.1, Math.round(parsed.timerAmbientVolume * 20) / 20))
+        : undefined,
   };
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type {
   AutoBackupItem,
@@ -41,26 +41,41 @@ function ModalFrame({
   maxWidthClass = "max-w-md",
 }: ModalFrameProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  const titleId = useId();
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     const previousFocus = document.activeElement as HTMLElement | null;
     const container = containerRef.current;
 
-    const focusables = container?.querySelectorAll<HTMLElement>(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+    const getVisibleFocusables = () =>
+      Array.from(
+        container?.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), [href], input:not(:disabled):not(.sr-only), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+        ) ?? []
+      ).filter((el) => el.offsetParent !== null && !el.classList.contains("sr-only"));
+
+    const initialInput = container?.querySelector<HTMLElement>(
+      'input:not(:disabled):not(.sr-only):not([type="file"]), textarea:not(:disabled)'
     );
-    const firstInput = container?.querySelector<HTMLElement>("input, textarea");
-    (firstInput ?? focusables?.[0])?.focus();
+    const focusables = getVisibleFocusables();
+    (initialInput ?? focusables[0])?.focus();
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
-      if (e.key !== "Tab" || !focusables || focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
+      if (e.key !== "Tab") return;
+      const currentFocusables = getVisibleFocusables();
+      if (currentFocusables.length === 0) return;
+      const first = currentFocusables[0];
+      const last = currentFocusables[currentFocusables.length - 1];
       if (e.shiftKey && document.activeElement === first) {
         e.preventDefault();
         last.focus();
@@ -75,10 +90,10 @@ function ModalFrame({
       window.removeEventListener("keydown", handleKeyDown);
       previousFocus?.focus?.();
     };
-  }, [onClose]);
+  }, []);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
       <div
         className="backdrop-fade fixed inset-0 bg-black/45"
         aria-hidden="true"
@@ -88,19 +103,19 @@ function ModalFrame({
         ref={containerRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="modal-dialog-title"
-        className={`surface-pop relative z-10 w-full ${maxWidthClass} rounded-lg border shadow-xl`}
+        aria-labelledby={titleId}
+        className={`surface-pop relative z-10 flex max-h-[calc(100vh-52px)] w-full ${maxWidthClass} flex-col rounded-lg border shadow-xl`}
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-subtle)",
         }}
       >
         <div
-          className="flex items-center justify-between border-b px-5 py-3.5"
+          className="flex shrink-0 items-center justify-between border-b px-5 py-3.5"
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <h2
-            id="modal-dialog-title"
+            id={titleId}
             className="text-[15.5px] font-semibold text-[var(--text-primary)]"
           >
             {title}
@@ -114,7 +129,7 @@ function ModalFrame({
             <CloseGlyph size={16} />
           </button>
         </div>
-        <div className="p-5">{children}</div>
+        <div className="smooth-scroll-pane overflow-y-auto p-5">{children}</div>
       </div>
     </div>
   );
@@ -162,29 +177,10 @@ export function NameDialog({
     }
   }
 
-  async function handleBackdropAutoSave() {
-    if (submitting) return;
-    const trimmed = value.trim();
-    if (!trimmed || trimmed === initialValue.trim()) {
-      onClose();
-      return;
-    }
-    setSubmitting(true);
-    setError(null);
-    try {
-      await onConfirm(trimmed);
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save changes.");
-      setSubmitting(false);
-    }
-  }
-
   return (
     <ModalFrame
       title={title}
       onClose={onClose}
-      onBackdropClick={() => void handleBackdropAutoSave()}
     >
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         <div className="space-y-1.5">
@@ -556,8 +552,15 @@ export function QuickSwitcherDialog({
     } else {
       onSelectNote(entry.note);
     }
-    onClose();
+    if (!entry.effectivelyLocked) {
+      onClose();
+    }
   }
+
+  useEffect(() => {
+    const activeEl = document.getElementById(`quick-switcher-opt-${safeIndex}`);
+    activeEl?.scrollIntoView({ block: "nearest" });
+  }, [safeIndex, results.length]);
 
   return (
     <ModalFrame title="Quick Switcher" onClose={onClose} maxWidthClass="max-w-lg">
@@ -614,6 +617,7 @@ export function QuickSwitcherDialog({
               return (
                 <button
                   key={`${entry.kind}-${entry.id}`}
+                  id={`quick-switcher-opt-${idx}`}
                   type="button"
                   role="option"
                   aria-selected={active}
@@ -682,6 +686,11 @@ export function BackupRestoreDialog({
   const [restoringAutoName, setRestoringAutoName] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [pendingRestore, setPendingRestore] = useState<
+    | { kind: "file"; file: File }
+    | { kind: "auto"; filename: string }
+    | null
+  >(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -822,12 +831,62 @@ export function BackupRestoreDialog({
             onChange={(e) => {
               const file = e.target.files?.[0];
               if (file) {
-                void handleRestoreFile(file);
+                setPendingRestore({ kind: "file", file });
                 e.target.value = "";
               }
             }}
           />
         </div>
+
+        {pendingRestore && (
+          <div
+            role="alertdialog"
+            aria-label="Confirm backup restore"
+            className="space-y-2.5 rounded-md border p-3"
+            style={{
+              borderColor: "var(--danger)",
+              backgroundColor: "var(--danger-hover-bg)",
+            }}
+          >
+            <p className="text-[13px] font-medium text-[var(--text-primary)]">
+              Restore{" "}
+              <span className="font-mono font-semibold">
+                {pendingRestore.kind === "file"
+                  ? pendingRestore.file.name
+                  : pendingRestore.filename}
+              </span>
+              ? All current notes, folders, tasks, and attachments will be replaced.
+            </p>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={restoring || Boolean(restoringAutoName)}
+                onClick={() => setPendingRestore(null)}
+                className="min-h-[34px] rounded-md border px-3 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                style={{ borderColor: "var(--border-control)" }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={restoring || Boolean(restoringAutoName)}
+                onClick={() => {
+                  const target = pendingRestore;
+                  setPendingRestore(null);
+                  if (target.kind === "file") {
+                    void handleRestoreFile(target.file);
+                  } else {
+                    void handleRestoreAuto(target.filename);
+                  }
+                }}
+                className="min-h-[34px] rounded-md px-3 text-[12.5px] font-semibold text-white disabled:opacity-60"
+                style={{ backgroundColor: "var(--danger)" }}
+              >
+                Confirm Restore
+              </button>
+            </div>
+          </div>
+        )}
 
         <div
           className="rounded-md border p-3"
@@ -851,6 +910,7 @@ export function BackupRestoreDialog({
             <button
               type="button"
               role="switch"
+              aria-label="Auto-sync to exports folder on save"
               aria-checked={autoSyncExports}
               disabled={togglingSync}
               onClick={async () => {
@@ -937,8 +997,10 @@ export function BackupRestoreDialog({
                   </div>
                   <button
                     type="button"
-                    disabled={restoringAutoName === item.filename}
-                    onClick={() => void handleRestoreAuto(item.filename)}
+                    disabled={restoringAutoName === item.filename || restoring}
+                    onClick={() =>
+                      setPendingRestore({ kind: "auto", filename: item.filename })
+                    }
                     className="min-h-[34px] shrink-0 rounded border px-2.5 text-[12px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-50"
                     style={{ borderColor: "var(--border-subtle)" }}
                   >

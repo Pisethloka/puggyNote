@@ -121,13 +121,18 @@ function inlineMarkdownToHtml(raw: string): string {
     hold(`<code>${escapeHtml(code)}</code>`)
   );
 
-  // 2. Protect inline KaTeX math $...$ before formatting marks
+  // 2. Protect inline KaTeX math $...$ before formatting marks (skip currency like $50$ or $50-$)
   text = text.replace(
     /(^|[^\\$])\$([^\s$\n](?:[^$\n]*?[^\s$\n])?)\$(?!\$)/g,
-    (_, prefix: string, latex: string) =>
-      `${prefix}${hold(
+    (full, prefix: string, latex: string) => {
+      const t = latex.trim();
+      if (/^\d[\d,.\s]*$/.test(t) || /^\d[\d,.\s]*[-+/]\s*$/.test(t)) {
+        return full;
+      }
+      return `${prefix}${hold(
         `<span data-inline-math="true" data-latex="${escapeAttr(latex)}">$${escapeHtml(latex)}$</span>`
-      )}`
+      )}`;
+    }
   );
 
   // 3. Protect inline images
@@ -140,13 +145,13 @@ function inlineMarkdownToHtml(raw: string): string {
     }
   );
 
-  // 3. Protect Markdown links [label](href)
+  // 3. Protect Markdown links [label](href), preserving inline formatting inside label
   text = text.replace(
     /\[([^\]]+)\]\(([^)\s]+)\)/g,
     (full, label: string, href: string) => {
       const safe = sanitizeLinkHref(href);
       if (!safe) return full;
-      return hold(`<a href="${escapeAttr(safe)}">${escapeHtml(label)}</a>`);
+      return hold(`<a href="${escapeAttr(safe)}">${convertTextMarksAndRestore(label, slots)}</a>`);
     }
   );
 
@@ -391,9 +396,9 @@ export function markdownToTiptapHtml(markdown: string): string {
         blocks.push(`<div data-callout="${escapeAttr(variant)}">${bodyHtml}</div>`);
         continue;
       }
-      blocks.push(
-        `<blockquote>${quoteLines.map((q) => `<p>${inlineMarkdownToHtml(q)}</p>`).join("")}</blockquote>`
-      );
+      const bodyMd = quoteLines.join("\n");
+      const innerHtml = bodyMd.trim() ? markdownToTiptapHtml(bodyMd) : "<p></p>";
+      blocks.push(`<blockquote>${innerHtml}</blockquote>`);
       continue;
     }
 
@@ -416,9 +421,14 @@ export function markdownToTiptapHtml(markdown: string): string {
       );
       const padRow = (cells: string[]) =>
         Array.from({ length: colCount }, (_, idx) => cells[idx] ?? "");
+      const renderTableCellHtml = (rawCell: string) =>
+        rawCell
+          .split(/<br\s*\/?>/i)
+          .map((part) => `<p>${inlineMarkdownToHtml(part)}</p>`)
+          .join("");
 
       const theadHtml = `<thead><tr>${padRow(headerCells)
-        .map((c) => `<th><p>${inlineMarkdownToHtml(c)}</p></th>`)
+        .map((c) => `<th>${renderTableCellHtml(c)}</th>`)
         .join("")}</tr></thead>`;
       const tbodyRows =
         bodyRows.length > 0
@@ -426,7 +436,7 @@ export function markdownToTiptapHtml(markdown: string): string {
               .map(
                 (r) =>
                   `<tr>${padRow(r)
-                    .map((c) => `<td><p>${inlineMarkdownToHtml(c)}</p></td>`)
+                    .map((c) => `<td>${renderTableCellHtml(c)}</td>`)
                     .join("")}</tr>`
               )
               .join("")

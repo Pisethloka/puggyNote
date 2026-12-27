@@ -25,7 +25,8 @@ export function FlashcardStudyModal({
   const [masteredCount, setMasteredCount] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const completedNotifiedRef = useRef(false);
-  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const cardBtnRef = useRef<HTMLButtonElement>(null);
 
   const resetDeck = useCallback(
     (shuffle = false) => {
@@ -51,7 +52,7 @@ export function FlashcardStudyModal({
     const prevFocused = document.activeElement as HTMLElement | null;
     const t = window.setTimeout(() => {
       resetDeck(false);
-      closeBtnRef.current?.focus();
+      (cardBtnRef.current ?? dialogRef.current)?.focus();
     }, 0);
     return () => {
       window.clearTimeout(t);
@@ -119,17 +120,19 @@ export function FlashcardStudyModal({
   const pct = total > 0 ? Math.round((masteredCount / total) * 100) : 0;
 
   return (
-    <div className="no-print fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="no-print fixed inset-0 z-[70] flex items-center justify-center p-4">
       <div
         className="backdrop-fade fixed inset-0 bg-black/50"
         aria-hidden="true"
         onClick={onClose}
       />
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={`Study flashcards for ${noteTitle || "Untitled Note"}`}
-        className="surface-pop relative z-10 flex w-full max-w-lg flex-col rounded-lg border p-5 shadow-2xl"
+        className="surface-pop relative z-10 flex max-h-[85vh] w-full max-w-lg flex-col rounded-lg border p-5 shadow-2xl focus:outline-none"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-subtle)",
@@ -155,7 +158,6 @@ export function FlashcardStudyModal({
               </button>
             )}
             <button
-              ref={closeBtnRef}
               type="button"
               onClick={onClose}
               aria-label="Close flashcards"
@@ -266,6 +268,7 @@ export function FlashcardStudyModal({
 
             {currentCard && (
               <button
+                ref={cardBtnRef}
                 type="button"
                 onClick={() => setFlipped((v) => !v)}
                 aria-label={
@@ -273,7 +276,7 @@ export function FlashcardStudyModal({
                     ? "Showing answer. Click to show question."
                     : "Showing question. Click to reveal answer."
                 }
-                className="flex min-h-[176px] w-full cursor-pointer flex-col items-start justify-between rounded-md border p-4 text-left transition-colors hover:border-[var(--accent)]"
+                className="smooth-scroll-pane flex max-h-[48vh] min-h-[176px] w-full cursor-pointer flex-col items-start justify-between overflow-y-auto rounded-md border p-4 text-left transition-colors hover:border-[var(--accent)]"
                 style={{
                   backgroundColor: "var(--bg-canvas)",
                   borderColor: flipped ? "var(--accent)" : "var(--border-subtle)",

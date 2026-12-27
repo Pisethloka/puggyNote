@@ -119,24 +119,34 @@ export function ContextMenu({
   onPermanentDeleteTarget,
 }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const [position, setPosition] = useState<{ left: number; top: number }>({
     left: target?.x ?? 0,
     top: target?.y ?? 0,
   });
 
   useLayoutEffect(() => {
-    if (!target) return;
+    if (!target) {
+      if (previousFocusRef.current) {
+        const toRestore = previousFocusRef.current;
+        previousFocusRef.current = null;
+        toRestore.focus?.();
+      }
+      return;
+    }
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
     const menu = menuRef.current;
     if (!menu) return;
 
     const rect = menu.getBoundingClientRect();
     const pad = 8;
+    const minTop = 42;
     const left = Math.max(
       pad,
       Math.min(target.x, window.innerWidth - rect.width - pad)
     );
     const top = Math.max(
-      pad,
+      minTop,
       Math.min(target.y, window.innerHeight - rect.height - pad)
     );
     setPosition({ left, top });
@@ -219,7 +229,7 @@ export function ContextMenu({
       ref={menuRef}
       role="menu"
       aria-label={ariaLabel}
-      className={`surface-pop fixed z-50 rounded-lg border py-1.5 shadow-lg ${
+      className={`surface-pop smooth-scroll-pane fixed z-[70] max-h-[calc(100vh-52px)] overflow-y-auto rounded-lg border py-1.5 shadow-lg ${
         target.type === "workspace" ? "w-[252px]" : "w-[228px]"
       }`}
       style={{
@@ -724,58 +734,66 @@ export function ContextMenu({
             <span>Rename</span>
           </button>
 
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onDuplicateNote(target.note);
-              onClose();
-            }}
-            className="flex min-h-[40px] w-full items-center gap-2.5 px-3 text-left text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-          >
-            <CopyGlyph size={15} className="shrink-0 text-[var(--text-secondary)]" />
-            <span>Duplicate</span>
-          </button>
+          {!(
+            (target.note.isLocked && !unlockedNoteIds.has(target.note.id)) ||
+            (target.note.inheritedLockFolderId !== null &&
+              !unlockedFolderIds.has(target.note.inheritedLockFolderId))
+          ) && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onDuplicateNote(target.note);
+                  onClose();
+                }}
+                className="flex min-h-[40px] w-full items-center gap-2.5 px-3 text-left text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+              >
+                <CopyGlyph size={15} className="shrink-0 text-[var(--text-secondary)]" />
+                <span>Duplicate</span>
+              </button>
 
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onSaveNoteAsTemplate(target.note);
-              onClose();
-            }}
-            className="flex min-h-[40px] w-full items-center gap-2.5 px-3 text-left text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-          >
-            <TemplateGlyph size={15} className="shrink-0 text-[var(--text-secondary)]" />
-            <span>Save as Template</span>
-          </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onSaveNoteAsTemplate(target.note);
+                  onClose();
+                }}
+                className="flex min-h-[40px] w-full items-center gap-2.5 px-3 text-left text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+              >
+                <TemplateGlyph size={15} className="shrink-0 text-[var(--text-secondary)]" />
+                <span>Save as Template</span>
+              </button>
 
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onMoveNote(target.note);
-              onClose();
-            }}
-            className="flex min-h-[40px] w-full items-center gap-2.5 px-3 text-left text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-          >
-            <FolderMoveGlyph size={15} className="shrink-0 text-[var(--text-secondary)]" />
-            <span>Move to Folder</span>
-          </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onMoveNote(target.note);
+                  onClose();
+                }}
+                className="flex min-h-[40px] w-full items-center gap-2.5 px-3 text-left text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+              >
+                <FolderMoveGlyph size={15} className="shrink-0 text-[var(--text-secondary)]" />
+                <span>Move to Folder</span>
+              </button>
 
-          {target.note.folderId !== null && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onMoveOutNote(target.note);
-                onClose();
-              }}
-              className="flex min-h-[40px] w-full items-center gap-2.5 px-3 text-left text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-            >
-              <ArrowLeftGlyph size={15} className="shrink-0 text-[var(--text-secondary)]" />
-              <span>Move out of Folder</span>
-            </button>
+              {target.note.folderId !== null && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onMoveOutNote(target.note);
+                    onClose();
+                  }}
+                  className="flex min-h-[40px] w-full items-center gap-2.5 px-3 text-left text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                >
+                  <ArrowLeftGlyph size={15} className="shrink-0 text-[var(--text-secondary)]" />
+                  <span>Move out of Folder</span>
+                </button>
+              )}
+            </>
           )}
 
           <button

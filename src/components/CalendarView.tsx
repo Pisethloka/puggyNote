@@ -270,6 +270,10 @@ export function CalendarView({
         recurrence: newRecurrence,
       });
       setNewTitle("");
+      setNewRecurrence("none");
+      setNewNoteId("");
+    } catch {
+      // Keep typed input on failure so user can retry
     } finally {
       setSubmitting(false);
     }
@@ -453,6 +457,11 @@ export function CalendarView({
                 const next = e.target.value;
                 if (next) {
                   setSelectedDateKey(next);
+                  const parts = next.split("-").map((n) => Number.parseInt(n, 10));
+                  if (parts.length === 3 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
+                    setCursorYear(parts[0]);
+                    setCursorMonth(parts[1] - 1);
+                  }
                 }
               }}
               className="min-h-[44px] w-full rounded-md border px-2.5 text-[13px] font-medium text-[var(--text-primary)] sm:w-auto"
@@ -614,6 +623,10 @@ export function CalendarView({
                   setDraggedTaskId(null);
                   setDropDateKey(null);
                   if (droppedId) {
+                    const draggedTask = tasks.find((t) => t.id === droppedId);
+                    if (draggedTask && draggedTask.recurrence !== "none") {
+                      return;
+                    }
                     void onUpdateTask(droppedId, { dueDate: cell.dateKey });
                   }
                 }}
@@ -656,7 +669,7 @@ export function CalendarView({
                         ? "font-bold shadow-xs"
                         : cell.inCurrentMonth
                           ? "font-medium text-[var(--text-primary)]"
-                          : "font-normal text-[var(--text-secondary)] opacity-70"
+                          : "font-normal text-[var(--text-secondary)]"
                     }`}
                     style={
                       cell.isToday
@@ -679,8 +692,12 @@ export function CalendarView({
                     return (
                       <div
                         key={task.id}
-                        draggable
+                        draggable={task.recurrence === "none"}
                         onDragStart={(e) => {
+                          if (task.recurrence !== "none") {
+                            e.preventDefault();
+                            return;
+                          }
                           setDraggedTaskId(task.id);
                           e.dataTransfer.effectAllowed = "move";
                           e.dataTransfer.setData("text/plain", task.id);
@@ -717,7 +734,7 @@ export function CalendarView({
                             spawnClickRipple(e);
                             handleToggleTaskCompletion(task, cell.dateKey, isCompleted);
                           }}
-                          className="ui-press ui-ripple-host flex h-4 w-4 shrink-0 items-center justify-center rounded border"
+                          className="ui-press ui-ripple-host flex h-6 w-6 shrink-0 items-center justify-center rounded border"
                           style={{
                             borderColor: isCompleted
                               ? "var(--accent)"
@@ -738,7 +755,7 @@ export function CalendarView({
                         <span
                           className={`min-w-0 flex-1 truncate font-medium ${
                             isCompleted
-                              ? "text-[var(--text-secondary)] line-through opacity-75"
+                              ? "text-[var(--text-secondary)] line-through"
                               : "text-[var(--text-primary)]"
                           }`}
                         >
@@ -764,7 +781,7 @@ export function CalendarView({
                             }}
                             aria-label={`Open linked note ${linkedNote.title}`}
                             title={`Open note: ${linkedNote.title}`}
-                            className="shrink-0 rounded p-0.5 text-[var(--accent)] hover:bg-[var(--surface-selected)]"
+                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--accent)] hover:bg-[var(--surface-selected)]"
                           >
                             <LinkGlyph size={11} />
                           </button>
@@ -841,7 +858,7 @@ export function CalendarView({
                       ? "font-bold"
                       : cell.inCurrentMonth
                         ? "font-medium text-[var(--text-primary)]"
-                        : "text-[var(--text-secondary)] opacity-65"
+                        : "text-[var(--text-secondary)]"
                   }`}
                   style={
                     cell.isToday
@@ -995,7 +1012,7 @@ export function CalendarView({
                         title="Click to edit task"
                         className={`min-h-[38px] w-full rounded px-2 text-left text-[13.5px] font-medium hover:bg-[var(--surface-hover)] ${
                           isCompleted
-                            ? "text-[var(--text-secondary)] line-through opacity-75"
+                            ? "text-[var(--text-secondary)] line-through"
                             : "text-[var(--text-primary)]"
                         }`}
                       >
@@ -1075,7 +1092,13 @@ export function CalendarView({
                       aria-label={`Delete task ${task.title}`}
                       onClick={(e) => {
                         spawnClickRipple(e);
-                        void onDeleteTask(task.id);
+                        const label =
+                          task.recurrence !== "none"
+                            ? `Delete recurring task "${task.title}" and all its occurrences?`
+                            : `Delete task "${task.title}"?`;
+                        if (window.confirm(label)) {
+                          void onDeleteTask(task.id);
+                        }
                       }}
                       className="ui-press ui-ripple-host flex h-9 w-9 items-center justify-center rounded-md border text-[var(--danger)] hover:bg-[var(--danger-hover-bg)]"
                       style={{ borderColor: "var(--border-subtle)" }}

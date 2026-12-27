@@ -17,37 +17,38 @@ function createNoiseBuffer(
   seconds = 4
 ): AudioBuffer {
   const length = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+  const fadeSamples = Math.min(2048, Math.floor(length / 8));
+  const totalSamples = length + fadeSamples;
   const buffer = ctx.createBuffer(2, length, ctx.sampleRate);
 
   for (let ch = 0; ch < 2; ch++) {
-    const data = buffer.getChannelData(ch);
+    const raw = new Float32Array(totalSamples);
     let b0 = 0;
     let b1 = 0;
     let b2 = 0;
     let lastOut = 0;
 
-    for (let i = 0; i < length; i++) {
+    for (let i = 0; i < totalSamples; i++) {
       const white = Math.random() * 2 - 1;
       if (color === "pink") {
         b0 = 0.99765 * b0 + white * 0.099046;
         b1 = 0.963 * b1 + white * 0.2965164;
         b2 = 0.57 * b2 + white * 1.0526913;
-        data[i] = (b0 + b1 + b2 + white * 0.1848) * 0.09;
+        raw[i] = (b0 + b1 + b2 + white * 0.1848) * 0.09;
       } else {
         lastOut = (lastOut + 0.02 * white) / 1.02;
-        data[i] = lastOut * 2.1;
+        raw[i] = lastOut * 2.1;
       }
     }
 
-    // Smooth loop seam over last 2048 samples so repeating buffer never clicks
-    const fadeSamples = Math.min(2048, Math.floor(length / 8));
+    // Overlap-add tail past length into the head so loop wrap is sample-continuous
+    const data = buffer.getChannelData(ch);
+    data.set(raw.subarray(0, length));
     for (let i = 0; i < fadeSamples; i++) {
       const t = i / fadeSamples;
-      const head = data[i];
-      const tail = data[length - fadeSamples + i];
-      const blended = tail * (1 - t) + head * t;
-      data[i] = blended;
-      data[length - fadeSamples + i] = blended;
+      const headWeight = Math.sin(t * Math.PI * 0.5);
+      const tailWeight = Math.cos(t * Math.PI * 0.5);
+      data[i] = raw[length + i] * tailWeight + raw[i] * headWeight;
     }
   }
 

@@ -156,12 +156,6 @@ interface SlashCommandOption {
 
 const SLASH_COMMANDS: SlashCommandOption[] = [
   { id: "ai-ask", label: "AI: Ask Anything...", keywords: "ai ask prompt custom write help", hint: "/ai" },
-  { id: "ai-summarize", label: "AI: Summarize Note", keywords: "ai summary bullets tldr", hint: "/ai" },
-  { id: "ai-flashcards", label: "AI: Make Flashcards", keywords: "ai flashcard quiz qa study", hint: "Q/A" },
-  { id: "ai-explain", label: "AI: Explain Topic", keywords: "ai explain simple tutor", hint: "/ai" },
-  { id: "ai-cleanup", label: "AI: Clean Up Note", keywords: "ai fix grammar polish format", hint: "/ai" },
-  { id: "ai-table", label: "AI: Make Table", keywords: "ai table compare matrix gfm", hint: "/ai" },
-  { id: "ai-continue", label: "AI: Continue Writing", keywords: "ai continue expand draft write", hint: "/ai" },
   { id: "h1", label: "Heading 1", keywords: "h1 title large", hint: "#" },
   { id: "h2", label: "Heading 2", keywords: "h2 section subtitle", hint: "##" },
   { id: "h3", label: "Heading 3", keywords: "h3 subheading", hint: "###" },
@@ -179,6 +173,12 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
   { id: "flashcard", label: "Flashcard (Q / A)", keywords: "qa study quiz flashcard deck", hint: "Q:" },
   { id: "divider", label: "Horizontal Divider", keywords: "hr rule line separator", hint: "---" },
   { id: "link", label: "Web Link", keywords: "url link href", hint: "https" },
+  { id: "ai-summarize", label: "AI: Summarize Note", keywords: "ai summary bullets tldr", hint: "/ai" },
+  { id: "ai-flashcards", label: "AI: Make Flashcards", keywords: "ai flashcard quiz qa study", hint: "Q/A" },
+  { id: "ai-explain", label: "AI: Explain Topic", keywords: "ai explain simple tutor", hint: "/ai" },
+  { id: "ai-cleanup", label: "AI: Clean Up Note", keywords: "ai fix grammar polish format", hint: "/ai" },
+  { id: "ai-table", label: "AI: Make Table", keywords: "ai table compare matrix gfm", hint: "/ai" },
+  { id: "ai-continue", label: "AI: Continue Writing", keywords: "ai continue expand draft write", hint: "/ai" },
 ];
 
 function looksLikeMarkdown(raw: string): boolean {
@@ -313,6 +313,7 @@ export const RichDocumentEditor = forwardRef<
   const [aiPanel, setAiPanel] = useState<AiPanelState | null>(null);
   const [aiPanelOpenRevision, setAiPanelOpenRevision] = useState(0);
   const aiAbortRef = useRef<AbortController | null>(null);
+  const aiPanelRef = useRef<HTMLDivElement>(null);
   const aiPromptInputRef = useRef<HTMLInputElement>(null);
   const aiCopyTimerRef = useRef<number | null>(null);
   const smartTypographyRef = useRef(editorPrefs.smartTypography);
@@ -346,12 +347,37 @@ export const RichDocumentEditor = forwardRef<
   }, [styleProfile]);
 
   useEffect(() => {
-    if (aiPanelOpenRevision > 0 && aiPanel && aiPanel.action === "ask" && !aiPanel.loading) {
-      requestAnimationFrame(() => aiPromptInputRef.current?.focus());
+    if (aiPanelOpenRevision > 0 && aiPanel) {
+      requestAnimationFrame(() => {
+        const reduced =
+          typeof window !== "undefined" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        aiPanelRef.current?.scrollIntoView({
+          block: "nearest",
+          behavior: reduced ? "auto" : "smooth",
+        });
+        if (aiPanel.action === "ask" && !aiPanel.loading) {
+          aiPromptInputRef.current?.focus({ preventScroll: true });
+        }
+      });
     }
-    // Only focus when the user explicitly opens/re-opens the prompt bar
+    // Only focus/scroll when the user explicitly opens/re-opens the AI panel
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aiPanelOpenRevision]);
+
+  useEffect(() => {
+    if (!slashTrigger) return;
+    document
+      .getElementById(`slash-opt-${Math.min(slashIndex, Math.max(0, slashCandidates.length - 1))}`)
+      ?.scrollIntoView({ block: "nearest" });
+  });
+
+  useEffect(() => {
+    if (!wikiTrigger) return;
+    document
+      .getElementById(`wiki-opt-${Math.min(wikiIndex, Math.max(0, wikiCandidates.length - 1))}`)
+      ?.scrollIntoView({ block: "nearest" });
+  });
 
   const aiPreviewHtml = useMemo(
     () => (aiPanel?.result ? buildAiPreviewHtml(aiPanel.result) : ""),
@@ -450,12 +476,20 @@ export const RichDocumentEditor = forwardRef<
       : SLASH_COMMANDS.filter((cmd) => !cmd.id.startsWith("ai-"));
     const q = slashTrigger.query.trim().toLowerCase();
     if (!q) return available;
-    return available.filter(
+    const filtered = available.filter(
       (cmd) =>
         cmd.label.toLowerCase().includes(q) ||
         cmd.keywords.toLowerCase().includes(q) ||
         cmd.id.toLowerCase().includes(q)
     );
+    if (q.startsWith("ai")) {
+      return [...filtered].sort((a, b) => {
+        const aAi = a.id.startsWith("ai-") ? 0 : 1;
+        const bAi = b.id.startsWith("ai-") ? 0 : 1;
+        return aAi - bAi;
+      });
+    }
+    return filtered;
   }, [editorPrefs.aiEnabled, slashTrigger]);
 
   const wikiTriggerRef = useRef<WikiTriggerState | null>(null);
@@ -844,7 +878,11 @@ export const RichDocumentEditor = forwardRef<
         );
       if (inlineMathMatch) {
         const latexBody = inlineMathMatch[2].trim();
-        if (latexBody && !/^\d[\d,.\s]*$/.test(latexBody)) {
+        if (
+          latexBody &&
+          !/^\d[\d,.\s]*$/.test(latexBody) &&
+          !/^\d[\d,.\s]*[-+/]\s*$/.test(latexBody)
+        ) {
           const dollarLen = inlineMathMatch[2].length + 2;
           const from = $from.pos - dollarLen;
           const to = $from.pos;
@@ -1179,6 +1217,7 @@ export const RichDocumentEditor = forwardRef<
     setSelectionBubble(null);
     setBubbleColorOpen(false);
     setBubbleLinkOpen(false);
+    setBubbleAiOpen(false);
   }, []);
 
   const syncSelectionBubble = useCallback(
@@ -1321,6 +1360,7 @@ export const RichDocumentEditor = forwardRef<
       setSelectionBubble(null);
       setBubbleColorOpen(false);
       setBubbleLinkOpen(false);
+      setBubbleAiOpen(false);
     };
 
     const handleWindowPointerDown = (e: PointerEvent) => {
@@ -1339,6 +1379,10 @@ export const RichDocumentEditor = forwardRef<
       });
     };
 
+    const handleWindowPointerCancel = () => {
+      pointerSelectingRef.current = false;
+    };
+
     const handleViewportUpdate = () => {
       if (scrollRaf !== 0) return;
       scrollRaf = requestAnimationFrame(() => {
@@ -1349,10 +1393,11 @@ export const RichDocumentEditor = forwardRef<
 
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (bubbleColorOpen || bubbleLinkOpen) {
+      if (bubbleColorOpen || bubbleLinkOpen || bubbleAiOpen) {
         e.preventDefault();
         setBubbleColorOpen(false);
         setBubbleLinkOpen(false);
+        setBubbleAiOpen(false);
         return;
       }
       if (selectionBubbleRef.current) {
@@ -1370,6 +1415,10 @@ export const RichDocumentEditor = forwardRef<
     window.addEventListener("pointerup", handleWindowPointerUp, {
       passive: true,
     });
+    window.addEventListener("pointercancel", handleWindowPointerCancel, {
+      passive: true,
+    });
+    window.addEventListener("blur", handleWindowPointerCancel);
     window.addEventListener("resize", handleViewportUpdate, { passive: true });
     window.visualViewport?.addEventListener("resize", handleViewportUpdate);
     window.visualViewport?.addEventListener("scroll", handleViewportUpdate);
@@ -1385,13 +1434,15 @@ export const RichDocumentEditor = forwardRef<
       surface?.removeEventListener("pointerdown", handleSurfacePointerDown);
       window.removeEventListener("pointerdown", handleWindowPointerDown);
       window.removeEventListener("pointerup", handleWindowPointerUp);
+      window.removeEventListener("pointercancel", handleWindowPointerCancel);
+      window.removeEventListener("blur", handleWindowPointerCancel);
       window.removeEventListener("resize", handleViewportUpdate);
       window.visualViewport?.removeEventListener("resize", handleViewportUpdate);
       window.visualViewport?.removeEventListener("scroll", handleViewportUpdate);
       scrollRoot?.removeEventListener("scroll", handleViewportUpdate);
       window.removeEventListener("keydown", handleEscape);
     };
-  }, [bubbleColorOpen, bubbleLinkOpen, dismissSelectionBubble]);
+  }, [bubbleAiOpen, bubbleColorOpen, bubbleLinkOpen, dismissSelectionBubble]);
 
   const bubbleVisible = Boolean(selectionBubble);
 
@@ -1413,7 +1464,7 @@ export const RichDocumentEditor = forwardRef<
       });
     });
     return () => cancelAnimationFrame(raf);
-  }, [bubbleVisible, bubbleColorOpen, bubbleLinkOpen]);
+  }, [bubbleVisible, bubbleAiOpen, bubbleColorOpen, bubbleLinkOpen]);
 
   useEffect(() => {
     return () => {
@@ -1478,10 +1529,19 @@ export const RichDocumentEditor = forwardRef<
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        setColorMenuOpen(false);
-        setInsertMenuOpen(false);
-        setAiMenuOpen(false);
-        setLinkMenuOpen(false);
+        if (colorMenuOpen) {
+          setColorMenuOpen(false);
+          colorTriggerRef.current?.focus();
+        } else if (insertMenuOpen) {
+          setInsertMenuOpen(false);
+          insertTriggerRef.current?.focus();
+        } else if (aiMenuOpen) {
+          setAiMenuOpen(false);
+          aiTriggerRef.current?.focus();
+        } else if (linkMenuOpen) {
+          setLinkMenuOpen(false);
+          linkTriggerRef.current?.focus();
+        }
       }
     };
     window.addEventListener("pointerdown", onPointerDown);
@@ -1493,14 +1553,25 @@ export const RichDocumentEditor = forwardRef<
   }, [colorMenuOpen, insertMenuOpen, aiMenuOpen, linkMenuOpen]);
 
   const scrollRangeIntoView = useCallback(
-    (from: number, to: number) => {
+    (from: number, _to: number) => {
+      void _to;
       if (!editor || editor.isDestroyed) return;
-      editor
-        .chain()
-        .focus()
-        .setTextSelection({ from, to })
-        .scrollIntoView()
-        .run();
+      try {
+        const coords = editor.view.coordsAtPos(from);
+        const scroller = surfaceRef.current?.closest("#main-content") as HTMLElement | null;
+        if (!scroller) return;
+        const scrollerRect = scroller.getBoundingClientRect();
+        const targetOffset = coords.top - scrollerRect.top + scroller.scrollTop - scrollerRect.height * 0.35;
+        const reduced =
+          typeof window !== "undefined" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        scroller.scrollTo({
+          top: Math.max(0, targetOffset),
+          behavior: reduced ? "auto" : "smooth",
+        });
+      } catch {
+        // Ignore out-of-range coordinate queries
+      }
     },
     [editor]
   );
@@ -1560,7 +1631,10 @@ export const RichDocumentEditor = forwardRef<
         const headings = container.querySelectorAll("h1, h2, h3");
         const target = headings[index] as HTMLElement | undefined;
         if (target) {
-          target.scrollIntoView({ behavior: "smooth", block: "center" });
+          const reduced =
+            typeof window !== "undefined" &&
+            window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          target.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" });
         }
       },
       jumpToMatch: (index: number) => {
@@ -1590,11 +1664,13 @@ export const RichDocumentEditor = forwardRef<
           matches.length;
         const hit = matches[normalized];
         if (!hit) return;
-        editor
-          .chain()
-          .focus()
-          .insertContentAt({ from: hit.from, to: hit.to }, replacement)
-          .run();
+        const tr = editor.state.tr;
+        if (replacement) {
+          tr.insertText(replacement, hit.from, hit.to);
+        } else {
+          tr.delete(hit.from, hit.to);
+        }
+        editor.view.dispatch(tr);
       },
       replaceAllMatches: (replacement: string) => {
         if (!editor || editor.isDestroyed) return;
@@ -1708,6 +1784,7 @@ export const RichDocumentEditor = forwardRef<
     setBubbleLinkInput(existing ?? "https://");
     setBubbleLinkOpen((v) => !v);
     setBubbleColorOpen(false);
+    setBubbleAiOpen(false);
   };
 
   const handleConfirmBubbleLink = (e: React.FormEvent) => {
@@ -2083,7 +2160,7 @@ export const RichDocumentEditor = forwardRef<
             ref={aiMenuRef}
             role="menu"
             aria-label="AI study actions"
-            className="surface-pop absolute left-0 top-full z-40 mt-1 w-64 rounded-lg border p-1.5 shadow-xl sm:left-64"
+            className="surface-pop absolute right-0 top-full z-40 mt-1 w-64 max-w-[calc(100%-8px)] rounded-lg border p-1.5 shadow-xl"
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-subtle)",
@@ -2169,7 +2246,7 @@ export const RichDocumentEditor = forwardRef<
             ref={insertMenuRef}
             role="menu"
             aria-label="Insert block or inline element"
-            className="surface-pop smooth-scroll-pane absolute left-0 top-full z-40 mt-1 max-h-[70vh] w-56 overflow-y-auto rounded-lg border p-1.5 shadow-xl sm:left-48"
+            className="surface-pop smooth-scroll-pane absolute right-0 top-full z-40 mt-1 max-h-[70vh] w-56 max-w-[calc(100%-8px)] overflow-y-auto rounded-lg border p-1.5 shadow-xl"
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-subtle)",
@@ -2398,7 +2475,7 @@ export const RichDocumentEditor = forwardRef<
             ref={colorMenuRef}
             role="menu"
             aria-label="Text colors"
-            className="surface-pop absolute left-0 top-full z-40 mt-1 w-48 rounded-lg border p-2 shadow-lg sm:left-32"
+            className="surface-pop absolute left-2 top-full z-40 mt-1 w-48 max-w-[calc(100%-16px)] rounded-lg border p-2 shadow-lg"
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-subtle)",
@@ -2827,6 +2904,7 @@ export const RichDocumentEditor = forwardRef<
               onClick={() => {
                 setBubbleColorOpen((v) => !v);
                 setBubbleLinkOpen(false);
+                setBubbleAiOpen(false);
               }}
               className="ui-press flex min-h-[30px] min-w-[28px] items-center justify-center rounded px-1 hover:bg-[var(--surface-hover)]"
               style={{
@@ -2910,8 +2988,23 @@ export const RichDocumentEditor = forwardRef<
 
       {aiPanel && (
         <div
+          ref={aiPanelRef}
           role="region"
           aria-label="AI study assistant"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              if (aiPanel.loading || aiPanel.refining) {
+                aiAbortRef.current?.abort();
+                setAiPanel((prev) =>
+                  prev ? { ...prev, loading: false, refining: false } : null
+                );
+              } else {
+                aiAbortRef.current?.abort();
+                setAiPanel(null);
+              }
+            }
+          }}
           className="surface-pop mt-2 rounded-lg border p-3"
           style={{
             backgroundColor: "var(--bg-elevated)",
@@ -2936,22 +3029,42 @@ export const RichDocumentEditor = forwardRef<
                 </span>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                aiAbortRef.current?.abort();
-                setAiPanel(null);
-              }}
-              className="rounded px-2 py-0.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-            >
-              Dismiss
-            </button>
+            <div className="flex items-center gap-1.5">
+              {(aiPanel.loading || aiPanel.refining) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    aiAbortRef.current?.abort();
+                    setAiPanel((prev) =>
+                      prev ? { ...prev, loading: false, refining: false } : null
+                    );
+                  }}
+                  className="rounded border px-2 py-0.5 text-[11.5px] font-semibold hover:bg-[var(--danger-hover-bg)]"
+                  style={{
+                    borderColor: "var(--danger)",
+                    color: "var(--danger)",
+                  }}
+                >
+                  Stop
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  aiAbortRef.current?.abort();
+                  setAiPanel(null);
+                }}
+                className="min-h-[26px] rounded px-2 py-0.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
 
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!aiPanel.promptInput.trim() || aiPanel.loading) return;
+              if (!aiPanel.promptInput.trim() || aiPanel.loading || aiPanel.refining) return;
               void triggerAiStudy("ask", Boolean(aiPanel.selectionRange), {
                 customPrompt: aiPanel.promptInput,
                 overrideIncludeRelated: aiPanel.includeRelated,
@@ -3052,14 +3165,14 @@ export const RichDocumentEditor = forwardRef<
           </div>
 
           {aiPanel.loading || aiPanel.refining ? (
-            <p className="py-2 text-[13px] text-[var(--text-secondary)]">
+            <p role="status" className="py-2 text-[13px] text-[var(--text-secondary)]">
               {aiPanel.refining ? "Refining" : "Thinking"} with{" "}
               {editorPrefs.aiModel || editorPrefs.aiProvider}...
             </p>
           ) : null}
 
           {aiPanel.error && (
-            <p className="py-1 text-[13px]" style={{ color: "var(--danger)" }}>
+            <p role="alert" className="py-1 text-[13px]" style={{ color: "var(--danger)" }}>
               {aiPanel.error}
             </p>
           )}
@@ -3115,11 +3228,25 @@ export const RichDocumentEditor = forwardRef<
                     const html = markdownToTiptapHtml(aiPanel.result);
                     const instance = editorRef.current;
                     if (!instance || instance.isDestroyed) return;
-                    const endPos = instance.state.doc.content.size;
+                    const docSize = instance.state.doc.content.size;
+                    const anchor = Math.min(
+                      Math.max(1, aiPanel.selectionRange?.to ?? aiPanel.cursorPos),
+                      docSize
+                    );
+                    let insertPos = docSize;
+                    try {
+                      const $pos = instance.state.doc.resolve(anchor);
+                      insertPos = Math.min(
+                        $pos.depth >= 1 ? $pos.after(1) : docSize,
+                        docSize
+                      );
+                    } catch {
+                      insertPos = docSize;
+                    }
                     instance
                       .chain()
                       .focus()
-                      .insertContentAt(endPos, html)
+                      .insertContentAt(insertPos, html)
                       .run();
                     setAiPanel(null);
                   }}
@@ -3135,11 +3262,14 @@ export const RichDocumentEditor = forwardRef<
                       const html = markdownToTiptapHtml(aiPanel.result);
                       const instance = editorRef.current;
                       if (!instance || instance.isDestroyed || !aiPanel.selectionRange) return;
+                      const docSize = instance.state.doc.content.size;
+                      const from = Math.min(Math.max(1, aiPanel.selectionRange.from), docSize);
+                      const to = Math.min(Math.max(from, aiPanel.selectionRange.to), docSize);
                       instance
                         .chain()
                         .focus()
-                        .deleteRange(aiPanel.selectionRange)
-                        .insertContentAt(aiPanel.selectionRange.from, html)
+                        .deleteRange({ from, to })
+                        .insertContentAt(from, html)
                         .run();
                       setAiPanel(null);
                     }}
@@ -3204,7 +3334,7 @@ export const RichDocumentEditor = forwardRef<
                 />
                 <button
                   type="submit"
-                  disabled={aiPanel.refining || !aiPanel.refineInput.trim()}
+                  disabled={aiPanel.loading || aiPanel.refining || !aiPanel.refineInput.trim()}
                   className="ui-press min-h-[32px] shrink-0 rounded border px-3 text-[12px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-50"
                   style={{ borderColor: "var(--border-control)" }}
                 >
@@ -3244,6 +3374,7 @@ export const RichDocumentEditor = forwardRef<
                 return (
                   <button
                     key={cmd.id}
+                    id={`slash-opt-${idx}`}
                     type="button"
                     role="option"
                     aria-selected={isActive}
@@ -3302,6 +3433,7 @@ export const RichDocumentEditor = forwardRef<
                 return (
                   <button
                     key={cand.id}
+                    id={`wiki-opt-${idx}`}
                     type="button"
                     role="option"
                     aria-selected={isActive}

@@ -318,14 +318,31 @@ function InlineMathView({
   const [editing, setEditing] = useState(() => latex.trim() === "");
   const [draft, setDraft] = useState(latex);
   const inputId = useId();
+  const wrapperRef = useRef<HTMLSpanElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const { html } = useRenderedKatex(editing ? draft : latex, false);
 
   useEffect(() => {
-    if (editing) {
-      requestAnimationFrame(() => inputRef.current?.focus());
-    }
-  }, [editing]);
+    if (!editing) return;
+    requestAnimationFrame(() => inputRef.current?.focus());
+    const onPointerDown = (e: PointerEvent) => {
+      if (
+        wrapperRef.current &&
+        e.target instanceof globalThis.Node &&
+        !wrapperRef.current.contains(e.target)
+      ) {
+        const trimmed = draft.trim();
+        if (!trimmed) {
+          deleteNode();
+        } else {
+          updateAttributes({ latex: trimmed });
+          setEditing(false);
+        }
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [deleteNode, draft, editing, updateAttributes]);
 
   function openEditor() {
     setDraft(latex);
@@ -343,7 +360,7 @@ function InlineMathView({
   }
 
   return (
-    <NodeViewWrapper as="span" className="relative inline-block align-baseline">
+    <NodeViewWrapper ref={wrapperRef} as="span" className="relative inline-block align-baseline">
       <button
         type="button"
         contentEditable={false}

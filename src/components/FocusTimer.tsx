@@ -437,7 +437,7 @@ export function FocusTimer({
           aria-hidden={!settingsOpen}
           className="timer-drawer"
         >
-          <div className="timer-drawer-inner">
+          <div className="timer-drawer-inner smooth-scroll-pane max-h-[42vh] overflow-y-auto">
             <form
               onSubmit={applyDrafts}
               className="space-y-2.5 border-t pt-2.5"

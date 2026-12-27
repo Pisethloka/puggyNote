@@ -164,24 +164,34 @@ export function Sidebar({
   const totalCount = notes.length;
   const recentCount = Math.min(notes.length, 12);
 
+  const onCloseMobileRef = useRef(onCloseMobile);
+  useEffect(() => {
+    onCloseMobileRef.current = onCloseMobile;
+  }, [onCloseMobile]);
+
   useEffect(() => {
     if (!mobileOpen) return;
     const drawer = drawerRef.current;
     if (!drawer) return;
 
-    const focusables = drawer.querySelectorAll<HTMLElement>(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-    );
-    focusables[0]?.focus();
+    const getFocusables = () =>
+      Array.from(
+        drawer.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter((el) => el.offsetParent !== null);
+    getFocusables()[0]?.focus();
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        onCloseMobile();
+        onCloseMobileRef.current();
         triggerRef?.current?.focus();
         return;
       }
-      if (e.key !== "Tab" || focusables.length === 0) return;
+      if (e.key !== "Tab") return;
+      const focusables = getFocusables();
+      if (focusables.length === 0) return;
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
       if (e.shiftKey && document.activeElement === first) {
@@ -195,7 +205,7 @@ export function Sidebar({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [mobileOpen, onCloseMobile, triggerRef]);
+  }, [mobileOpen, triggerRef]);
 
   function toggleExpand(folderId: string) {
     setExpandedIds((prev) => {
@@ -796,7 +806,7 @@ export function Sidebar({
       )}
 
       {mobileOpen && (
-        <div className="no-print fixed inset-0 z-50 flex lg:hidden">
+        <div className="no-print fixed inset-0 z-[70] flex lg:hidden">
           <div
             className="backdrop-fade fixed inset-0 bg-black/45"
             aria-hidden="true"

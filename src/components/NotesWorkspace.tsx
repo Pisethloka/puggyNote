@@ -33,10 +33,12 @@ import { isTaskCompletedOnDate } from "@/lib/calendar-tasks";
 import { formatTimerClock, useFocusTimer } from "@/lib/useFocusTimer";
 import { installGlobalClickMotion, spawnClickRipple } from "@/lib/motion";
 import {
+  PREFS_CHANGED_EVENT,
   hydrateDesktopPrefsFromServer,
   loadDesktopPrefs,
   migrateLegacyLocalStorageGeminiKey,
   saveDesktopPrefs,
+  type DesktopUserPreferences,
 } from "@/lib/user-preferences";
 import { StyledSelect, type StyledSelectOption } from "@/components/StyledSelect";
 import { Sidebar, type DragPayload } from "@/components/Sidebar";
@@ -112,6 +114,7 @@ type DialogState =
   | { kind: "move-items"; title: string; items: SelectionEntry[]; initialFolderId: string | null }
   | { kind: "trash-folder"; folder: FolderItem }
   | { kind: "trash-note"; note: NoteItem }
+  | { kind: "bulk-trash"; items: SelectionEntry[]; label: string }
   | { kind: "permanent-delete"; items: SelectionEntry[]; label: string }
   | { kind: "empty-trash" }
   | { kind: "quick-switcher" }
@@ -196,7 +199,22 @@ export function NotesWorkspace() {
     saveDesktopPrefs({ sortMode: next });
   }, []);
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => loadDesktopPrefs().sidebarCollapsed ?? false
+  );
+  const [desktopPrefs, setDesktopPrefs] = useState<DesktopUserPreferences>(() =>
+    loadDesktopPrefs()
+  );
+
+  useEffect(() => {
+    const sync = () => setDesktopPrefs(loadDesktopPrefs());
+    window.addEventListener(PREFS_CHANGED_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(PREFS_CHANGED_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const [compactMoreOpen, setCompactMoreOpen] = useState(false);
@@ -294,6 +312,7 @@ export function NotesWorkspace() {
     } catch {
       // Ignore storage write errors in restricted browsing contexts
     }
+    saveDesktopPrefs({ theme: next });
   }, []);
 
   const layoutMode = useSyncExternalStore<LayoutMode>(
@@ -325,6 +344,7 @@ export function NotesWorkspace() {
     } catch {
       // Ignore storage write errors
     }
+    saveDesktopPrefs({ layoutMode: next });
     window.dispatchEvent(new Event("notes-layout-change"));
   }, []);
 
@@ -368,8 +388,26 @@ export function NotesWorkspace() {
 
   useEffect(() => {
     void hydrateDesktopPrefsFromServer().then((hydrated) => {
-      if (hydrated) {
-        setSortMode(hydrated.sortMode);
+      if (!hydrated) return;
+      setSortMode(hydrated.sortMode);
+      if (hydrated.theme) {
+        document.documentElement.dataset.theme = hydrated.theme;
+        try {
+          localStorage.setItem("notes-theme", hydrated.theme);
+        } catch {
+          // Ignore storage write errors
+        }
+      }
+      if (hydrated.layoutMode) {
+        try {
+          localStorage.setItem("notes-layout", hydrated.layoutMode);
+        } catch {
+          // Ignore storage write errors
+        }
+        window.dispatchEvent(new Event("notes-layout-change"));
+      }
+      if (hydrated.sidebarCollapsed !== undefined) {
+        setSidebarCollapsed(hydrated.sidebarCollapsed);
       }
     });
     void migrateLegacyLocalStorageGeminiKey();
@@ -1578,10 +1616,20 @@ export function NotesWorkspace() {
             next.delete(dialog.entityId);
             return next;
           });
-          if (currentFolderId === dialog.entityId) {
+          const isInsideLockedFolder = (folderId: string | null) => {
+            let cursor = folderId;
+            let depth = 0;
+            while (cursor && depth < 32) {
+              if (cursor === dialog.entityId) return true;
+              cursor = folderMap.get(cursor)?.parentId ?? null;
+              depth += 1;
+            }
+            return false;
+          };
+          if (isInsideLockedFolder(currentFolderId)) {
             setCurrentFolderId(null);
           }
-          if (activeNote && activeNote.folderId === dialog.entityId) {
+          if (activeNote && isInsideLockedFolder(activeNote.folderId)) {
             setActiveNoteId(null);
           }
         } else {
@@ -1614,7 +1662,7 @@ export function NotesWorkspace() {
         announce(`Removed passcode from ${dialog.entityName}`);
       }
     },
-    [activeNote, activeNoteId, announce, currentFolderId, refreshWorkspaceSilent]
+    [activeNote, activeNoteId, announce, currentFolderId, folderMap, refreshWorkspaceSilent]
   );
 
   const handleLockAll = useCallback(() => {
@@ -1706,7 +1754,7 @@ export function NotesWorkspace() {
         return;
       }
 
-      if (dialogState || contextTarget || mobileMenuOpen) return;
+      if (dialogState || contextTarget || mobileMenuOpen || compactMoreOpen) return;
 
       const target = e.target as HTMLElement | null;
       const isEditingText =
@@ -1714,20 +1762,6 @@ export function NotesWorkspace() {
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement ||
         Boolean(target?.isContentEditable);
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        if (activeNoteId) {
-          setActiveNoteId(null);
-        }
-        if (window.innerWidth < 640) {
-          setCompactSearchOpen(true);
-          requestAnimationFrame(() => compactSearchInputRef.current?.focus());
-        } else {
-          requestAnimationFrame(() => searchInputRef.current?.focus());
-        }
-        return;
-      }
 
       if (isEditingText) {
         if (
@@ -1740,6 +1774,21 @@ export function NotesWorkspace() {
       }
 
       if (activeNoteId) {
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if (window.innerWidth < 640) {
+          setCompactSearchOpen(true);
+          requestAnimationFrame(() => compactSearchInputRef.current?.focus());
+        } else {
+          requestAnimationFrame(() => searchInputRef.current?.focus());
+        }
+        return;
+      }
+
+      if (viewMode === "settings" || viewMode === "calendar") {
         return;
       }
 
@@ -1817,6 +1866,20 @@ export function NotesWorkspace() {
       }
 
       if (e.key === "Enter" && selectedItems.length === 1 && viewMode !== "trash") {
+        const activeTagName = (document.activeElement as HTMLElement | null)?.tagName;
+        const activeRole = (document.activeElement as HTMLElement | null)?.getAttribute("role");
+        const isOnGridItem = Boolean(
+          (document.activeElement as HTMLElement | null)?.getAttribute("data-grid-item")
+        );
+        if (
+          !isOnGridItem &&
+          (activeTagName === "BUTTON" ||
+            activeTagName === "A" ||
+            activeRole === "menuitem" ||
+            activeRole === "combobox")
+        ) {
+          return;
+        }
         if (selectedFolderObj) {
           e.preventDefault();
           attemptOpenFolder(selectedFolderObj);
@@ -1837,7 +1900,11 @@ export function NotesWorkspace() {
         return;
       }
 
-      if ((e.key === "Delete" || e.key === "Backspace") && selectedItems.length > 0) {
+      if (
+        (e.key === "Delete" ||
+          (e.key === "Backspace" && selectedItems.length === 1)) &&
+        selectedItems.length > 0
+      ) {
         e.preventDefault();
         if (viewMode === "trash") {
           setDialogState({
@@ -1853,7 +1920,11 @@ export function NotesWorkspace() {
         } else if (selectedItems.length === 1 && selectedNoteObj) {
           setDialogState({ kind: "trash-note", note: selectedNoteObj });
         } else {
-          void handleBulkAction({ action: "trash", items: selectedItems });
+          setDialogState({
+            kind: "bulk-trash",
+            items: selectedItems,
+            label: `${selectedItems.length} items`,
+          });
         }
       }
     };
@@ -1864,10 +1935,10 @@ export function NotesWorkspace() {
     activeNoteId,
     attemptOpenFolder,
     attemptOpenNote,
+    compactMoreOpen,
     contextTarget,
     currentFolderId,
     dialogState,
-    handleBulkAction,
     handleCreateNote,
     mobileMenuOpen,
     orderedGridItems,
@@ -2037,7 +2108,11 @@ export function NotesWorkspace() {
         type="button"
         onClick={(e) => {
           spawnClickRipple(e);
-          setSidebarCollapsed((c) => !c);
+          setSidebarCollapsed((c) => {
+            const next = !c;
+            saveDesktopPrefs({ sidebarCollapsed: next });
+            return next;
+          });
         }}
         aria-expanded={!sidebarCollapsed}
         aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
@@ -2106,6 +2181,7 @@ export function NotesWorkspace() {
           setActiveNoteId(null);
           setSelectedItems([]);
           setAnchorKey(null);
+          setSearchQuery("");
         }}
         onSelectFolder={(folderId) => {
           if (justDraggedRef.current) return;
@@ -2122,6 +2198,7 @@ export function NotesWorkspace() {
           setActiveNoteId(null);
           setSelectedItems([]);
           setAnchorKey(null);
+          setSearchQuery("");
         }}
         onCreateFolder={(parentId) =>
           setDialogState({ kind: "create-folder", parentId })
@@ -2262,7 +2339,9 @@ export function NotesWorkspace() {
                 onClick={() => focusTimer.toggle()}
                 aria-label={`${focusTimer.phase === "focus" ? "Focus" : "Break"} timer ${formatTimerClock(focusTimer.secondsLeft)}. ${focusTimer.running ? "Pause" : "Resume"}`}
                 title="Focus timer"
-                className="ui-press flex min-h-[40px] items-center gap-1.5 rounded-md border px-2.5 text-[12.5px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] lg:hidden"
+                className={`ui-press flex min-h-[40px] items-center gap-1.5 rounded-md border px-2.5 text-[12.5px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] ${
+                  sidebarCollapsed || !desktopPrefs.showFocusTimer ? "" : "lg:hidden"
+                }`}
                 style={{
                   borderColor: "var(--accent)",
                   backgroundColor: "var(--surface-selected)",
@@ -2739,7 +2818,9 @@ export function NotesWorkspace() {
           <div
             role="status"
             aria-live="polite"
-            className="no-print mx-3 mt-2 flex shrink-0 items-center justify-between gap-2 rounded-md border px-3 py-2 text-[13px] font-medium lg:hidden"
+            className={`no-print mx-3 mt-2 flex shrink-0 items-center justify-between gap-2 rounded-md border px-3 py-2 text-[13px] font-medium ${
+              sidebarCollapsed || !desktopPrefs.showPugMeadow ? "" : "lg:hidden"
+            }`}
             style={{
               borderColor: "var(--accent)",
               backgroundColor: "var(--surface-selected)",
@@ -3209,7 +3290,22 @@ export function NotesWorkspace() {
             }
           }}
           onContextMenu={(e) => {
-            if (activeNote || viewMode === "trash") return;
+            if (
+              activeNote ||
+              viewMode === "trash" ||
+              viewMode === "settings" ||
+              viewMode === "calendar"
+            ) {
+              return;
+            }
+            const t = e.target as HTMLElement | null;
+            if (
+              t instanceof HTMLInputElement ||
+              t instanceof HTMLTextAreaElement ||
+              Boolean(t?.isContentEditable)
+            ) {
+              return;
+            }
             e.preventDefault();
             setContextTarget({ type: "workspace", x: e.clientX, y: e.clientY });
           }}
@@ -3740,6 +3836,18 @@ export function NotesWorkspace() {
         />
       )}
 
+      {dialogState?.kind === "bulk-trash" && (
+        <DeleteConfirmDialog
+          title={`Move ${dialogState.label} to Trash?`}
+          description={`These ${dialogState.items.length} items will be moved to Trash where you can restore them later.`}
+          confirmLabel="Move to Trash"
+          onConfirm={() =>
+            handleBulkAction({ action: "trash", items: dialogState.items })
+          }
+          onClose={() => setDialogState(null)}
+        />
+      )}
+
       {dialogState?.kind === "permanent-delete" && (
         <DeleteConfirmDialog
           title={`Permanently delete ${dialogState.label}?`}
@@ -3811,6 +3919,8 @@ export function NotesWorkspace() {
             setActiveNoteId(null);
             setSelectedItems([]);
             setAnchorKey(null);
+            void hydrateDesktopPrefsFromServer();
+            focusTimer.reloadStats();
           }}
           onClose={() => setDialogState(null)}
         />

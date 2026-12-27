@@ -61,13 +61,26 @@ export function renderStaticNoteHtml(
     }
   );
 
-  // Inject clear header badge inside callout boxes
+  // Inject clear header badge and variant class inside callout boxes
   html = html.replace(
     /<div\s+data-callout="(note|tip|warning)"\s*>/g,
     (_, variant: string) => {
       const label = CALLOUT_LABELS[variant] ?? "Note";
-      return `<div data-callout="${variant}" class="tiptap-callout"><div class="tiptap-callout-header"><span class="tiptap-callout-badge">${label}</span></div><div class="tiptap-callout-body">`;
+      return `<div data-callout="${variant}" class="tiptap-callout tiptap-callout-${variant}"><div class="tiptap-callout-header"><span class="tiptap-callout-badge">${label}</span></div><div class="tiptap-callout-body">`;
     }
+  );
+
+  // Render visible read-only checkboxes inside static task lists
+  html = html.replace(
+    /<li\s+data-type="taskItem"\s+data-checked="(true|false)"\s*>/g,
+    (_, checked: string) => {
+      const attr = checked === "true" ? ' checked=""' : "";
+      return `<li data-type="taskItem" data-checked="${checked}"><label aria-hidden="true"><input type="checkbox" disabled=""${attr} /></label><div>`;
+    }
+  );
+  html = html.replace(
+    /(<li data-type="taskItem" data-checked="(?:true|false)">[\s\S]*?)<\/li>/g,
+    "$1</div></li>"
   );
 
   // Close the injected .tiptap-callout-body wrapper before closing callout container

@@ -1023,12 +1023,21 @@ impl DbState {
             .map_err(|e| DbError::Internal(e.to_string()))?;
 
         let db_res = self.with_conn(|conn| {
+            let src_lock_hash: Option<String> = conn
+                .query_row(
+                    "SELECT lock_hash FROM notes WHERE id = ?1",
+                    params![id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| DbError::Internal(e.to_string()))?
+                .flatten();
             let tx = conn
                 .transaction()
                 .map_err(|e| DbError::Internal(e.to_string()))?;
             tx.execute(
-                "INSERT INTO notes (id, title, content, folder_id, is_favorite, is_pinned, tags, scheduled_date, cover_stamp, deleted_at, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, 0, 0, ?5, ?6, ?7, NULL, ?8, ?9)",
+                "INSERT INTO notes (id, title, content, folder_id, is_favorite, is_pinned, tags, scheduled_date, cover_stamp, lock_hash, deleted_at, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, 0, 0, ?5, ?6, ?7, ?8, NULL, ?9, ?10)",
                 params![
                     next_id,
                     next_title,
@@ -1037,6 +1046,7 @@ impl DbState {
                     tags_json,
                     existing.scheduled_date,
                     existing.cover_stamp,
+                    src_lock_hash,
                     now,
                     now
                 ],

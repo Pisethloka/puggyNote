@@ -165,6 +165,7 @@ export function StyledSelect<T extends string>({
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") {
             e.preventDefault();
+            e.stopPropagation();
             if (!open) {
               openMenu((selectedIndex + 1) % options.length);
             } else {
@@ -172,6 +173,7 @@ export function StyledSelect<T extends string>({
             }
           } else if (e.key === "ArrowUp") {
             e.preventDefault();
+            e.stopPropagation();
             if (!open) {
               openMenu((selectedIndex - 1 + options.length) % options.length);
             } else {
@@ -179,15 +181,19 @@ export function StyledSelect<T extends string>({
             }
           } else if (e.key === "Home" && open) {
             e.preventDefault();
+            e.stopPropagation();
             setHighlightedIndex(0);
           } else if (e.key === "End" && open) {
             e.preventDefault();
+            e.stopPropagation();
             setHighlightedIndex(options.length - 1);
           } else if ((e.key === "Enter" || e.key === " ") && open) {
             e.preventDefault();
+            e.stopPropagation();
             commitSelection(highlightedIndex);
           } else if (e.key === "Escape" && open) {
             e.preventDefault();
+            e.stopPropagation();
             setOpen(false);
             triggerRef.current?.focus();
           }
