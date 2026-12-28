@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type {
   FocusStatsSummary,
   FolderItem,
@@ -29,7 +29,6 @@ import {
   PlusGlyph,
   SettingsGlyph,
   StarGlyph,
-  TagGlyph,
   TrashGlyph,
   UnlockGlyph,
 } from "@/components/icons/UiGlyphs";
@@ -37,6 +36,7 @@ import { spawnClickRipple } from "@/lib/motion";
 import {
   loadDesktopPrefs,
   PREFS_CHANGED_EVENT,
+  saveDesktopPrefs,
   type DesktopUserPreferences,
 } from "@/lib/user-preferences";
 
@@ -144,9 +144,35 @@ export function Sidebar({
     () => false
   );
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [showAllTags, setShowAllTags] = useState(false);
   const [desktopPrefs, setDesktopPrefs] = useState<DesktopUserPreferences>(() =>
     loadDesktopPrefs()
   );
+  const tagsExpanded = desktopPrefs.sidebarTagsExpanded !== false;
+  const tagSort = desktopPrefs.sidebarTagSort === "name" ? "name" : "count";
+  const sortedTags = useMemo(() => {
+    const copy = [...tags];
+    if (tagSort === "count") {
+      copy.sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+    } else {
+      copy.sort((a, b) => a.tag.localeCompare(b.tag));
+    }
+    return copy;
+  }, [tags, tagSort]);
+  const visibleTags = useMemo(() => {
+    if (showAllTags || sortedTags.length <= 5) return sortedTags;
+    const top = sortedTags.slice(0, 5);
+    if (
+      viewMode === "tag" &&
+      activeTag &&
+      !top.some((item) => item.tag === activeTag)
+    ) {
+      const activeEntry = sortedTags.find((item) => item.tag === activeTag);
+      if (activeEntry) return [...top, activeEntry];
+    }
+    return top;
+  }, [activeTag, showAllTags, sortedTags, viewMode]);
+  const hiddenTagCount = Math.max(0, sortedTags.length - visibleTags.length);
   const drawerRef = useRef<HTMLDivElement>(null);
   const desktopNavRef = useRef<HTMLElement>(null);
 
@@ -648,51 +674,125 @@ export function Sidebar({
             )}
           </div>
 
-          {tags.length > 0 && (
+          {sortedTags.length > 0 && (
             <div className="mt-5">
-              <div className="mb-1.5 flex items-center gap-1.5 px-2.5">
-                <TagGlyph size={12} className="text-[var(--text-secondary)]" />
-                <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
-                  Tags
-                </p>
+              <div className="mb-1 flex items-center justify-between gap-1 px-2">
+                <button
+                  type="button"
+                  aria-expanded={tagsExpanded}
+                  onClick={() => {
+                    saveDesktopPrefs({ sidebarTagsExpanded: !tagsExpanded });
+                  }}
+                  className="ui-press flex min-h-[28px] flex-1 cursor-pointer items-center gap-1.5 rounded px-0.5 text-left text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+                >
+                  <ChevronRightGlyph
+                    size={12}
+                    className={`shrink-0 transition-transform duration-150 ${
+                      tagsExpanded ? "rotate-90" : ""
+                    }`}
+                  />
+                  <span>Tags</span>
+                  <span className="ml-0.5 text-[10.5px] font-medium tabular-nums opacity-75">
+                    {sortedTags.length}
+                  </span>
+                </button>
+                {tagsExpanded && sortedTags.length > 1 && (
+                  <button
+                    type="button"
+                    aria-label={
+                      tagSort === "count"
+                        ? "Sort tags alphabetically"
+                        : "Sort tags by note count"
+                    }
+                    title={
+                      tagSort === "count"
+                        ? "Sorted by count. Click for A-Z."
+                        : "Sorted A-Z. Click for count."
+                    }
+                    onClick={() => {
+                      saveDesktopPrefs({
+                        sidebarTagSort: tagSort === "count" ? "name" : "count",
+                      });
+                    }}
+                    className="ui-press min-h-[24px] shrink-0 cursor-pointer rounded px-1.5 text-[10.5px] font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    {tagSort === "count" ? "Top" : "A-Z"}
+                  </button>
+                )}
               </div>
-              <div className="flex flex-wrap gap-1.5 px-2">
-                {tags.map(({ tag, count }) => {
-                  const selected =
-                    viewMode === "tag" &&
-                    activeTag === tag &&
-                    activeNoteId === null;
-                  return (
-                    <button
-                      key={tag}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={(e) => {
-                        spawnClickRipple(e);
-                        onSelectTag(tag);
-                        onCloseMobile();
-                      }}
-                      className="ui-press ui-ripple-host inline-flex min-h-[30px] items-center gap-1 rounded-full border px-2.5 text-[12px] font-medium transition-colors hover:bg-[var(--surface-hover)]"
-                      style={{
-                        borderColor: selected
-                          ? "var(--accent)"
-                          : "var(--border-subtle)",
-                        backgroundColor: selected
-                          ? "var(--surface-selected)"
-                          : "var(--bg-canvas)",
-                        color: selected
-                          ? "var(--accent)"
-                          : "var(--text-primary)",
-                      }}
-                    >
-                      <span>#{tag}</span>
-                      <span className="text-[11px] text-[var(--text-secondary)] tabular-nums">
-                        {count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+
+              {tagsExpanded && (
+                <ul className="space-y-0.5" aria-label="Tags">
+                  {visibleTags.map(({ tag, count }) => {
+                    const selected =
+                      viewMode === "tag" &&
+                      activeTag === tag &&
+                      activeNoteId === null;
+                    return (
+                      <li key={tag}>
+                        <div className="relative">
+                          {selected && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r"
+                              style={{ backgroundColor: "var(--accent)" }}
+                            />
+                          )}
+                          <button
+                            type="button"
+                            aria-current={selected ? "page" : undefined}
+                            onClick={(e) => {
+                              spawnClickRipple(e);
+                              onSelectTag(tag);
+                              onCloseMobile();
+                            }}
+                            className="ui-press ui-ripple-host flex min-h-[34px] w-full cursor-pointer items-center gap-2 rounded-md px-3 text-left text-[13px] transition-colors hover:bg-[var(--surface-hover)]"
+                            style={{
+                              backgroundColor: selected
+                                ? "var(--surface-selected)"
+                                : undefined,
+                              fontWeight: selected ? 600 : 500,
+                              color: selected
+                                ? "var(--accent)"
+                                : "var(--text-primary)",
+                            }}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="w-3 shrink-0 text-center text-[13px] font-medium"
+                              style={{
+                                color: selected
+                                  ? "var(--accent)"
+                                  : "var(--text-secondary)",
+                              }}
+                            >
+                              #
+                            </span>
+                            <span className="flex-1 truncate">{tag}</span>
+                            <span className="text-[11.5px] text-[var(--text-secondary)] tabular-nums">
+                              {count}
+                            </span>
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+
+                  {sortedTags.length > 5 && (
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => setShowAllTags((v) => !v)}
+                        className="ui-press min-h-[32px] w-full cursor-pointer rounded-md px-3 text-left text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                      >
+                        {showAllTags
+                          ? "Show less"
+                          : `Show ${hiddenTagCount} more...`}
+                      </button>
+                    </li>
+                  )}
+                </ul>
+              )}
             </div>
           )}
         </nav>

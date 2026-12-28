@@ -49,6 +49,8 @@ export interface DesktopUserPreferences {
   theme?: ThemeId;
   layoutMode?: LayoutMode;
   sidebarCollapsed?: boolean;
+  sidebarTagsExpanded?: boolean;
+  sidebarTagSort?: "count" | "name";
   timerFocusMinutes?: number;
   timerBreakMinutes?: number;
   timerSoundEnabled?: boolean;
@@ -82,6 +84,8 @@ export const DEFAULT_DESKTOP_PREFS: DesktopUserPreferences = {
   autoCheckUpdates: true,
   skippedUpdateVersion: null,
   lastUpdateCheckAt: 0,
+  sidebarTagsExpanded: true,
+  sidebarTagSort: "count",
 };
 
 function isValidAiProvider(val: unknown): val is AiProviderId {
@@ -261,6 +265,14 @@ function normalizePrefsObject(
       parsed.lastUpdateCheckAt >= 0
         ? Math.floor(parsed.lastUpdateCheckAt)
         : 0,
+    sidebarTagsExpanded:
+      typeof parsed.sidebarTagsExpanded === "boolean"
+        ? parsed.sidebarTagsExpanded
+        : DEFAULT_DESKTOP_PREFS.sidebarTagsExpanded,
+    sidebarTagSort:
+      parsed.sidebarTagSort === "name" || parsed.sidebarTagSort === "count"
+        ? parsed.sidebarTagSort
+        : DEFAULT_DESKTOP_PREFS.sidebarTagSort,
   };
 }
 
