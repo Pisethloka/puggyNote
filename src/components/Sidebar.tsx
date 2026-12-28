@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type {
   FolderItem,
   NoteItem,
@@ -62,7 +62,7 @@ interface SidebarProps {
   triggerRef?: React.RefObject<HTMLButtonElement | null>;
 }
 
-export function Sidebar({
+function SidebarInner({
   folders,
   notes,
   pendingTaskCount,
@@ -706,3 +706,5 @@ export function Sidebar({
     </>
   );
 }
+
+export const Sidebar = memo(SidebarInner);

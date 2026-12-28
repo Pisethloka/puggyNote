@@ -45,10 +45,12 @@ $OutApk = Join-Path $RepoRoot "release\$ApkName"
 & $ApkSigner verify --print-certs $OutApk
 Remove-Item -Force $AlignedApk -ErrorAction SilentlyContinue
 
+$ApkSha256 = (Get-FileHash -Algorithm SHA256 $OutApk).Hash.ToLowerInvariant()
 $PubDate = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
 $Manifest = [ordered]@{
   version = $Version
   pubDate = $PubDate
+  sha256 = $ApkSha256
   notes = $Notes
   downloadUrl = "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v$Version/$ApkName"
   releaseUrl = "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v$Version"

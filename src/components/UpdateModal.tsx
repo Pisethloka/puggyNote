@@ -2,7 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ThemeId } from "@/types/notes";
-import type { MobileUpdateCheckResult } from "@/lib/mobile-updater";
+import {
+  formatMobileBytes,
+  type MobileUpdateCheckResult,
+  type MobileUpdateProgress,
+} from "@/lib/mobile-updater";
 import { DownloadGlyph } from "@/components/icons/UiGlyphs";
 import { spawnClickRipple } from "@/lib/motion";
 
@@ -306,7 +310,13 @@ function DeliveryPugSprite({
   );
 }
 
-function UpdatePugDeliveryScene({ theme }: { theme: ThemeId }) {
+function UpdatePugDeliveryScene({
+  theme,
+  fastMode = false,
+}: {
+  theme: ThemeId;
+  fastMode?: boolean;
+}) {
   const palette = getScenePalette(theme);
   const [stride, setStride] = useState<0 | 1 | 2 | 3>(0);
 
@@ -319,9 +329,9 @@ function UpdatePugDeliveryScene({ theme }: { theme: ThemeId }) {
     }
     const id = window.setInterval(() => {
       setStride((s) => ((s + 1) % 4) as 0 | 1 | 2 | 3);
-    }, 120);
+    }, fastMode ? 85 : 120);
     return () => window.clearInterval(id);
-  }, []);
+  }, [fastMode]);
 
   return (
     <div
@@ -417,7 +427,12 @@ interface UpdateModalProps {
   open: boolean;
   theme: ThemeId;
   update: MobileUpdateCheckResult;
+  progress: MobileUpdateProgress;
+  inAppSupported: boolean;
   onDownload: (url: string) => void;
+  onCancelDownload: () => void;
+  onInstallPending: () => void;
+  onOpenBrowserFallback: (url: string) => void;
   onLater: () => void;
   onSkip: (version: string) => void;
 }
@@ -426,11 +441,22 @@ export function UpdateModal({
   open,
   theme,
   update,
+  progress,
+  inAppSupported,
   onDownload,
+  onCancelDownload,
+  onInstallPending,
+  onOpenBrowserFallback,
   onLater,
   onSkip,
 }: UpdateModalProps) {
   const primaryBtnRef = useRef<HTMLButtonElement>(null);
+  const isDownloading = progress.state === "downloading";
+  const isVerifying = progress.state === "verifying";
+  const isBusy = isDownloading || isVerifying;
+  const isInstalling = progress.state === "installing";
+  const needsPermission = progress.state === "needs-permission";
+  const isError = progress.state === "error";
 
   useEffect(() => {
     if (!open) return;
@@ -438,7 +464,7 @@ export function UpdateModal({
       primaryBtnRef.current?.focus({ preventScroll: true });
     }, 30);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !isBusy) {
         e.preventDefault();
         onLater();
       }
@@ -448,16 +474,19 @@ export function UpdateModal({
       window.clearTimeout(t);
       window.removeEventListener("keydown", onKey);
     };
-  }, [onLater, open]);
+  }, [isBusy, onLater, open]);
 
   if (!open || !update.availableVersion || !update.downloadUrl) return null;
+
+  const pct = Math.max(0, Math.min(100, progress.progressPercent));
+  const showProgressBar = isDownloading || isVerifying || isInstalling;
 
   return (
     <div
       className="backdrop-fade fixed inset-0 z-[95] flex items-center justify-center p-4"
       style={{ backgroundColor: "rgba(12, 10, 14, 0.58)" }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) {
+        if (e.target === e.currentTarget && !isBusy) {
           onLater();
         }
       }}
@@ -472,7 +501,7 @@ export function UpdateModal({
           borderColor: "var(--border-subtle)",
         }}
       >
-        <UpdatePugDeliveryScene theme={theme} />
+        <UpdatePugDeliveryScene theme={theme} fastMode={isBusy} />
 
         <div className="px-6 pt-6 pb-5 text-center">
           <h2
@@ -497,10 +526,18 @@ export function UpdateModal({
           </p>
 
           <p className="mx-auto mt-3 max-w-[290px] text-[14px] leading-relaxed text-[var(--text-secondary)]">
-            To enjoy our newest features, tap the button below.
+            {isVerifying
+              ? "Checking package integrity before installing."
+              : isInstalling
+                ? "Opening Android installer. Your notes stay safe."
+                : needsPermission
+                  ? "Allow installs from this source for puggyNote, then return."
+                  : inAppSupported
+                    ? "Downloads right inside puggyNote with no browser needed."
+                    : "To enjoy our newest features, tap the button below."}
           </p>
 
-          {update.notes.length > 0 && (
+          {!showProgressBar && !needsPermission && update.notes.length > 0 && (
             <ul
               className="mt-3.5 max-h-[104px] list-disc space-y-1 overflow-y-auto rounded-xl border px-5 py-2.5 text-left text-[12.5px] leading-relaxed text-[var(--text-secondary)]"
               style={{
@@ -514,40 +551,159 @@ export function UpdateModal({
             </ul>
           )}
 
-          <div className="mt-5 space-y-2">
-            <button
-              ref={primaryBtnRef}
-              type="button"
-              onClick={(e) => {
-                spawnClickRipple(e);
-                onDownload(update.downloadUrl!);
-              }}
-              className="ui-press ui-ripple-host flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-4 text-[15px] font-semibold"
+          {showProgressBar && (
+            <div className="mt-4 space-y-2 text-left">
+              <div className="flex items-center justify-between text-[12.5px] font-medium">
+                <span className="text-[var(--text-primary)]">
+                  {isVerifying
+                    ? "Verifying package..."
+                    : isInstalling
+                      ? "Opening Android installer..."
+                      : "Downloading update..."}
+                </span>
+                <span className="tabular-nums text-[var(--text-secondary)]">
+                  {pct}%
+                </span>
+              </div>
+              <div
+                role="progressbar"
+                aria-label="Update download progress"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={pct}
+                className="h-2.5 w-full overflow-hidden rounded-full"
+                style={{ backgroundColor: "var(--bg-canvas)" }}
+              >
+                <div
+                  className="h-full w-full rounded-full transition-transform duration-150 ease-out"
+                  style={{
+                    transform: `scaleX(${pct / 100})`,
+                    transformOrigin: "left center",
+                    backgroundColor: "var(--accent)",
+                  }}
+                />
+              </div>
+              <p className="text-center text-[12px] tabular-nums text-[var(--text-secondary)]">
+                {progress.totalBytes > 0
+                  ? `${formatMobileBytes(progress.downloadedBytes)} / ${formatMobileBytes(progress.totalBytes)}`
+                  : `${formatMobileBytes(progress.downloadedBytes)} downloaded`}
+              </p>
+            </div>
+          )}
+
+          {isError && (
+            <div
+              role="alert"
+              className="mt-3.5 rounded-xl border px-3.5 py-2.5 text-left text-[12.5px] leading-relaxed"
               style={{
-                backgroundColor: "var(--accent)",
-                color: "var(--accent-fg)",
+                borderColor: "var(--danger)",
+                backgroundColor: "var(--danger-hover-bg)",
+                color: "var(--text-primary)",
               }}
             >
-              <DownloadGlyph size={17} />
-              <span>Update now</span>
-            </button>
+              {progress.message || "Could not download the update. Please try again."}
+            </div>
+          )}
 
-            <div className="flex items-center justify-center gap-2 pt-0.5">
+          <div className="mt-5 space-y-2">
+            {isBusy ? (
+              <button
+                type="button"
+                onClick={onCancelDownload}
+                disabled={isVerifying}
+                className="flex min-h-[48px] w-full cursor-pointer items-center justify-center rounded-xl border px-4 text-[15px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  backgroundColor: "var(--bg-canvas)",
+                }}
+              >
+                {isVerifying ? "Verifying..." : "Cancel download"}
+              </button>
+            ) : needsPermission ? (
+              <>
+                <button
+                  ref={primaryBtnRef}
+                  type="button"
+                  onClick={(e) => {
+                    spawnClickRipple(e);
+                    onInstallPending();
+                  }}
+                  className="ui-press ui-ripple-host flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-4 text-[15px] font-semibold"
+                  style={{
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                  }}
+                >
+                  <DownloadGlyph size={17} />
+                  <span>Install now</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onLater}
+                  className="min-h-[44px] w-full cursor-pointer rounded-xl px-4 text-[13.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                >
+                  Close
+                </button>
+              </>
+            ) : isInstalling ? (
               <button
                 type="button"
                 onClick={onLater}
-                className="min-h-[44px] cursor-pointer rounded-xl px-4 text-[13.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                className="flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-xl border px-4 text-[13.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  backgroundColor: "var(--bg-canvas)",
+                }}
               >
-                Not now
+                Close
               </button>
-              <button
-                type="button"
-                onClick={() => onSkip(update.availableVersion!)}
-                className="min-h-[44px] cursor-pointer rounded-xl px-4 text-[13.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-              >
-                Skip v{update.availableVersion}
-              </button>
-            </div>
+            ) : (
+              <>
+                <button
+                  ref={primaryBtnRef}
+                  type="button"
+                  onClick={(e) => {
+                    spawnClickRipple(e);
+                    onDownload(update.downloadUrl!);
+                  }}
+                  className="ui-press ui-ripple-host flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-4 text-[15px] font-semibold"
+                  style={{
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                  }}
+                >
+                  <DownloadGlyph size={17} />
+                  <span>{isError ? "Retry update" : "Update now"}</span>
+                </button>
+
+                <div className="flex items-center justify-center gap-2 pt-0.5">
+                  {isError ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenBrowserFallback(update.downloadUrl!)}
+                      className="min-h-[44px] cursor-pointer rounded-xl px-4 text-[13.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    >
+                      Open in browser
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onSkip(update.availableVersion!)}
+                      className="min-h-[44px] cursor-pointer rounded-xl px-4 text-[13.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    >
+                      Skip v{update.availableVersion}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onLater}
+                    className="min-h-[44px] cursor-pointer rounded-xl px-4 text-[13.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    Not now
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       </div>

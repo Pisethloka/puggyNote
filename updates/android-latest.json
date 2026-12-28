@@ -1,11 +1,12 @@
 {
-  "version": "2.1.3",
-  "pubDate": "2026-12-28T15:52:00Z",
+  "version": "2.1.4",
+  "pubDate": "2026-12-28T16:12:29Z",
+  "sha256": "7b60cebda2748bb31965b8887bd8e355801daca5642183e009e36323a743de03",
   "notes": [
-    "Redesigned all 5 unlockable companion scenes (Sakura Park, Cozy Study Desk, Starry Night Camp, Snowy Pine Cabin, and Ocean Boardwalk) in crisp handcrafted 16-bit pixel art matching Sunny Meadow.",
-    "Added clear flat bottom running lanes so every companion animal moves naturally across phone, tablet, and wardrobe previews.",
-    "Added lively pixel scene animations including flickering campfire flames and embers, rising mug steam, chimney smoke, twinkling ocean glints, a gliding seagull, and lantern glow."
+    "Updates now download directly inside puggyNote with a live progress bar, SHA-256 verification, and Android installer sheet (no browser or GitHub redirect needed).",
+    "Optimized Android release with opt-level 2, tuned SQLite WAL (NORMAL sync, 4 MB cache, 16 MB mmap, busy timeout) plus composite folder/updated index.",
+    "Removed per-event stylus allocations, enabled WebView hardware layer and static asset caching, memoized Sidebar, and added async image decoding and paint containment in FileGrid."
   ],
-  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.3/puggyNote_2.1.3_arm64.apk",
-  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.3"
+  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.4/puggyNote_2.1.4_arm64.apk",
+  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.4"
 }

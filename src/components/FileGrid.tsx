@@ -1041,6 +1041,7 @@ function FileGridInner({
               style={{
                 backgroundColor: isSelected ? "var(--surface-selected)" : undefined,
                 boxShadow: isSelected ? "inset 0 0 0 1px var(--accent)" : undefined,
+                contain: "layout paint",
               }}
             >
               <span className="flex min-w-0 items-center gap-2.5">
@@ -1058,6 +1059,7 @@ function FileGridInner({
                       alt=""
                       className="block h-full w-auto max-w-full object-contain"
                       loading="lazy"
+                      decoding="async"
                     />
                   </span>
                 ) : isPen ? (
@@ -1418,7 +1420,7 @@ function FileGridInner({
                     }
                     style={
                       isShelfVisualCard
-                        ? undefined
+                        ? { contain: "layout paint" }
                         : {
                             backgroundColor: isSelected
                               ? "var(--surface-selected)"
@@ -1428,6 +1430,7 @@ function FileGridInner({
                               : note.isPinned
                                 ? "color-mix(in srgb, var(--accent) 45%, var(--border-subtle))"
                                 : "var(--border-subtle)",
+                            contain: "layout paint",
                           }
                     }
                   >
@@ -1447,6 +1450,7 @@ function FileGridInner({
                             alt=""
                             className="pointer-events-none block h-full w-auto max-w-full object-contain"
                             loading="lazy"
+                            decoding="async"
                           />
                           <span
                             aria-hidden="true"

@@ -26,6 +26,7 @@ import {
   MOBILE_APP_VERSION,
   MOBILE_RELEASES_URL,
   type MobileUpdateCheckResult,
+  type MobileUpdateProgress,
 } from "@/lib/mobile-updater";
 import { openExternalUrl } from "@/lib/external-links";
 import { spawnClickRipple } from "@/lib/motion";
@@ -68,6 +69,7 @@ interface SettingsViewProps {
   onOpenSync: () => void;
   onOpenBackup: () => void;
   mobileUpdate?: MobileUpdateCheckResult;
+  mobileUpdateProgress?: MobileUpdateProgress;
   onCheckForUpdates?: () => Promise<void>;
   onDownloadUpdate?: (url: string) => void;
   onBack: () => void;
@@ -300,6 +302,7 @@ export function SettingsView({
   onOpenSync,
   onOpenBackup,
   mobileUpdate,
+  mobileUpdateProgress,
   onCheckForUpdates,
   onDownloadUpdate,
   onBack,
@@ -1280,8 +1283,7 @@ export function SettingsView({
                 type="button"
                 onClick={() => {
                   const target = mobileUpdate?.releaseUrl || MOBILE_RELEASES_URL;
-                  if (onDownloadUpdate) onDownloadUpdate(target);
-                  else void openExternalUrl(target);
+                  void openExternalUrl(target);
                 }}
                 className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border px-4 text-[13.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
                 style={{
@@ -1343,7 +1345,13 @@ export function SettingsView({
                         }}
                       >
                         <DownloadGlyph size={16} />
-                        <span>Download APK</span>
+                        <span>
+                          {mobileUpdateProgress?.state === "downloading"
+                            ? `Downloading ${mobileUpdateProgress.progressPercent}%`
+                            : mobileUpdateProgress?.state === "verifying"
+                              ? "Verifying..."
+                              : "Update now"}
+                        </span>
                       </button>
                     )}
                   </div>

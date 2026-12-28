@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.text.InputType
 import android.util.Base64
 import android.util.TypedValue
@@ -37,9 +38,12 @@ import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import org.json.JSONObject
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -81,14 +85,32 @@ class MainActivity : TauriActivity() {
   @Volatile
   private var lastPalmTimeMs: Long = 0L
 
+  private val overlayLoc = IntArray(2)
+  private var cachedDensity: Float = 1f
+
+  @Volatile
+  private var updateDownloadRunning: Boolean = false
+
+  @Volatile
+  private var updateCancelRequested: Boolean = false
+
+  @Volatile
+  private var pendingUpdateApkPath: String? = null
+
+  @Volatile
+  private var awaitingInstallPermission: Boolean = false
+
+  @Volatile
+  private var lastUpdateStateJson: String =
+    """{"state":"idle","downloadedBytes":0,"totalBytes":0,"progressPercent":0}"""
+
   private fun inspectMotionEvent(ev: MotionEvent) {
     val overlay = floatingOverlayContainer
     if (overlay != null && overlay.visibility == View.VISIBLE && overlay.width > 0 && overlay.height > 0) {
-      val loc = IntArray(2)
-      overlay.getLocationOnScreen(loc)
+      overlay.getLocationOnScreen(overlayLoc)
       val rx = ev.rawX
       val ry = ev.rawY
-      if (rx >= loc[0] && rx <= loc[0] + overlay.width && ry >= loc[1] && ry <= loc[1] + overlay.height) {
+      if (rx >= overlayLoc[0] && rx <= overlayLoc[0] + overlay.width && ry >= overlayLoc[1] && ry <= overlayLoc[1] + overlay.height) {
         return
       }
     }
@@ -98,7 +120,7 @@ class MainActivity : TauriActivity() {
       action == MotionEvent.ACTION_HOVER_ENTER ||
       action == MotionEvent.ACTION_HOVER_MOVE ||
       action == MotionEvent.ACTION_HOVER_EXIT
-    val density = resources.displayMetrics.density.coerceAtLeast(1f)
+    val density = cachedDensity
     val now = SystemClock.uptimeMillis()
 
     if (isHover) {
@@ -247,6 +269,173 @@ class MainActivity : TauriActivity() {
       } catch (_: Exception) {
         false
       }
+    }
+
+    @JavascriptInterface
+    fun supportsInAppApkUpdate(): Boolean = true
+
+    @JavascriptInterface
+    fun getApkUpdateStatus(): String = lastUpdateStateJson
+
+    @JavascriptInterface
+    fun cancelApkUpdate(): Boolean {
+      updateCancelRequested = true
+      return true
+    }
+
+    @JavascriptInterface
+    fun installPendingApk(): Boolean {
+      val path = pendingUpdateApkPath ?: return false
+      val file = File(path)
+      if (!file.exists()) return false
+      return launchApkInstaller(file)
+    }
+
+    @JavascriptInterface
+    fun startApkUpdate(rawUrl: String, expectedSha256: String, versionLabel: String): Boolean {
+      val initialUrl = rawUrl.trim()
+      if (!isAllowedApkUrl(initialUrl, isInitial = true)) {
+        emitUpdateState("error", 0L, 0L, 0, "Invalid update download link.")
+        return false
+      }
+      if (updateDownloadRunning) {
+        return true
+      }
+      updateDownloadRunning = true
+      updateCancelRequested = false
+      val normalizedHash = expectedSha256.trim().lowercase()
+      val safeVer = versionLabel.trim().replace(Regex("[^0-9A-Za-z._-]"), "").ifEmpty { "latest" }
+      emitUpdateState("downloading", 0L, 0L, 0, null)
+
+      Thread({
+        val updatesDir = File(cacheDir, "updates")
+        if (!updatesDir.exists()) {
+          updatesDir.mkdirs()
+        }
+        val partFile = File(updatesDir, "puggyNote-$safeVer.apk.part")
+        val targetFile = File(updatesDir, "puggyNote-$safeVer.apk")
+        var conn: HttpURLConnection? = null
+        try {
+          if (partFile.exists()) partFile.delete()
+          var currentUrl = initialUrl
+          var hops = 0
+          while (true) {
+            if (!isAllowedApkUrl(currentUrl, isInitial = hops == 0)) {
+              throw SecurityException("Blocked redirect to untrusted host.")
+            }
+            val nextConn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+              instanceFollowRedirects = false
+              requestMethod = "GET"
+              connectTimeout = 15000
+              readTimeout = 30000
+              setRequestProperty("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
+            }
+            val code = nextConn.responseCode
+            if (code in 300..399) {
+              val location = nextConn.getHeaderField("Location")
+              nextConn.disconnect()
+              if (location.isNullOrBlank() || hops >= 6) {
+                throw IllegalStateException("Too many redirects while downloading update.")
+              }
+              currentUrl = URL(URL(currentUrl), location).toString()
+              hops += 1
+              continue
+            }
+            conn = nextConn
+            if (code !in 200..299) {
+              throw IllegalStateException("Download server returned HTTP $code.")
+            }
+            break
+          }
+
+          val activeConn = conn ?: throw IllegalStateException("Could not open update connection.")
+          val totalBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            activeConn.contentLengthLong
+          } else {
+            activeConn.contentLength.toLong()
+          }.coerceAtLeast(0L)
+          val maxApkBytes = 120L * 1024L * 1024L
+          if (totalBytes > maxApkBytes) {
+            throw IllegalStateException("Update file exceeds the 120 MB safety limit.")
+          }
+
+          val digest = MessageDigest.getInstance("SHA-256")
+          val buffer = ByteArray(32768)
+          var downloaded = 0L
+          var lastPct = -1
+          var lastEmitMs = 0L
+
+          BufferedInputStream(activeConn.inputStream, 32768).use { input ->
+            FileOutputStream(partFile).use { output ->
+              while (true) {
+                if (updateCancelRequested) {
+                  output.flush()
+                  partFile.delete()
+                  emitUpdateState("cancelled", downloaded, totalBytes, 0, "Download cancelled.")
+                  return@Thread
+                }
+                val read = input.read(buffer)
+                if (read < 0) break
+                downloaded += read.toLong()
+                if (downloaded > maxApkBytes) {
+                  partFile.delete()
+                  throw IllegalStateException("Update file exceeds the 120 MB safety limit.")
+                }
+                digest.update(buffer, 0, read)
+                output.write(buffer, 0, read)
+
+                val pct = if (totalBytes > 0L) {
+                  ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                } else {
+                  0
+                }
+                val nowMs = SystemClock.uptimeMillis()
+                if (pct != lastPct || nowMs - lastEmitMs >= 100L) {
+                  lastPct = pct
+                  lastEmitMs = nowMs
+                  emitUpdateState("downloading", downloaded, totalBytes, pct, null)
+                }
+              }
+              output.flush()
+            }
+          }
+
+          if (downloaded <= 0L) {
+            partFile.delete()
+            throw IllegalStateException("Downloaded update file was empty.")
+          }
+
+          emitUpdateState("verifying", downloaded, if (totalBytes > 0L) totalBytes else downloaded, 100, null)
+          val actualHash = digest.digest().joinToString("") { b -> "%02x".format(b) }
+          if (normalizedHash.length == 64 && actualHash != normalizedHash) {
+            partFile.delete()
+            emitUpdateState("error", 0L, 0L, 0, "Download checksum verification failed. Please retry.")
+            return@Thread
+          }
+
+          updatesDir.listFiles()?.forEach { f ->
+            if (f.name != partFile.name && f.isFile) {
+              f.delete()
+            }
+          }
+          if (targetFile.exists()) targetFile.delete()
+          if (!partFile.renameTo(targetFile)) {
+            partFile.copyTo(targetFile, overwrite = true)
+            partFile.delete()
+          }
+          pendingUpdateApkPath = targetFile.absolutePath
+          launchApkInstaller(targetFile)
+        } catch (ex: Exception) {
+          partFile.delete()
+          val msg = ex.message?.takeIf { it.isNotBlank() }?.take(160)
+            ?: "Could not download update. Check your connection and try again."
+          emitUpdateState("error", 0L, 0L, 0, msg)
+        } finally {
+          conn?.disconnect()
+          updateDownloadRunning = false
+        }
+      }, "puggy-apk-update").start()
+      return true
     }
 
     @JavascriptInterface
@@ -1063,12 +1252,124 @@ class MainActivity : TauriActivity() {
     handleIncomingIntent(intent)
   }
 
+  private fun isAllowedApkUrl(rawUrl: String, isInitial: Boolean): Boolean {
+    return try {
+      val uri = Uri.parse(rawUrl)
+      if (!"https".equals(uri.scheme, ignoreCase = true)) return false
+      val host = (uri.host ?: "").lowercase()
+      val path = uri.path ?: ""
+      if (isInitial) {
+        (host == "github.com" && path.startsWith("/Pisethloka/puggyNote/")) ||
+          host == "objects.githubusercontent.com" ||
+          host == "release-assets.githubusercontent.com"
+      } else {
+        host == "github.com" || host.endsWith(".githubusercontent.com")
+      }
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  private fun emitUpdateState(
+    state: String,
+    downloaded: Long,
+    total: Long,
+    percent: Int,
+    message: String?
+  ) {
+    val obj = JSONObject()
+      .put("state", state)
+      .put("downloadedBytes", downloaded)
+      .put("totalBytes", total)
+      .put("progressPercent", percent.coerceIn(0, 100))
+    if (!message.isNullOrBlank()) {
+      obj.put("message", message)
+    }
+    val json = obj.toString()
+    lastUpdateStateJson = json
+    runOnUiThread {
+      activeWebView?.evaluateJavascript(
+        "window.dispatchEvent(new CustomEvent('puggy:android-update',{detail:JSON.parse(${JSONObject.quote(json)})}));",
+        null
+      )
+    }
+  }
+
+  private fun launchApkInstaller(apkFile: File): Boolean {
+    if (!apkFile.exists()) {
+      emitUpdateState("error", 0L, 0L, 0, "Downloaded APK was not found. Please retry.")
+      return false
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+      awaitingInstallPermission = true
+      pendingUpdateApkPath = apkFile.absolutePath
+      emitUpdateState(
+        "needs-permission",
+        apkFile.length(),
+        apkFile.length(),
+        100,
+        "Allow installs from this source for puggyNote, then return to finish updating."
+      )
+      runOnUiThread {
+        try {
+          val settingsIntent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:$packageName")
+          ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+          startActivity(settingsIntent)
+        } catch (_: Exception) {
+          emitUpdateState("error", 0L, 0L, 0, "Could not open Android install permission settings.")
+        }
+      }
+      return false
+    }
+
+    awaitingInstallPermission = false
+    return try {
+      val contentUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apkFile)
+      val installIntent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(contentUri, "application/vnd.android.package-archive")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      emitUpdateState("installing", apkFile.length(), apkFile.length(), 100, null)
+      runOnUiThread {
+        try {
+          startActivity(installIntent)
+        } catch (_: Exception) {
+          emitUpdateState("error", 0L, 0L, 0, "Could not open Android installer. Try opening the Releases page.")
+        }
+      }
+      true
+    } catch (_: Exception) {
+      emitUpdateState("error", 0L, 0L, 0, "Could not prepare APK installer. Please retry.")
+      false
+    }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
     )
     super.onCreate(savedInstanceState)
+    cachedDensity = resources.displayMetrics.density.coerceAtLeast(1f)
+    Thread({
+      try {
+        val updatesDir = File(cacheDir, "updates")
+        if (updatesDir.exists()) {
+          val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+          updatesDir.listFiles()?.forEach { f ->
+            if (f.isFile && f.lastModified() < cutoff) {
+              f.delete()
+            }
+          }
+        }
+      } catch (_: Exception) {
+        // Ignore stale cache cleanup errors
+      }
+    }, "puggy-update-clean").start()
     handleIncomingIntent(intent)
 
     val contentView = findViewById<View>(android.R.id.content)
@@ -1136,6 +1437,15 @@ class MainActivity : TauriActivity() {
       wv.onResume()
       wv.resumeTimers()
     }
+    if (awaitingInstallPermission) {
+      val path = pendingUpdateApkPath
+      if (path != null) {
+        val apkFile = File(path)
+        if (apkFile.exists() && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls())) {
+          launchApkInstaller(apkFile)
+        }
+      }
+    }
   }
 
   override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
@@ -1161,6 +1471,10 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     activeWebView = webView
+    webView.overScrollMode = View.OVER_SCROLL_NEVER
+    webView.isVerticalScrollBarEnabled = false
+    webView.settings.cacheMode = WebSettings.LOAD_DEFAULT
+    webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
     webView.addJavascriptInterface(PuggyAndroidBridge(), "PuggyAndroid")
     notifyMultiWindowChanged(
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInMultiWindowMode

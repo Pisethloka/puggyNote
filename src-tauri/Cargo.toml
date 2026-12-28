@@ -1,6 +1,6 @@
 [package]
 name = "puggy-note"
-version = "2.1.3"
+version = "2.1.4"
 description = "puggyNote desktop study notes and folder workspace"
 authors = ["puggyNote"]
 edition = "2021"
@@ -33,7 +33,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 tower = { version = "0.5", features = ["util"] }
 
 [profile.release]
-opt-level = "z"
+opt-level = 2
 lto = true
 codegen-units = 1
 panic = "abort"

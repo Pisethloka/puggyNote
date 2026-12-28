@@ -41,11 +41,18 @@ import {
   saveMobilePrefs,
 } from "@/lib/user-preferences";
 import {
+  INITIAL_MOBILE_UPDATE_PROGRESS,
   MOBILE_APP_VERSION,
   MOBILE_RELEASES_URL,
+  cancelInAppMobileUpdate,
   checkForMobileUpdate,
+  installPendingMobileUpdate,
   shouldRunAutoMobileCheck,
+  startInAppMobileUpdate,
+  subscribeMobileUpdateProgress,
+  supportsInAppMobileUpdate,
   type MobileUpdateCheckResult,
+  type MobileUpdateProgress,
 } from "@/lib/mobile-updater";
 import { openExternalUrl } from "@/lib/external-links";
 import { UpdateModal } from "@/components/UpdateModal";
@@ -304,10 +311,15 @@ export function NotesWorkspace() {
     notes: [],
     pubDate: null,
     downloadUrl: null,
+    sha256: null,
     releaseUrl: MOBILE_RELEASES_URL,
     error: null,
     checkedAt: null,
   });
+  const [mobileUpdateProgress, setMobileUpdateProgress] =
+    useState<MobileUpdateProgress>(INITIAL_MOBILE_UPDATE_PROGRESS);
+  const [updateModalForcedOpen, setUpdateModalForcedOpen] = useState(false);
+  const inAppUpdateSupported = supportsInAppMobileUpdate();
   const [skippedUpdateVersion, setSkippedUpdateVersion] = useState<string | null>(
     () => loadMobilePrefs().skippedUpdateVersion
   );
@@ -357,8 +369,39 @@ export function NotesWorkspace() {
     }
   }, []);
 
-  const handleDownloadMobileUpdate = useCallback((url: string) => {
-    void openExternalUrl(url);
+  const handleDownloadMobileUpdate = useCallback(
+    (url: string) => {
+      if (supportsInAppMobileUpdate()) {
+        setUpdateBannerDismissed(false);
+        setUpdateModalForcedOpen(true);
+        const started = startInAppMobileUpdate(
+          url,
+          mobileUpdate.sha256,
+          mobileUpdate.availableVersion
+        );
+        if (!started) {
+          void openExternalUrl(url);
+        }
+        return;
+      }
+      void openExternalUrl(url);
+    },
+    [mobileUpdate.availableVersion, mobileUpdate.sha256]
+  );
+
+  const handleCancelMobileUpdate = useCallback(() => {
+    cancelInAppMobileUpdate();
+    setMobileUpdateProgress(INITIAL_MOBILE_UPDATE_PROGRESS);
+  }, []);
+
+  const handleInstallPendingMobileUpdate = useCallback(() => {
+    installPendingMobileUpdate();
+  }, []);
+
+  useEffect(() => {
+    return subscribeMobileUpdateProgress((next) => {
+      setMobileUpdateProgress(next);
+    });
   }, []);
 
   useEffect(() => {
@@ -2121,14 +2164,21 @@ export function NotesWorkspace() {
     [activeNote?.folderId, announce, currentFolderId, openNoteInTab, refreshWorkspaceSilent, viewMode]
   );
 
+  const updateModalBusy =
+    mobileUpdateProgress.state === "downloading" ||
+    mobileUpdateProgress.state === "verifying";
+
   const showUpdateModal = Boolean(
     mobileUpdate.status === "available" &&
       mobileUpdate.availableVersion &&
       mobileUpdate.downloadUrl &&
-      mobileUpdate.availableVersion !== skippedUpdateVersion &&
-      !updateBannerDismissed &&
-      viewMode !== "settings" &&
-      activeNoteId === null
+      (updateModalForcedOpen ||
+        updateModalBusy ||
+        mobileUpdateProgress.state === "needs-permission" ||
+        (mobileUpdate.availableVersion !== skippedUpdateVersion &&
+          !updateBannerDismissed &&
+          viewMode !== "settings" &&
+          activeNoteId === null))
   );
 
   useEffect(() => {
@@ -2142,7 +2192,10 @@ export function NotesWorkspace() {
         return true;
       }
       if (showUpdateModal) {
-        setUpdateBannerDismissed(true);
+        if (!updateModalBusy) {
+          setUpdateBannerDismissed(true);
+          setUpdateModalForcedOpen(false);
+        }
         return true;
       }
       if (dialogState) {
@@ -2230,6 +2283,7 @@ export function NotesWorkspace() {
     searchQuery,
     selectedItems.length,
     showUpdateModal,
+    updateModalBusy,
     viewMode,
   ]);
 
@@ -3847,6 +3901,7 @@ export function NotesWorkspace() {
                   onOpenSync={() => setDialogState({ kind: "sync" })}
                   onOpenBackup={() => setDialogState({ kind: "backup" })}
                   mobileUpdate={mobileUpdate}
+                  mobileUpdateProgress={mobileUpdateProgress}
                   onCheckForUpdates={handleCheckForMobileUpdates}
                   onDownloadUpdate={handleDownloadMobileUpdate}
                   onBack={() => setViewMode("browse")}
@@ -4491,12 +4546,21 @@ export function NotesWorkspace() {
         open={showUpdateModal}
         theme={theme}
         update={mobileUpdate}
+        progress={mobileUpdateProgress}
+        inAppSupported={inAppUpdateSupported}
         onDownload={handleDownloadMobileUpdate}
-        onLater={() => setUpdateBannerDismissed(true)}
+        onCancelDownload={handleCancelMobileUpdate}
+        onInstallPending={handleInstallPendingMobileUpdate}
+        onOpenBrowserFallback={(url) => void openExternalUrl(url)}
+        onLater={() => {
+          setUpdateBannerDismissed(true);
+          setUpdateModalForcedOpen(false);
+        }}
         onSkip={(version) => {
           saveMobilePrefs({ skippedUpdateVersion: version });
           setSkippedUpdateVersion(version);
           setUpdateBannerDismissed(true);
+          setUpdateModalForcedOpen(false);
         }}
       />
 

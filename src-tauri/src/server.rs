@@ -1507,6 +1507,15 @@ async fn static_asset_handler(headers: HeaderMap, uri: Uri) -> Response {
     }
     let cache_ctrl = if lookup.starts_with("assets/") {
         HeaderValue::from_static("public, max-age=31536000, immutable")
+    } else if lookup.starts_with("scenes/")
+        || lookup.starts_with("covers/")
+        || lookup.ends_with(".jpg")
+        || lookup.ends_with(".webp")
+        || lookup.ends_with(".svg")
+        || lookup.ends_with(".mjs")
+        || lookup.ends_with(".ico")
+    {
+        HeaderValue::from_static("public, max-age=86400")
     } else {
         HeaderValue::from_static("no-cache")
     };
