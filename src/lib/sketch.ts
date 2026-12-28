@@ -1307,7 +1307,7 @@ function getGraphitePattern(
     const [r, g, b] = parseCssColorToRgb(resolvedColor);
     const img = tctx.createImageData(96, 96);
     const data = img.data;
-    // Deterministic 32-bit LCG for repeatable paper-tooth graphite texture
+    // Deterministic 32-bit LCG for repeatable, high-contrast paper-tooth graphite texture
     let seed = 0x51a9c3;
     for (let y = 0; y < 96; y += 1) {
       for (let x = 0; x < 96; x += 1) {
@@ -1315,15 +1315,16 @@ function getGraphitePattern(
         const n1 = (seed >>> 16) / 65535;
         seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
         const n2 = (seed >>> 16) / 65535;
-        // Fine diagonal paper grain for mechanical-pencil tooth
-        const ridge = 0.5 + 0.5 * Math.sin((x * 0.55 + y * 0.35) * 1.15);
-        const tooth = n1 * 0.58 + n2 * 0.27 + ridge * 0.15;
-        const alphaFrac = 0.58 + tooth * 0.38;
+        // Organic diagonal paper tooth so graphite texture stays legible at 2-3px writing sizes
+        const ridge = 0.5 + 0.5 * Math.sin((x * 0.62 + y * 0.41) * 1.25);
+        const speck = n1 > 0.72 ? 1 : n1 < 0.2 ? 0.12 : n1;
+        const tooth = speck * 0.58 + n2 * 0.24 + ridge * 0.18;
+        const alphaFrac = 0.24 + tooth * 0.68;
         const idx = (y * 96 + x) * 4;
         data[idx] = r;
         data[idx + 1] = g;
         data[idx + 2] = b;
-        data[idx + 3] = Math.round(Math.max(0.58, Math.min(0.96, alphaFrac)) * 255);
+        data[idx + 3] = Math.round(Math.max(0.24, Math.min(0.92, alphaFrac)) * 255);
       }
     }
     tctx.putImageData(img, 0, 0);
@@ -1474,13 +1475,23 @@ export function renderStrokeToCanvas(
     if (stroke.t === "hl") {
       radius = stroke.s / 2;
     } else if (dotBrush === "brush") {
-      radius = (stroke.s * 1.25) / 2;
-      ctx.globalAlpha = 0.92 * opacityScale;
+      ctx.globalAlpha = 0.88 * opacityScale;
+      ctx.translate(x, y);
+      ctx.rotate((-32 * Math.PI) / 180);
+      const rx = Math.max(1.2, stroke.s * 0.74);
+      const ry = Math.max(0.7, stroke.s * 0.32);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
     } else if (dotBrush === "pencil") {
-      radius = (stroke.s * 0.92) / 2;
-      ctx.globalAlpha = Math.max(0.52, Math.min(0.94, 0.52 + pr * 0.42)) * opacityScale;
+      const grain = getGraphitePattern(ctx, resolvedColor);
+      if (grain) ctx.fillStyle = grain;
+      radius = (stroke.s * 0.88) / 2;
+      ctx.globalAlpha = Math.max(0.56, Math.min(0.92, 0.56 + pr * 0.36)) * opacityScale;
     } else if (dotBrush === "fountain") {
-      radius = (stroke.s * (0.78 + pr * 0.37)) / 2;
+      radius = (stroke.s * (0.58 + pr * 0.78)) / 2;
     }
     ctx.beginPath();
     ctx.arc(x, y, Math.max(0.45, radius), 0, Math.PI * 2);
@@ -1504,7 +1515,7 @@ export function renderStrokeToCanvas(
   }
 
   if (brush === "pencil") {
-    // Crisp mechanical pencil: steady fine core width, pressure controls darkness
+    // Textured graphite pencil: fine textured core + soft tooth edge pass
     let sumP = 0;
     for (const pt of pts) sumP += pt[2] > 0 ? pt[2] : 0.5;
     const avgP = sumP / pts.length;
@@ -1512,21 +1523,27 @@ export function renderStrokeToCanvas(
     if (grain) {
       ctx.strokeStyle = grain;
     }
-    ctx.globalAlpha = Math.max(0.52, Math.min(0.94, 0.52 + avgP * 0.42)) * opacityScale;
-    ctx.lineWidth = Math.max(0.9, stroke.s * 0.92);
+    const coreAlpha = Math.max(0.56, Math.min(0.92, 0.56 + avgP * 0.36)) * opacityScale;
+    // Soft outer graphite sheen
+    ctx.globalAlpha = coreAlpha * 0.32;
+    ctx.lineWidth = Math.max(1.25, stroke.s * 1.22);
+    strokeQuadraticPath(ctx, pts);
+    // Crisp central graphite core
+    ctx.globalAlpha = coreAlpha;
+    ctx.lineWidth = Math.max(0.85, stroke.s * 0.82);
     strokeQuadraticPath(ctx, pts);
     ctx.restore();
     return;
   }
 
   if (brush === "fountain") {
-    // Everyday writing fountain/gel pen: gentle controlled pressure variation (0.78x to 1.15x)
+    // Expressive fountain pen: wider pressure curve + 35deg nib modulation + velocity fallback
     ctx.globalAlpha = 1 * opacityScale;
     if (stroke.ls) {
       let sumP = 0;
       for (const pt of pts) sumP += pt[2] > 0 ? pt[2] : 0.5;
       const avgP = sumP / pts.length;
-      ctx.lineWidth = Math.max(0.8, stroke.s * (0.85 + avgP * 0.28));
+      ctx.lineWidth = Math.max(0.8, stroke.s * (0.68 + avgP * 0.58));
       strokeQuadraticPath(ctx, pts);
       ctx.restore();
       return;
@@ -1538,7 +1555,7 @@ export function renderStrokeToCanvas(
       const [x, y, prRaw] = pts[0];
       const pr = prRaw > 0 ? prRaw : 0.5;
       ctx.beginPath();
-      ctx.arc(x, y, Math.max(0.45, (stroke.s * (0.78 + pr * 0.37)) / 2), 0, Math.PI * 2);
+      ctx.arc(x, y, Math.max(0.45, (stroke.s * (0.58 + pr * 0.78)) / 2), 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
       return;
@@ -1566,7 +1583,7 @@ export function renderStrokeToCanvas(
       ctx.arc(
         dense[0][0],
         dense[0][1],
-        Math.max(0.45, (stroke.s * (0.78 + pMid * 0.37)) / 2),
+        Math.max(0.45, (stroke.s * (0.58 + pMid * 0.78)) / 2),
         0,
         Math.PI * 2
       );
@@ -1576,20 +1593,53 @@ export function renderStrokeToCanvas(
     }
 
     const rawRadii = new Float64Array(n);
-    const taperEndLen = totalLen > 14 ? Math.min(8, totalLen * 0.08) : 0;
+    const taperStartLen = totalLen > 14 ? Math.min(7, totalLen * 0.07) : 0;
+    const taperEndLen = totalLen > 14 ? Math.min(10, totalLen * 0.1) : 0;
+    // Fixed 35deg fountain nib axis for classic thick downstroke / thin sidestroke contrast
+    const nibAngle = (35 * Math.PI) / 180;
+    const nibCos = Math.cos(nibAngle);
+    const nibSin = Math.sin(nibAngle);
     let smoothP = dense[0][2] > 0 ? dense[0][2] : 0.5;
+    let smoothSeg = 0;
 
     for (let i = 0; i < n; i += 1) {
+      const prev = dense[i > 0 ? i - 1 : 0];
+      const next = dense[i < n - 1 ? i + 1 : n - 1];
+      const tx = next[0] - prev[0];
+      const ty = next[1] - prev[1];
+      const tLen = Math.hypot(tx, ty);
+
+      let nibFactor = 1;
+      if (tLen > 0.001) {
+        const align = Math.abs((tx / tLen) * nibCos + (ty / tLen) * nibSin);
+        // Moving along nib axis produces hairline (0.84x); perpendicular produces broad stroke (1.14x)
+        nibFactor = 1.14 - align * 0.3;
+      }
+
       const pr = dense[i][2] > 0 ? dense[i][2] : 0.5;
-      smoothP = smoothP * 0.6 + pr * 0.4;
-      const baseFactor = hasPressure ? 0.78 + smoothP * 0.37 : 1.0;
+      smoothP = smoothP * 0.55 + pr * 0.45;
+      let baseFactor: number;
+      if (hasPressure) {
+        baseFactor = 0.58 + smoothP * 0.78;
+      } else {
+        // Velocity fallback for styluses that report flat pressure: faster segments thin slightly
+        const segD = i > 0 ? cumLen[i] - cumLen[i - 1] : tLen * 0.5;
+        smoothSeg = i === 0 ? segD : smoothSeg * 0.72 + segD * 0.28;
+        const speedNorm = Math.max(0, Math.min(1, (smoothSeg - adaptiveStep * 0.8) / (adaptiveStep * 2.4)));
+        baseFactor = 1.16 - speedNorm * 0.34;
+      }
+
       let taper = 1;
+      if (taperStartLen > 0 && cumLen[i] < taperStartLen) {
+        const t = cumLen[i] / taperStartLen;
+        taper = Math.min(taper, 0.62 + 0.38 * (t * (2 - t)));
+      }
       const distFromEnd = totalLen - cumLen[i];
       if (taperEndLen > 0 && distFromEnd < taperEndLen) {
         const t = distFromEnd / taperEndLen;
-        taper = 0.76 + 0.24 * (t * (2 - t));
+        taper = Math.min(taper, 0.62 + 0.38 * (t * (2 - t)));
       }
-      rawRadii[i] = Math.max(0.4, stroke.s * baseFactor * taper * 0.5);
+      rawRadii[i] = Math.max(0.35, stroke.s * baseFactor * nibFactor * taper * 0.5);
     }
 
     const radii = new Float64Array(n);
@@ -1638,10 +1688,73 @@ export function renderStrokeToCanvas(
   }
 
   if (brush === "brush") {
-    // Felt-tip marker (keeps "brush" ID for compatibility with existing notes)
-    ctx.globalAlpha = 0.92 * opacityScale;
-    ctx.lineWidth = Math.max(1.2, stroke.s * 1.25);
-    strokeQuadraticPath(ctx, pts);
+    // Chisel-tip study marker (32deg angled flat felt nib, slight translucency)
+    ctx.globalAlpha = 0.88 * opacityScale;
+    if (stroke.ls) {
+      ctx.lineCap = "butt";
+      ctx.lineWidth = Math.max(1.6, stroke.s * 1.48);
+      strokeQuadraticPath(ctx, pts);
+      ctx.restore();
+      return;
+    }
+
+    const dense = sampleSmoothCurve(pts, adaptiveStep, 40);
+    const n = dense.length;
+    if (n < 2) {
+      const [x, y] = pts[0];
+      ctx.translate(x, y);
+      ctx.rotate((-32 * Math.PI) / 180);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, Math.max(1.2, stroke.s * 0.74), Math.max(0.7, stroke.s * 0.32), 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    // Chisel nib perpendicular broad axis (~1.48x) and thin edge (~0.64x)
+    const chiselRad = (-32 * Math.PI) / 180;
+    const nibX = Math.cos(chiselRad);
+    const nibY = Math.sin(chiselRad);
+    const halfBroad = Math.max(1.1, stroke.s * 0.74);
+    const halfThin = Math.max(0.55, stroke.s * 0.32);
+
+    const leftPts: Array<[number, number]> = new Array(n);
+    const rightPts: Array<[number, number]> = new Array(n);
+    const radii = new Float64Array(n);
+    let lastNx = -nibY;
+    let lastNy = nibX;
+
+    for (let i = 0; i < n; i += 1) {
+      const prev = dense[i > 0 ? i - 1 : 0];
+      const next = dense[i < n - 1 ? i + 1 : n - 1];
+      const tx = next[0] - prev[0];
+      const ty = next[1] - prev[1];
+      const tLen = Math.hypot(tx, ty);
+      let nx = lastNx;
+      let ny = lastNy;
+      if (tLen > 0.001) {
+        nx = -ty / tLen;
+        ny = tx / tLen;
+        lastNx = nx;
+        lastNy = ny;
+      }
+      // Broadness peaks when normal aligns with chisel axis
+      const proj = Math.abs(nx * nibX + ny * nibY);
+      const r = halfThin + (halfBroad - halfThin) * proj;
+      radii[i] = r;
+      leftPts[i] = [dense[i][0] + nx * r, dense[i][1] + ny * r];
+      rightPts[i] = [dense[i][0] - nx * r, dense[i][1] - ny * r];
+    }
+
+    fillSmoothRibbonOutline(
+      ctx,
+      leftPts,
+      rightPts,
+      [dense[0][0], dense[0][1]],
+      [dense[n - 1][0], dense[n - 1][1]],
+      radii[0],
+      radii[n - 1]
+    );
     ctx.restore();
     return;
   }

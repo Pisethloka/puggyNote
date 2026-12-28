@@ -456,14 +456,27 @@ class MainActivity : TauriActivity() {
   private fun applyFloatingWebZoom() {
     floatingZoomLabelBtn?.text = "${floatingZoomPercent}%"
     floatingWebView?.let { wv ->
-      wv.settings.textZoom = floatingZoomPercent
+      wv.settings.textZoom = 100
       val factor = floatingZoomPercent / 100.0
       val js =
-        "(function(){try{document.documentElement.style.zoom='${factor}';" +
+        "(function(){try{" +
           "var m=document.querySelector('meta[name=viewport]');" +
           "if(!m){m=document.createElement('meta');m.name='viewport';document.head&&document.head.appendChild(m);}" +
           "if(m){var c=(m.getAttribute('content')||'width=device-width, initial-scale=1').replace(/user-scalable\\s*=\\s*[^,;]+/ig,'').replace(/maximum-scale\\s*=\\s*[^,;]+/ig,'');" +
-          "m.setAttribute('content',c+', maximum-scale=5.0, user-scalable=yes');}}catch(e){}})();"
+          "m.setAttribute('content',c+', maximum-scale=5.0, user-scalable=yes');}" +
+          "var root=document.documentElement;" +
+          "var oldZ=parseFloat(root.style.zoom)||1;" +
+          "var newZ=${factor};" +
+          "if(Math.abs(oldZ-newZ)>0.001){" +
+          "var cx=(window.scrollX+window.innerWidth*0.5)/oldZ;" +
+          "var cy=(window.scrollY+window.innerHeight*0.5)/oldZ;" +
+          "root.style.zoom=Math.abs(newZ-1)<0.001?'':String(newZ);" +
+          "requestAnimationFrame(function(){" +
+          "var tx=Math.max(0,cx*newZ-window.innerWidth*0.5);" +
+          "var ty=Math.max(0,cy*newZ-window.innerHeight*0.5);" +
+          "window.scrollTo(tx,ty);" +
+          "});}" +
+          "}catch(e){}})();"
       wv.evaluateJavascript(js, null)
     }
   }

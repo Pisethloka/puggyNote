@@ -177,11 +177,16 @@ const MAX_ZOOM = 5;
 
 const SHAPE_TOAST_LABEL: Record<DetectedShapeKind, string> = {
   line: "Straightened line",
+  arrow: "Snapped to arrow",
+  "right-angle": "Snapped to right angle",
   rectangle: "Snapped to rectangle",
+  diamond: "Snapped to diamond",
   triangle: "Snapped to triangle",
+  pentagon: "Snapped to pentagon",
+  hexagon: "Snapped to hexagon",
+  star: "Snapped to star",
   circle: "Snapped to circle",
   ellipse: "Snapped to ellipse",
-  arrow: "Snapped to arrow",
 };
 
 function cssColorToHex(raw: string): `#${string}` {
@@ -4227,8 +4232,11 @@ export function PenNoteEditor({
 
   const scheduleShapeHoldCheck = (lx: number, ly: number) => {
     if (!shapeAssistEnabledRef.current && !holdToStraightenRef.current) return;
+    const activeAssist = shapeAssistEnabledRef.current;
+    const anchorRadius = activeAssist ? 6 : 4.5;
+    const holdDelayMs = activeAssist ? 440 : 650;
     const prev = shapeHoldAnchorRef.current;
-    if (!prev || Math.hypot(lx - prev.x, ly - prev.y) > 7) {
+    if (!prev || Math.hypot(lx - prev.x, ly - prev.y) > anchorRadius) {
       shapeHoldAnchorRef.current = { x: lx, y: ly };
       if (shapeHoldTimerRef.current !== null) {
         window.clearTimeout(shapeHoldTimerRef.current);
@@ -4245,7 +4253,7 @@ export function PenNoteEditor({
               active.stroke.p[i][1] - active.stroke.p[i - 1][1]
             );
           }
-          if (totalLen < 56) return;
+          if (totalLen < 84) return;
         }
         const snapped = detectAndSnapShape(active.stroke.p, {
           mode: active.stroke.t === "hl" ? "line-only" : "all",
@@ -4256,7 +4264,7 @@ export function PenNoteEditor({
           redrawLiveLayer();
           showToast(SHAPE_TOAST_LABEL[snapped.kind], 1400);
         }
-      }, 430);
+      }, holdDelayMs);
     }
   };
 
@@ -5583,25 +5591,8 @@ export function PenNoteEditor({
       }
     }
 
-    // Read predicted samples for lower-latency live ink rendering only (never committed!)
-    const nextPred: Array<[number, number, number]> = [];
-    if (
-      lockedEdge === null &&
-      typeof nativeEvent.getPredictedEvents === "function"
-    ) {
-      try {
-        const predicted = nativeEvent.getPredictedEvents().slice(0, 2);
-        for (const pe of predicted) {
-          const ph = clientToPagePoint(pe.clientX, pe.clientY, active.pageIndex);
-          if (ph) {
-            nextPred.push([ph.x, ph.y, extractPressure(pe)]);
-          }
-        }
-      } catch {
-        // Ignore browsers without predicted pointer events
-      }
-    }
-    predictedPointsRef.current = nextPred;
+    // Disable predicted-point overshoot spikes that cause flickering straight-line glitches on Android WebView
+    predictedPointsRef.current = [];
 
     if (lockedEdge === null) {
       scheduleShapeHoldCheck(lastX, lastY);
@@ -6968,8 +6959,10 @@ export function PenNoteEditor({
             shapeAssistEnabledRef.current = next;
             setOpenPopover(null);
             showToast(
-              next ? "Shape & line straighten ON" : "Shape & line straighten OFF",
-              1400
+              next
+                ? "Shape Assist ON: Line, Arrow, Angle, Rect, Diamond, Triangle, Pentagon, Hexagon, Star, Circle"
+                : "Shape & line straighten OFF",
+              next ? 2400 : 1400
             );
           }}
           className="ui-press flex h-11 w-11 shrink-0 items-center justify-center rounded-md border transition-colors"

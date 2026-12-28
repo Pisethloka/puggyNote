@@ -869,10 +869,15 @@ export function FocusTimer({
                     })}
                   </div>
 
-                  {ambientSound !== "off" && onChangeAmbientVolume && (
+                  {onChangeAmbientVolume && (
                     <label
                       htmlFor="focus-timer-ambient-volume"
-                      className="flex cursor-pointer items-center justify-between gap-2 pt-0.5 text-[10.5px] font-medium text-[var(--text-secondary)]"
+                      aria-disabled={ambientSound === "off"}
+                      className={`flex items-center justify-between gap-2 pt-0.5 text-[10.5px] font-medium text-[var(--text-secondary)] transition-opacity duration-150 ${
+                        ambientSound === "off"
+                          ? "cursor-not-allowed opacity-45"
+                          : "cursor-pointer opacity-100"
+                      }`}
                     >
                       <span>Volume</span>
                       <span className="flex items-center gap-2">
@@ -883,18 +888,22 @@ export function FocusTimer({
                           min={0.1}
                           max={1}
                           step={0.05}
-                          tabIndex={settingsOpen ? 0 : -1}
+                          disabled={ambientSound === "off"}
+                          tabIndex={settingsOpen && ambientSound !== "off" ? 0 : -1}
                           value={ambientVolume}
                           onChange={(e) =>
                             onChangeAmbientVolume(Number.parseFloat(e.target.value))
                           }
-                          className="timer-range w-24"
+                          className="timer-range w-24 disabled:cursor-not-allowed"
                           style={{
-                            background: `linear-gradient(to right, var(--accent) 0%, var(--accent) ${sliderFillPct}%, var(--border-subtle) ${sliderFillPct}%, var(--border-subtle) 100%)`,
+                            background:
+                              ambientSound === "off"
+                                ? "var(--border-subtle)"
+                                : `linear-gradient(to right, var(--accent) 0%, var(--accent) ${sliderFillPct}%, var(--border-subtle) ${sliderFillPct}%, var(--border-subtle) 100%)`,
                           }}
                         />
-                        <span className="w-7 text-right text-[10.5px] font-semibold text-[var(--text-primary)] tabular-nums">
-                          {volumePercent}%
+                        <span className="w-8 text-right text-[10.5px] font-semibold text-[var(--text-primary)] tabular-nums">
+                          {ambientSound === "off" ? "Off" : `${volumePercent}%`}
                         </span>
                       </span>
                     </label>
