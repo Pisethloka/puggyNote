@@ -64,11 +64,11 @@ export const COMPANION_HATS: ReadonlyArray<CompanionItemMeta<CompanionHatId>> = 
 
 export const COMPANION_BACKGROUNDS: ReadonlyArray<CompanionItemMeta<CompanionBackgroundId>> = [
   { id: "meadow", name: "Sunny Meadow", description: "Pixel grass breeze with wildflowers.", cost: 0 },
-  { id: "sakura", name: "Sakura Park", description: "Drifting pink cherry blossom petals.", cost: 140 },
-  { id: "desk", name: "Cozy Study Desk", description: "Warm lamp glow and bookshelves.", cost: 200 },
-  { id: "night-camp", name: "Starry Night Camp", description: "Twinkling sky and pixel campfire.", cost: 260 },
-  { id: "snow-cabin", name: "Snowy Pine Cabin", description: "Quiet pines and falling pixel snow.", cost: 340 },
-  { id: "boardwalk", name: "Ocean Boardwalk", description: "Gentle waves and sea breeze grass.", cost: 400 },
+  { id: "sakura", name: "Sakura Park", description: "Blossom trees, stone path, and falling petals.", cost: 140 },
+  { id: "desk", name: "Cozy Study Desk", description: "Oak study desk, warm lamp glow, and steaming mug.", cost: 200 },
+  { id: "night-camp", name: "Starry Night Camp", description: "Canvas tent, glowing campfire, and starry pines.", cost: 260 },
+  { id: "snow-cabin", name: "Snowy Pine Cabin", description: "Warm log cabin, snowy trail, and drifting flakes.", cost: 340 },
+  { id: "boardwalk", name: "Ocean Boardwalk", description: "Sunlit pier planks and sparkling ocean surf.", cost: 400 },
 ];
 
 export const COMPANION_RANK_TIERS = [

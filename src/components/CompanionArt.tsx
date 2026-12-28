@@ -1011,6 +1011,14 @@ const SCENE_IMAGE_MAP: Partial<Record<CompanionBackgroundId, string>> = {
   boardwalk: "/scenes/boardwalk.webp",
 };
 
+const OCEAN_GLINTS = [
+  { left: "14%", bottom: "60%", width: 6, delay: "0s" },
+  { left: "34%", bottom: "55%", width: 8, delay: "-1.1s" },
+  { left: "58%", bottom: "63%", width: 7, delay: "-2.0s" },
+  { left: "72%", bottom: "52%", width: 9, delay: "-0.6s" },
+  { left: "86%", bottom: "57%", width: 6, delay: "-1.6s" },
+] as const;
+
 export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
   background = "meadow",
   meadowMood,
@@ -1041,16 +1049,18 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
     background !== "desk" &&
     background !== "night-camp";
   const sceneSrc = SCENE_IMAGE_MAP[background] ?? "/pug-meadow.jpg";
+  const animState = suspended ? "paused" : "running";
+  const isMeadow = background === "meadow";
 
   return (
     <div
       aria-hidden="true"
       className={`pug-meadow-sky-${meadowMood} pug-meadow-weather-${meadowWeather} pointer-events-none absolute inset-0 z-0 overflow-hidden select-none`}
-      style={suspended ? { animationPlayState: "paused" } : undefined}
+      style={{ animationPlayState: animState }}
     >
-      {/* Lush 16-bit panoramic pixel-art scene image */}
+      {/* Lush 16-bit panoramic pixel-art scene image + scene-locked overlays */}
       <div
-        className="h-full w-full"
+        className="relative h-full w-full"
         style={{
           transform: `translate3d(${
             reducedMotion
@@ -1068,20 +1078,191 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
         <img
           src={sceneSrc}
           alt=""
-          width={384}
-          height={160}
-          className={`h-full w-full object-cover ${
-            background === "meadow" ? "pug-meadow-breeze object-bottom" : "object-center"
+          width={isMeadow ? 512 : 640}
+          height={isMeadow ? 286 : 240}
+          className={`h-full w-full object-cover object-bottom ${
+            isMeadow
+              ? "pug-meadow-breeze"
+              : background === "night-camp"
+                ? ""
+                : "pug-scene-tintable"
           }`}
           style={{
             imageRendering: "pixelated",
-            animationPlayState: suspended ? "paused" : "running",
+            animationPlayState: animState,
           }}
         />
+
+        {/* Scene-locked 8:3 overlay container anchored to bottom to match object-bottom */}
+        {!isMeadow && !reducedMotion && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[3] aspect-[8/3] w-full">
+            {/* Sakura stone lantern gentle candle glow */}
+            {background === "sakura" && (
+              <span
+                className="pug-star-twinkle absolute h-[6px] w-[6px] -translate-x-1/2 translate-y-1/2"
+                style={{
+                  left: "24.4%",
+                  bottom: "48.3%",
+                  backgroundColor: "#fff0a6",
+                  opacity: 0.72,
+                  animationDuration: "2.4s",
+                  animationPlayState: animState,
+                }}
+              />
+            )}
+
+            {/* Study desk ceramic mug rising pixel steam */}
+            {background === "desk" && (
+              <>
+                <span
+                  className="pug-steam-rise absolute h-[3px] w-[3px] -translate-x-1/2"
+                  style={{
+                    left: "66.8%",
+                    bottom: "49%",
+                    backgroundColor: "#f7f1e5",
+                    animationDelay: "0s",
+                    animationPlayState: animState,
+                  }}
+                />
+                <span
+                  className="pug-steam-rise absolute h-[3px] w-[3px] -translate-x-1/2"
+                  style={{
+                    left: "68.2%",
+                    bottom: "49%",
+                    backgroundColor: "#efe4d0",
+                    animationDelay: "-1.1s",
+                    animationPlayState: animState,
+                  }}
+                />
+                <span
+                  className="pug-mote-float absolute h-[2px] w-[2px]"
+                  style={{
+                    left: "78%",
+                    bottom: "42%",
+                    backgroundColor: "#fff5bd",
+                    animationDelay: "-0.8s",
+                    animationPlayState: animState,
+                  }}
+                />
+                <span
+                  className="pug-mote-float absolute h-[2px] w-[2px]"
+                  style={{
+                    left: "84%",
+                    bottom: "49%",
+                    backgroundColor: "#ffe99e",
+                    animationDelay: "-2.7s",
+                    animationPlayState: animState,
+                  }}
+                />
+              </>
+            )}
+
+            {/* Night camp flickering pixel campfire flame + rising embers */}
+            {background === "night-camp" && (
+              <>
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 9 9"
+                  shapeRendering="crispEdges"
+                  className="pug-pixel-flame absolute -translate-x-1/2"
+                  style={{
+                    left: "50%",
+                    bottom: "37.5%",
+                    transformOrigin: "center bottom",
+                    animationPlayState: animState,
+                  }}
+                >
+                  <rect x="2" y="6" width="5" height="2" fill="#e35d2d" />
+                  <rect x="1" y="5" width="7" height="2" fill="#ff8f2e" />
+                  <rect x="2" y="3" width="5" height="3" fill="#ffbe3b" />
+                  <rect x="3" y="2" width="3" height="3" fill="#ffe673" />
+                  <rect x="4" y="1" width="1" height="2" fill="#fff8d6" />
+                  <rect x="6" y="3" width="1" height="1" fill="#ff8f2e" />
+                </svg>
+                <span
+                  className="pug-ember-rise absolute h-[2px] w-[2px]"
+                  style={{
+                    left: "49.4%",
+                    bottom: "46%",
+                    backgroundColor: "#ffbe3b",
+                    animationDelay: "0s",
+                    animationPlayState: animState,
+                  }}
+                />
+                <span
+                  className="pug-ember-rise absolute h-[2px] w-[2px]"
+                  style={{
+                    left: "51.0%",
+                    bottom: "45%",
+                    backgroundColor: "#ff8f2e",
+                    animationDelay: "-0.9s",
+                    animationPlayState: animState,
+                  }}
+                />
+                <span
+                  className="pug-ember-rise absolute h-[2px] w-[2px]"
+                  style={{
+                    left: "50.1%",
+                    bottom: "47%",
+                    backgroundColor: "#fff09c",
+                    animationDelay: "-1.7s",
+                    animationPlayState: animState,
+                  }}
+                />
+              </>
+            )}
+
+            {/* Snowy cabin rising white pixel chimney smoke */}
+            {background === "snow-cabin" && (
+              <>
+                <span
+                  className="pug-steam-rise absolute h-[4px] w-[4px] -translate-x-1/2"
+                  style={{
+                    left: "85.3%",
+                    bottom: "83%",
+                    backgroundColor: "#f7fbff",
+                    animationDelay: "0s",
+                    animationPlayState: animState,
+                  }}
+                />
+                <span
+                  className="pug-steam-rise absolute h-[3px] w-[4px] -translate-x-1/2"
+                  style={{
+                    left: "86.2%",
+                    bottom: "83%",
+                    backgroundColor: "#dcebf7",
+                    animationDelay: "-1.2s",
+                    animationPlayState: animState,
+                  }}
+                />
+              </>
+            )}
+
+            {/* Ocean boardwalk twinkling sunlit water glints */}
+            {background === "boardwalk" &&
+              meadowWeather !== "rain" &&
+              OCEAN_GLINTS.map((g, idx) => (
+                <span
+                  key={idx}
+                  className="pug-star-twinkle absolute h-[2px]"
+                  style={{
+                    left: g.left,
+                    bottom: g.bottom,
+                    width: `${g.width}px`,
+                    backgroundColor: "#ffffff",
+                    animationDelay: g.delay,
+                    animationDuration: "2.2s",
+                    animationPlayState: animState,
+                  }}
+                />
+              ))}
+          </div>
+        )}
       </div>
 
-      {/* Subtle sculpted pixel clouds (Picture 6 style) */}
-      {showClouds && background === "meadow" && (
+      {/* Subtle sculpted pixel clouds (meadow only; other scenes bake crisp pixel clouds) */}
+      {showClouds && isMeadow && (
         <PixelCloudsOverlay reducedMotion={reducedMotion} night={effectiveNight} />
       )}
 
@@ -1094,7 +1275,7 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
       <div className="pug-meadow-atmosphere" />
 
       {/* Night pixel moon & twinkling stars for meadow night mood */}
-      {effectiveNight && background === "meadow" && (
+      {effectiveNight && isMeadow && (
         <svg
           width="240"
           height="42"
@@ -1120,12 +1301,15 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
           {SAKURA_PETALS.map((pt, idx) => (
             <span
               key={idx}
-              className="pug-pixel-petal-fall absolute top-0 h-[3px] w-[4px]"
+              className="pug-pixel-petal-fall absolute top-0"
               style={{
                 left: pt.left,
+                width: idx % 3 === 0 ? "4px" : "3px",
+                height: idx % 2 === 0 ? "3px" : "2px",
                 backgroundColor: idx % 2 === 0 ? "#ffb8ce" : "#ffd9e5",
                 animationDelay: pt.delay,
                 animationDuration: pt.dur,
+                animationPlayState: animState,
               }}
             />
           ))}
@@ -1146,6 +1330,7 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
                 backgroundColor: "#ffffff",
                 animationDelay: sf.delay,
                 animationDuration: sf.dur,
+                animationPlayState: animState,
               }}
             />
           ))}
@@ -1153,13 +1338,14 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
       )}
 
       {/* Pixel pollen motes or fireflies */}
-      {background !== "snow-cabin" && (
+      {background !== "snow-cabin" && background !== "desk" && (
         <>
           <span
             className={`${effectiveNight ? "pug-firefly-drift" : "pug-mote-float"} absolute bottom-[26px] left-[16%] h-[2px] w-[2px]`}
             style={{
               backgroundColor: effectiveNight ? "#d8ff7a" : "#fff7b2",
               animationDelay: "0s",
+              animationPlayState: animState,
             }}
           />
           <span
@@ -1167,6 +1353,7 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
             style={{
               backgroundColor: effectiveNight ? "#f6f08a" : "#ffe99e",
               animationDelay: "-2.1s",
+              animationPlayState: animState,
             }}
           />
           <span
@@ -1174,28 +1361,52 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
             style={{
               backgroundColor: effectiveNight ? "#d8ff7a" : "#fff7b2",
               animationDelay: "-4.4s",
+              animationPlayState: animState,
             }}
           />
         </>
       )}
 
       {/* Pixel butterfly on clear day meadow/sakura */}
-      {(background === "meadow" || background === "sakura") &&
+      {(isMeadow || background === "sakura") &&
         !effectiveNight &&
         meadowWeather !== "rain" && (
-          <div className="pug-butterfly-flight absolute top-[18px] left-0 z-[5]">
+          <div
+            className="pug-butterfly-flight absolute top-[18px] left-0 z-[5]"
+            style={{ animationPlayState: animState }}
+          >
             <svg
               width="12"
               height="10"
               viewBox="0 0 6 5"
               shapeRendering="crispEdges"
               className="pug-wing-flap block"
+              style={{ animationPlayState: animState }}
             >
               <rect x="0" y="0" width="2" height="2" fill="#fbf8ea" />
               <rect x="4" y="0" width="2" height="2" fill="#fbf8ea" />
               <rect x="1" y="1" width="1" height="2" fill="#f4be5e" />
               <rect x="4" y="1" width="1" height="2" fill="#f4be5e" />
               <rect x="2" y="1" width="2" height="3" fill="#2d4c3e" />
+            </svg>
+          </div>
+        )}
+
+      {/* Pixel coastal seagull drifting across sunny boardwalk sky */}
+      {background === "boardwalk" &&
+        !effectiveNight &&
+        meadowWeather !== "rain" &&
+        !reducedMotion && (
+          <div
+            className="pug-gull-glide absolute top-[10px] left-0 z-[4]"
+            style={{ animationPlayState: animState }}
+          >
+            <svg width="14" height="6" viewBox="0 0 7 3" shapeRendering="crispEdges" className="block">
+              <rect x="0" y="0" width="2" height="1" fill="#ffffff" />
+              <rect x="2" y="1" width="1" height="1" fill="#d9eefc" />
+              <rect x="3" y="2" width="1" height="1" fill="#5e6b78" />
+              <rect x="4" y="1" width="1" height="1" fill="#d9eefc" />
+              <rect x="5" y="0" width="2" height="1" fill="#ffffff" />
             </svg>
           </div>
         )}
