@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 export async function GET() {
   return NextResponse.json({
     supported: false,
-    currentVersion: "2.1.1",
+    currentVersion: "2.1.2",
     state: "idle",
     availableVersion: null,
     notes: null,

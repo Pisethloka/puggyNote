@@ -1757,7 +1757,7 @@ export function SettingsView({
                     backgroundColor: "var(--bg-canvas)",
                   }}
                 >
-                  Installed: v{updaterStatus?.currentVersion ?? "2.1.1"}
+                  Installed: v{updaterStatus?.currentVersion ?? "2.1.2"}
                 </span>
               </div>
 

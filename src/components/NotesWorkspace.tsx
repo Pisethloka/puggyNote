@@ -41,13 +41,15 @@ import {
   type DesktopUserPreferences,
 } from "@/lib/user-preferences";
 import {
+  APP_RELEASES_URL,
   checkForDesktopUpdates,
   fetchUpdaterStatus,
-  formatBytes,
   shouldRunAutoUpdateCheck,
   startDesktopUpdateInstall,
   type DesktopUpdaterStatus,
 } from "@/lib/app-updater";
+import { openExternalUrl } from "@/lib/external-links";
+import { UpdateModal } from "@/components/UpdateModal";
 import { StyledSelect, type StyledSelectOption } from "@/components/StyledSelect";
 import { Sidebar, type DragPayload } from "@/components/Sidebar";
 import { DesktopTitlebar } from "@/components/DesktopTitlebar";
@@ -91,7 +93,6 @@ import {
   CloseGlyph,
   CommandGlyph,
   CopyGlyph,
-  DownloadGlyph,
   FolderMoveGlyph,
   GridViewGlyph,
   KeyboardGlyph,
@@ -438,7 +439,7 @@ export function NotesWorkspace() {
         ? { ...prev, state: "checking", error: null }
         : {
             supported: true,
-            currentVersion: "2.1.1",
+            currentVersion: "2.1.2",
             state: "checking",
             availableVersion: null,
             notes: null,
@@ -482,7 +483,7 @@ export function NotesWorkspace() {
           ? { ...prev, state: "error", error: res.error }
           : {
               supported: true,
-              currentVersion: "2.1.1",
+              currentVersion: "2.1.2",
               state: "error",
               availableVersion: null,
               notes: null,
@@ -3094,87 +3095,31 @@ export function NotesWorkspace() {
           </div>
         )}
 
-        {updaterStatus?.supported &&
-          viewMode !== "settings" &&
-          ((updaterStatus.state === "available" &&
-            updaterStatus.availableVersion &&
-            updaterStatus.availableVersion !==
-              desktopPrefs.skippedUpdateVersion &&
-            !updateBannerDismissed) ||
-            updaterStatus.state === "downloading" ||
-            updaterStatus.state === "installing") && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="no-print mx-3 mt-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-md border px-3.5 py-2 text-[13px]"
-              style={{
-                borderColor: "var(--accent)",
-                backgroundColor: "var(--surface-selected)",
-                color: "var(--text-primary)",
-              }}
-            >
-              <span className="flex min-w-0 items-center gap-2 font-medium">
-                <DownloadGlyph
-                  size={15}
-                  className="shrink-0 text-[var(--accent)]"
-                />
-                {updaterStatus.state === "downloading" ? (
-                  <span className="tabular-nums">
-                    Downloading v{updaterStatus.availableVersion} (
-                    {updaterStatus.progressPercent ?? 0}%
-                    {updaterStatus.totalBytes
-                      ? ` · ${formatBytes(updaterStatus.downloadedBytes)} / ${formatBytes(updaterStatus.totalBytes)}`
-                      : ""}
-                    )
-                  </span>
-                ) : updaterStatus.state === "installing" ? (
-                  <span>Installing update and restarting...</span>
-                ) : (
-                  <span>
-                    Update v{updaterStatus.availableVersion} is ready to install.
-                  </span>
-                )}
-              </span>
-
-              {updaterStatus.state === "available" && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void handleInstallUpdate()}
-                    className="ui-press min-h-[34px] cursor-pointer rounded-md px-3 text-[12.5px] font-semibold"
-                    style={{
-                      backgroundColor: "var(--accent)",
-                      color: "var(--accent-fg)",
-                    }}
-                  >
-                    Update &amp; Restart
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setUpdateBannerDismissed(true)}
-                    className="ui-press min-h-[34px] cursor-pointer rounded-md border px-2.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                    style={{ borderColor: "var(--border-control)" }}
-                  >
-                    Later
-                  </button>
-                  {updaterStatus.availableVersion && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        saveDesktopPrefs({
-                          skippedUpdateVersion: updaterStatus.availableVersion,
-                        });
-                        setUpdateBannerDismissed(true);
-                      }}
-                      className="ui-press min-h-[34px] cursor-pointer rounded-md px-2 text-[12.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                    >
-                      Skip
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
+        {updaterStatus && (
+          <UpdateModal
+            open={Boolean(
+              updaterStatus.supported &&
+                viewMode !== "settings" &&
+                ((updaterStatus.state === "available" &&
+                  updaterStatus.availableVersion &&
+                  updaterStatus.availableVersion !==
+                    desktopPrefs.skippedUpdateVersion &&
+                  !updateBannerDismissed) ||
+                  updaterStatus.state === "downloading" ||
+                  updaterStatus.state === "installing")
+            )}
+            theme={theme}
+            status={updaterStatus}
+            onInstall={handleInstallUpdate}
+            onRetryCheck={handleCheckForUpdates}
+            onLater={() => setUpdateBannerDismissed(true)}
+            onSkip={(version) => {
+              saveDesktopPrefs({ skippedUpdateVersion: version });
+              setUpdateBannerDismissed(true);
+            }}
+            onOpenReleases={() => void openExternalUrl(APP_RELEASES_URL)}
+          />
+        )}
 
         {actionError && (
           <div
