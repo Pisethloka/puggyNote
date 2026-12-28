@@ -1,0 +1,10 @@
+{
+  "version": "2.1.0",
+  "pubDate": "2026-12-28T07:20:00Z",
+  "notes": [
+    "Added in-app update notifications and Settings update checker.",
+    "Added direct Android browser download launcher for new APK releases."
+  ],
+  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.0/puggyNote_2.1.0_arm64.apk",
+  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.0"
+}

@@ -56,6 +56,11 @@ export interface MobileUserPrefs {
   holdToStraighten: boolean;
   penOnly: boolean;
   penDoubleTapEnabled: boolean;
+
+  // App updater preferences
+  autoCheckUpdates: boolean;
+  skippedUpdateVersion: string | null;
+  lastUpdateCheckAt: number;
 }
 
 export const MOBILE_PREFS_STORAGE_KEY = "puggynote.mobilePrefs.v1";
@@ -104,6 +109,10 @@ export const DEFAULT_MOBILE_PREFS: MobileUserPrefs = {
   holdToStraighten: true,
   penOnly: false,
   penDoubleTapEnabled: true,
+
+  autoCheckUpdates: true,
+  skippedUpdateVersion: null,
+  lastUpdateCheckAt: 0,
 };
 
 function sanitizeColor(raw: unknown, fallback: SketchColorValue): SketchColorValue {
@@ -294,6 +303,22 @@ export function loadMobilePrefs(): MobileUserPrefs {
       typeof parsed.penDoubleTapEnabled === "boolean"
         ? parsed.penDoubleTapEnabled
         : doubleTapFallback,
+
+    autoCheckUpdates:
+      typeof parsed.autoCheckUpdates === "boolean"
+        ? parsed.autoCheckUpdates
+        : DEFAULT_MOBILE_PREFS.autoCheckUpdates,
+    skippedUpdateVersion:
+      typeof parsed.skippedUpdateVersion === "string" &&
+      parsed.skippedUpdateVersion.trim().length > 0
+        ? parsed.skippedUpdateVersion.trim().slice(0, 64)
+        : null,
+    lastUpdateCheckAt:
+      typeof parsed.lastUpdateCheckAt === "number" &&
+      Number.isFinite(parsed.lastUpdateCheckAt) &&
+      parsed.lastUpdateCheckAt >= 0
+        ? Math.floor(parsed.lastUpdateCheckAt)
+        : 0,
   };
 }
 

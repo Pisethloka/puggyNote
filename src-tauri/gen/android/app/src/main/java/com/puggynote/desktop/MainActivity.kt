@@ -227,6 +227,29 @@ class MainActivity : TauriActivity() {
     }
 
     @JavascriptInterface
+    fun openExternalUrl(rawUrl: String): Boolean {
+      val trimmed = rawUrl.trim()
+      if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://")) {
+        return false
+      }
+      return try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runOnUiThread {
+          try {
+            startActivity(intent)
+          } catch (_: Exception) {
+            // Ignore if no browser handler is installed
+          }
+        }
+        true
+      } catch (_: Exception) {
+        false
+      }
+    }
+
+    @JavascriptInterface
     fun webdavDownload(rawUrl: String, authHeader: String): String {
       val out = JSONObject()
       return try {

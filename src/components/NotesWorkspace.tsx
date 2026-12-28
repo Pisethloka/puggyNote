@@ -34,7 +34,20 @@ import {
   isPenNoteContent,
   serializePenNoteContent,
 } from "@/lib/sketch";
-import { loadMobilePrefs, SORT_MODE_STORAGE_KEY } from "@/lib/user-preferences";
+import {
+  PREFS_CHANGED_EVENT,
+  SORT_MODE_STORAGE_KEY,
+  loadMobilePrefs,
+  saveMobilePrefs,
+} from "@/lib/user-preferences";
+import {
+  MOBILE_APP_VERSION,
+  MOBILE_RELEASES_URL,
+  checkForMobileUpdate,
+  shouldRunAutoMobileCheck,
+  type MobileUpdateCheckResult,
+} from "@/lib/mobile-updater";
+import { openExternalUrl } from "@/lib/external-links";
 import { loadCloudSyncConfig, runCloudSyncNow } from "@/lib/cloud-sync";
 
 const PEN_PLAIN_TEXT_CACHE_MAX = 300;
@@ -120,6 +133,7 @@ import {
   ChevronRightGlyph,
   CloseGlyph,
   CopyGlyph,
+  DownloadGlyph,
   FileDocGlyph,
   FolderMoveGlyph,
   GridViewGlyph,
@@ -283,6 +297,21 @@ export function NotesWorkspace() {
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const [compactMoreOpen, setCompactMoreOpen] = useState(false);
   const [backExitToastVisible, setBackExitToastVisible] = useState(false);
+  const [mobileUpdate, setMobileUpdate] = useState<MobileUpdateCheckResult>({
+    status: "idle",
+    currentVersion: MOBILE_APP_VERSION,
+    availableVersion: null,
+    notes: [],
+    pubDate: null,
+    downloadUrl: null,
+    releaseUrl: MOBILE_RELEASES_URL,
+    error: null,
+    checkedAt: null,
+  });
+  const [skippedUpdateVersion, setSkippedUpdateVersion] = useState<string | null>(
+    () => loadMobilePrefs().skippedUpdateVersion
+  );
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
   const [entranceActive, setEntranceActive] = useState(true);
   const handleEntranceComplete = useCallback(() => {
     setEntranceActive(false);
@@ -316,6 +345,52 @@ export function NotesWorkspace() {
     } finally {
       bgSyncRunningRef.current = false;
     }
+  }, []);
+
+  const handleCheckForMobileUpdates = useCallback(async () => {
+    setMobileUpdate((prev) => ({ ...prev, status: "checking", error: null }));
+    const res = await checkForMobileUpdate();
+    setMobileUpdate(res);
+    saveMobilePrefs({ lastUpdateCheckAt: Date.now() });
+    if (res.status === "available") {
+      setUpdateBannerDismissed(false);
+    }
+  }, []);
+
+  const handleDownloadMobileUpdate = useCallback((url: string) => {
+    void openExternalUrl(url);
+  }, []);
+
+  useEffect(() => {
+    const syncSkipped = () => {
+      setSkippedUpdateVersion(loadMobilePrefs().skippedUpdateVersion);
+    };
+    window.addEventListener(PREFS_CHANGED_EVENT, syncSkipped);
+    return () => window.removeEventListener(PREFS_CHANGED_EVENT, syncSkipped);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const t = window.setTimeout(() => {
+      const prefs = loadMobilePrefs();
+      if (!prefs.autoCheckUpdates || !shouldRunAutoMobileCheck(prefs.lastUpdateCheckAt)) {
+        return;
+      }
+      void checkForMobileUpdate().then((res) => {
+        if (cancelled) return;
+        saveMobilePrefs({ lastUpdateCheckAt: Date.now() });
+        if (res.status !== "error") {
+          setMobileUpdate(res);
+          if (res.status === "available") {
+            setUpdateBannerDismissed(false);
+          }
+        }
+      });
+    }, 4000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
   }, []);
 
   useEffect(() => {
@@ -3756,6 +3831,9 @@ export function NotesWorkspace() {
                   onToggleSound={focusTimer.toggleSound}
                   onOpenSync={() => setDialogState({ kind: "sync" })}
                   onOpenBackup={() => setDialogState({ kind: "backup" })}
+                  mobileUpdate={mobileUpdate}
+                  onCheckForUpdates={handleCheckForMobileUpdates}
+                  onDownloadUpdate={handleDownloadMobileUpdate}
                   onBack={() => setViewMode("browse")}
                 />
               </Suspense>
@@ -3776,6 +3854,77 @@ export function NotesWorkspace() {
                 setContextTarget({ type: "workspace", x: e.clientX, y: e.clientY });
               }}
             >
+              {viewMode !== "trash" &&
+                mobileUpdate.status === "available" &&
+                mobileUpdate.availableVersion &&
+                mobileUpdate.downloadUrl &&
+                mobileUpdate.availableVersion !== skippedUpdateVersion &&
+                !updateBannerDismissed && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="mb-3 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border px-4 py-3"
+                    style={{
+                      borderColor: "var(--accent)",
+                      backgroundColor: "var(--surface-selected)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                      <DownloadGlyph
+                        size={18}
+                        className="mt-0.5 shrink-0 text-[var(--accent)]"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-[14px] font-bold text-[var(--text-primary)]">
+                          Update v{mobileUpdate.availableVersion} available
+                        </p>
+                        {mobileUpdate.notes[0] && (
+                          <p className="mt-0.5 text-[12.5px] leading-snug text-[var(--text-secondary)]">
+                            {mobileUpdate.notes[0]}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleDownloadMobileUpdate(mobileUpdate.downloadUrl!)
+                        }
+                        className="min-h-[44px] cursor-pointer rounded-xl px-4 text-[13px] font-semibold"
+                        style={{
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-fg)",
+                        }}
+                      >
+                        Download
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setUpdateBannerDismissed(true)}
+                        className="min-h-[44px] cursor-pointer rounded-xl border px-3 text-[13px] font-medium text-[var(--text-primary)]"
+                        style={{ borderColor: "var(--border-control)" }}
+                      >
+                        Later
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          saveMobilePrefs({
+                            skippedUpdateVersion: mobileUpdate.availableVersion,
+                          });
+                          setSkippedUpdateVersion(mobileUpdate.availableVersion);
+                          setUpdateBannerDismissed(true);
+                        }}
+                        className="min-h-[44px] cursor-pointer rounded-xl px-3 text-[13px] font-medium text-[var(--text-secondary)]"
+                      >
+                        Skip
+                      </button>
+                    </div>
+                  </div>
+                )}
+
               {viewMode !== "trash" && (
                 <WorkspaceCompanionBanner
                   theme={theme}

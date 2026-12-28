@@ -18,8 +18,16 @@ import {
   ArrowLeftGlyph,
   BackupGlyph,
   CheckGlyph,
+  DownloadGlyph,
+  ExternalLinkGlyph,
   WifiSyncGlyph,
 } from "@/components/icons/UiGlyphs";
+import {
+  MOBILE_APP_VERSION,
+  MOBILE_RELEASES_URL,
+  type MobileUpdateCheckResult,
+} from "@/lib/mobile-updater";
+import { openExternalUrl } from "@/lib/external-links";
 import { spawnClickRipple } from "@/lib/motion";
 import {
   COMPANION_CHANGED_EVENT,
@@ -59,6 +67,9 @@ interface SettingsViewProps {
   onToggleSound: () => void;
   onOpenSync: () => void;
   onOpenBackup: () => void;
+  mobileUpdate?: MobileUpdateCheckResult;
+  onCheckForUpdates?: () => Promise<void>;
+  onDownloadUpdate?: (url: string) => void;
   onBack: () => void;
 }
 
@@ -288,6 +299,9 @@ export function SettingsView({
   onToggleSound,
   onOpenSync,
   onOpenBackup,
+  mobileUpdate,
+  onCheckForUpdates,
+  onDownloadUpdate,
   onBack,
 }: SettingsViewProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
@@ -1196,6 +1210,181 @@ export function SettingsView({
                 </span>
               </div>
             </button>
+          </div>
+
+          <div
+            className="space-y-4 rounded-2xl border p-5"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-[15.5px] font-bold text-[var(--text-primary)]">
+                  App Updates
+                </h3>
+                <p className="mt-0.5 text-[12.5px] text-[var(--text-secondary)]">
+                  Checks GitHub Releases once a day for new Android APKs.
+                </p>
+              </div>
+              <span
+                className="rounded-xl border px-3 py-1 text-[12px] font-semibold tabular-nums text-[var(--text-secondary)]"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  backgroundColor: "var(--bg-canvas)",
+                }}
+              >
+                v{mobileUpdate?.currentVersion ?? MOBILE_APP_VERSION}
+              </span>
+            </div>
+
+            <SettingSwitchRow
+              label="Auto-check for updates"
+              hint="Quietly checks when you open the app. Works safely offline."
+              checked={prefs.autoCheckUpdates}
+              onToggle={() => {
+                const next = saveMobilePrefs({
+                  autoCheckUpdates: !prefs.autoCheckUpdates,
+                });
+                setPrefs(next);
+                flashSaved();
+              }}
+            />
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {onCheckForUpdates && (
+                <button
+                  type="button"
+                  disabled={mobileUpdate?.status === "checking"}
+                  onClick={(e) => {
+                    spawnClickRipple(e);
+                    void onCheckForUpdates();
+                  }}
+                  className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border px-4 text-[13.5px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+                  style={{
+                    backgroundColor: "var(--bg-canvas)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  <DownloadGlyph size={16} />
+                  <span>
+                    {mobileUpdate?.status === "checking"
+                      ? "Checking..."
+                      : "Check for Updates"}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  const target = mobileUpdate?.releaseUrl || MOBILE_RELEASES_URL;
+                  if (onDownloadUpdate) onDownloadUpdate(target);
+                  else void openExternalUrl(target);
+                }}
+                className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border px-4 text-[13.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+                style={{
+                  backgroundColor: "var(--bg-canvas)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <ExternalLinkGlyph size={15} />
+                <span>Release Page</span>
+              </button>
+            </div>
+
+            {mobileUpdate?.status === "up-to-date" && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex items-center gap-2 rounded-xl border px-3.5 py-3 text-[13px] font-medium text-[var(--text-primary)]"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  backgroundColor: "var(--bg-canvas)",
+                }}
+              >
+                <CheckGlyph size={16} className="shrink-0 text-[var(--accent)]" />
+                <span>
+                  You are on the latest version (v{mobileUpdate.currentVersion}).
+                </span>
+              </div>
+            )}
+
+            {mobileUpdate?.status === "available" &&
+              mobileUpdate.availableVersion && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="space-y-3 rounded-xl border p-4"
+                  style={{
+                    borderColor: "var(--accent)",
+                    backgroundColor: "var(--surface-selected)",
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[14.5px] font-bold text-[var(--text-primary)]">
+                      Version v{mobileUpdate.availableVersion} is ready
+                    </span>
+                    {mobileUpdate.downloadUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onDownloadUpdate) {
+                            onDownloadUpdate(mobileUpdate.downloadUrl!);
+                          } else {
+                            void openExternalUrl(mobileUpdate.downloadUrl!);
+                          }
+                        }}
+                        className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl px-4 text-[13.5px] font-semibold"
+                        style={{
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-fg)",
+                        }}
+                      >
+                        <DownloadGlyph size={16} />
+                        <span>Download APK</span>
+                      </button>
+                    )}
+                  </div>
+                  {mobileUpdate.notes.length > 0 && (
+                    <ul className="list-disc space-y-1 pl-5 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
+                      {mobileUpdate.notes.map((line, i) => (
+                        <li key={i}>{line}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+            {mobileUpdate?.status === "error" && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3.5 py-3 text-[12.5px]"
+                style={{
+                  borderColor: "var(--danger)",
+                  backgroundColor: "var(--danger-hover-bg)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <span>
+                  {mobileUpdate.error || "Could not check for updates right now."}
+                </span>
+                {onCheckForUpdates && (
+                  <button
+                    type="button"
+                    onClick={() => void onCheckForUpdates()}
+                    className="min-h-[44px] cursor-pointer rounded-xl border px-3.5 text-[13px] font-semibold text-[var(--text-primary)]"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      backgroundColor: "var(--bg-canvas)",
+                    }}
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           <div
