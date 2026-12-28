@@ -438,7 +438,7 @@ export function NotesWorkspace() {
         ? { ...prev, state: "checking", error: null }
         : {
             supported: true,
-            currentVersion: "2.1.0",
+            currentVersion: "2.1.1",
             state: "checking",
             availableVersion: null,
             notes: null,
@@ -482,7 +482,7 @@ export function NotesWorkspace() {
           ? { ...prev, state: "error", error: res.error }
           : {
               supported: true,
-              currentVersion: "2.1.0",
+              currentVersion: "2.1.1",
               state: "error",
               availableVersion: null,
               notes: null,
@@ -2228,41 +2228,152 @@ export function NotesWorkspace() {
   const showCompactCheer =
     focusTimer.pugCheer !== null && focusTimer.pugCheer.id !== dismissedCheerId;
 
-  const sidebarToggleControl = (
-    <>
-      <button
-        ref={mobileMenuTriggerRef}
-        type="button"
-        onClick={(e) => {
-          spawnClickRipple(e);
-          setMobileMenuOpen(true);
-        }}
-        aria-label="Open folders menu"
-        className="ui-press ui-ripple-host flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] sm:px-3 lg:hidden"
-        style={{ borderColor: "var(--border-subtle)" }}
-      >
-        <MenuGlyph size={16} />
-        <span>Menu</span>
-      </button>
+  const handleEditorBack = useCallback(() => setActiveNoteId(null), []);
 
-      <button
-        type="button"
-        onClick={(e) => {
-          spawnClickRipple(e);
-          setSidebarCollapsed((c) => {
-            const next = !c;
-            saveDesktopPrefs({ sidebarCollapsed: next });
-            return next;
-          });
-        }}
-        aria-expanded={!sidebarCollapsed}
-        aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
-        className="ui-press ui-ripple-host hidden h-11 w-11 shrink-0 items-center justify-center rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)] lg:inline-flex"
-        style={{ borderColor: "var(--border-subtle)" }}
-      >
-        <SidebarGlyph size={16} />
-      </button>
-    </>
+  const handleEditorMoveNote = useCallback(
+    (note: NoteItem) =>
+      setDialogState({
+        kind: "move-items",
+        title: `Move "${note.title}"`,
+        items: [{ type: "note", id: note.id }],
+        initialFolderId: note.folderId,
+      }),
+    []
+  );
+
+  const handleEditorDeleteNote = useCallback(
+    (note: NoteItem) => setDialogState({ kind: "trash-note", note }),
+    []
+  );
+
+  const handleEditorNoteRestored = useCallback(
+    (restored: NoteItem) => {
+      setNotes((prev) =>
+        prev.map((n) => (n.id === restored.id ? restored : n))
+      );
+      announce(`Restored version of ${restored.title}`);
+    },
+    [announce]
+  );
+
+  const handleEditorOpenShortcuts = useCallback(
+    () => setDialogState({ kind: "shortcuts" }),
+    []
+  );
+
+  const triggerCustomCheer = focusTimer.triggerCustomCheer;
+  const handleEditorFlashcardComplete = useCallback(
+    (count: number) =>
+      triggerCustomCheer(
+        `Reviewed ${count} card${count === 1 ? "" : "s"}!`
+      ),
+    [triggerCustomCheer]
+  );
+
+  const handleGridRetryLoad = useCallback(() => {
+    void loadWorkspace();
+  }, [loadWorkspace]);
+
+  const handleGridNavigateParent = useCallback(() => {
+    if (justDraggedRef.current) return;
+    if (parentFolder) {
+      attemptOpenFolder(parentFolder);
+    } else {
+      setViewMode("browse");
+      setCurrentFolderId(null);
+      setSelectedItems([]);
+      setAnchorKey(null);
+    }
+  }, [attemptOpenFolder, parentFolder]);
+
+  const handleGridOpenFolder = useCallback(
+    (folder: FolderItem) => {
+      if (justDraggedRef.current) return;
+      attemptOpenFolder(folder);
+    },
+    [attemptOpenFolder]
+  );
+
+  const handleGridOpenNote = useCallback(
+    (note: NoteItem) => {
+      if (justDraggedRef.current) return;
+      attemptOpenNote(note);
+    },
+    [attemptOpenNote]
+  );
+
+  const handleGridContextMenuFolder = useCallback(
+    (folder: FolderItem, x: number, y: number) =>
+      setContextTarget({ type: "folder", folder, x, y }),
+    []
+  );
+
+  const handleGridContextMenuNote = useCallback(
+    (note: NoteItem, x: number, y: number) =>
+      setContextTarget({ type: "note", note, x, y }),
+    []
+  );
+
+  const handleGridContextMenuWorkspace = useCallback(
+    (x: number, y: number) => {
+      if (viewMode !== "trash") {
+        setContextTarget({ type: "workspace", x, y });
+      }
+    },
+    [viewMode]
+  );
+
+  const handleGridCreateNote = useCallback(() => {
+    void handleCreateNote(viewMode === "browse" ? currentFolderId : null);
+  }, [currentFolderId, handleCreateNote, viewMode]);
+
+  const handleGridCreateFolder = useCallback(() => {
+    setDialogState({
+      kind: "create-folder",
+      parentId: viewMode === "browse" ? currentFolderId : null,
+    });
+  }, [currentFolderId, viewMode]);
+
+  const handleGridClearSearch = useCallback(() => setSearchQuery(""), []);
+
+  const sidebarToggleControl = useMemo(
+    () => (
+      <>
+        <button
+          ref={mobileMenuTriggerRef}
+          type="button"
+          onClick={(e) => {
+            spawnClickRipple(e);
+            setMobileMenuOpen(true);
+          }}
+          aria-label="Open folders menu"
+          className="ui-press ui-ripple-host flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] sm:px-3 lg:hidden"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <MenuGlyph size={16} />
+          <span>Menu</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={(e) => {
+            spawnClickRipple(e);
+            setSidebarCollapsed((c) => {
+              const next = !c;
+              saveDesktopPrefs({ sidebarCollapsed: next });
+              return next;
+            });
+          }}
+          aria-expanded={!sidebarCollapsed}
+          aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+          className="ui-press ui-ripple-host hidden h-11 w-11 shrink-0 items-center justify-center rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)] lg:inline-flex"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <SidebarGlyph size={16} />
+        </button>
+      </>
+    ),
+    [sidebarCollapsed]
   );
 
   return (
@@ -3568,39 +3679,21 @@ export function NotesWorkspace() {
                 onOpenNoteById={attemptOpenNoteById}
                 onCreateLinkedNote={handleCreateLinkedNote}
                 onNoteLockAction={handleNoteLockAction}
-                onBack={() => setActiveNoteId(null)}
+                onBack={handleEditorBack}
                 onSaveNote={handleSaveNote}
                 onUploadAttachment={handleUploadAttachment}
                 onDeleteAttachment={handleDeleteAttachment}
-                onMoveNote={(note) =>
-                  setDialogState({
-                    kind: "move-items",
-                    title: `Move "${note.title}"`,
-                    items: [{ type: "note", id: note.id }],
-                    initialFolderId: note.folderId,
-                  })
-                }
-                onDeleteNote={(note) =>
-                  setDialogState({ kind: "trash-note", note })
-                }
+                onMoveNote={handleEditorMoveNote}
+                onDeleteNote={handleEditorDeleteNote}
                 onSaveAsTemplate={handleSaveAsTemplate}
-                onNoteRestored={(restored) => {
-                  setNotes((prev) =>
-                    prev.map((n) => (n.id === restored.id ? restored : n))
-                  );
-                  announce(`Restored version of ${restored.title}`);
-                }}
+                onNoteRestored={handleEditorNoteRestored}
                 calendarTasks={calendarTasks}
                 onCreateCalendarTask={handleCreateCalendarTask}
                 sidebarToggle={sidebarToggleControl}
                 theme={theme}
                 onChangeTheme={applyTheme}
-                onOpenShortcuts={() => setDialogState({ kind: "shortcuts" })}
-                onFlashcardDeckComplete={(count) =>
-                  focusTimer.triggerCustomCheer(
-                    `Reviewed ${count} card${count === 1 ? "" : "s"}!`
-                  )
-                }
+                onOpenShortcuts={handleEditorOpenShortcuts}
+                onFlashcardDeckComplete={handleEditorFlashcardComplete}
               />
             </Suspense>
           ) : viewMode === "settings" ? (
@@ -3822,54 +3915,19 @@ export function NotesWorkspace() {
                 selectedItems={selectedItems}
                 draggedItem={draggedItem}
                 activeDropTarget={activeDropTarget}
-                canDropOnFolder={(targetId, override) =>
-                  canDropOnFolder(targetId, override)
-                }
-                onRetryLoad={() => void loadWorkspace()}
+                canDropOnFolder={canDropOnFolder}
+                onRetryLoad={handleGridRetryLoad}
                 onSelectItem={handleSelectItem}
-                onNavigateParent={() => {
-                  if (justDraggedRef.current) return;
-                  if (parentFolder) {
-                    attemptOpenFolder(parentFolder);
-                  } else {
-                    setViewMode("browse");
-                    setCurrentFolderId(null);
-                    setSelectedItems([]);
-                    setAnchorKey(null);
-                  }
-                }}
-                onOpenFolder={(folder) => {
-                  if (justDraggedRef.current) return;
-                  attemptOpenFolder(folder);
-                }}
-                onOpenNote={(note) => {
-                  if (justDraggedRef.current) return;
-                  attemptOpenNote(note);
-                }}
-                onContextMenuFolder={(folder, x, y) =>
-                  setContextTarget({ type: "folder", folder, x, y })
-                }
-                onContextMenuNote={(note, x, y) =>
-                  setContextTarget({ type: "note", note, x, y })
-                }
-                onContextMenuWorkspace={(x, y) => {
-                  if (viewMode !== "trash") {
-                    setContextTarget({ type: "workspace", x, y });
-                  }
-                }}
+                onNavigateParent={handleGridNavigateParent}
+                onOpenFolder={handleGridOpenFolder}
+                onOpenNote={handleGridOpenNote}
+                onContextMenuFolder={handleGridContextMenuFolder}
+                onContextMenuNote={handleGridContextMenuNote}
+                onContextMenuWorkspace={handleGridContextMenuWorkspace}
                 onStartPointerDrag={handleStartPointerDrag}
-                onCreateNote={() =>
-                  void handleCreateNote(
-                    viewMode === "browse" ? currentFolderId : null
-                  )
-                }
-                onCreateFolder={() =>
-                  setDialogState({
-                    kind: "create-folder",
-                    parentId: viewMode === "browse" ? currentFolderId : null,
-                  })
-                }
-                onClearSearch={() => setSearchQuery("")}
+                onCreateNote={handleGridCreateNote}
+                onCreateFolder={handleGridCreateFolder}
+                onClearSearch={handleGridClearSearch}
               />
             </div>
           )}

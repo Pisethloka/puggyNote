@@ -513,11 +513,10 @@
 
 .ui-press {
   transition:
-    transform 280ms cubic-bezier(0.22, 1.25, 0.36, 1),
-    background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 180ms ease,
-    color 160ms ease,
-    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform 160ms cubic-bezier(0.22, 1.15, 0.36, 1),
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
 }
 
 .ui-press:active:not(:disabled) {
@@ -573,7 +572,7 @@
 }
 
 .view-enter {
-  animation: view-enter 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: view-enter 140ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @keyframes view-enter {
@@ -589,7 +588,7 @@
 
 .surface-pop {
   transform-origin: center top;
-  animation: surface-pop 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: surface-pop 120ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @keyframes surface-pop {
@@ -604,7 +603,7 @@
 }
 
 .backdrop-fade {
-  animation: backdrop-fade 180ms ease-out both;
+  animation: backdrop-fade 110ms ease-out both;
 }
 
 @keyframes backdrop-fade {
@@ -617,7 +616,7 @@
 }
 
 .drawer-slide {
-  animation: drawer-slide 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: drawer-slide 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @keyframes drawer-slide {
@@ -738,7 +737,7 @@
 .theme-surface {
   border-radius: var(--theme-radius);
   box-shadow: var(--theme-surface-shadow);
-  transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 
 .theme-heading {
@@ -1139,7 +1138,7 @@
   background-color: var(--bg-canvas);
   opacity: 1;
   transform: scale(1);
-  animation: water-drop-veil-fade 440ms cubic-bezier(0.16, 1, 0.3, 1) 240ms forwards;
+  animation: water-drop-veil-fade 220ms cubic-bezier(0.16, 1, 0.3, 1) 80ms forwards;
 }
 
 @keyframes water-drop-veil-fade {
@@ -1149,14 +1148,14 @@
   }
   100% {
     opacity: 0;
-    transform: scale(1.035);
+    transform: scale(1.02);
   }
 }
 
 .water-drop-droplet {
   position: relative;
   z-index: 2;
-  animation: water-drop-fall 290ms cubic-bezier(0.5, 0.04, 0.78, 0.25) 45ms both;
+  animation: water-drop-fall 180ms cubic-bezier(0.5, 0.04, 0.78, 0.25) 0ms both;
 }
 
 @keyframes water-drop-fall {
@@ -1186,7 +1185,7 @@
   border-radius: 9999px;
   border: 1.5px solid color-mix(in srgb, var(--accent) 46%, transparent);
   opacity: 0;
-  animation: water-drop-ripple 640ms cubic-bezier(0.16, 1, 0.3, 1) var(--ring-delay, 250ms) both;
+  animation: water-drop-ripple 300ms cubic-bezier(0.16, 1, 0.3, 1) var(--ring-delay, 120ms) both;
 }
 
 @keyframes water-drop-ripple {
@@ -1201,7 +1200,7 @@
 }
 
 .water-drop-workspace-reveal {
-  animation: water-drop-reveal 540ms cubic-bezier(0.16, 1, 0.3, 1) 200ms backwards;
+  animation: water-drop-reveal 220ms cubic-bezier(0.16, 1, 0.3, 1) 60ms backwards;
 }
 
 @keyframes water-drop-reveal {

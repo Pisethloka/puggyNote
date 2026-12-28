@@ -35,7 +35,7 @@ export function AppWaterDropEntrance({
       };
     }
 
-    const timer = window.setTimeout(onComplete, 860);
+    const timer = window.setTimeout(onComplete, 320);
     return () => {
       if (raf1) window.cancelAnimationFrame(raf1);
       if (raf2) window.cancelAnimationFrame(raf2);
@@ -54,11 +54,11 @@ export function AppWaterDropEntrance({
       <div className="water-drop-veil" />
       <span
         className="water-drop-ring"
-        style={{ "--ring-delay": "250ms" } as CSSProperties}
+        style={{ "--ring-delay": "110ms" } as CSSProperties}
       />
       <span
         className="water-drop-ring"
-        style={{ "--ring-delay": "355ms" } as CSSProperties}
+        style={{ "--ring-delay": "165ms" } as CSSProperties}
       />
       <svg
         width="18"

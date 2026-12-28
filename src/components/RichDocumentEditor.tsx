@@ -337,14 +337,21 @@ export const RichDocumentEditor = forwardRef<
     noteTagsRef.current = noteTags;
   }, [allNotes, currentNoteId, noteTitle, noteTags]);
 
-  const styleProfile = useMemo(
-    () => analyzeUserNoteStyle(allNotes, currentNoteId),
-    [allNotes, currentNoteId]
-  );
-  const styleProfileRef = useRef(styleProfile);
-  useEffect(() => {
-    styleProfileRef.current = styleProfile;
-  }, [styleProfile]);
+  const styleProfile = useMemo(() => {
+    if (!aiMenuOpen && !bubbleAiOpen && aiPanel === null) {
+      return {
+        summaryLines: [] as string[],
+        excerpts: [] as string[],
+        analyzedCount: 0,
+        promptBlock: "",
+      };
+    }
+    return analyzeUserNoteStyle(allNotes, currentNoteId);
+  }, [aiMenuOpen, aiPanel, allNotes, bubbleAiOpen, currentNoteId]);
+  const getFreshStylePromptBlock = useCallback(() => {
+    return analyzeUserNoteStyle(allNotesRef.current, currentNoteIdRef.current)
+      .promptBlock;
+  }, []);
 
   useEffect(() => {
     if (aiPanelOpenRevision > 0 && aiPanel) {
@@ -364,20 +371,6 @@ export const RichDocumentEditor = forwardRef<
     // Only focus/scroll when the user explicitly opens/re-opens the AI panel
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aiPanelOpenRevision]);
-
-  useEffect(() => {
-    if (!slashTrigger) return;
-    document
-      .getElementById(`slash-opt-${Math.min(slashIndex, Math.max(0, slashCandidates.length - 1))}`)
-      ?.scrollIntoView({ block: "nearest" });
-  });
-
-  useEffect(() => {
-    if (!wikiTrigger) return;
-    document
-      .getElementById(`wiki-opt-${Math.min(wikiIndex, Math.max(0, wikiCandidates.length - 1))}`)
-      ?.scrollIntoView({ block: "nearest" });
-  });
 
   const aiPreviewHtml = useMemo(
     () => (aiPanel?.result ? buildAiPreviewHtml(aiPanel.result) : ""),
@@ -399,6 +392,8 @@ export const RichDocumentEditor = forwardRef<
   }, []);
 
   const pendingSyncTimerRef = useRef<number | null>(null);
+  const typingRevTimerRef = useRef<number | null>(null);
+  const selectionRevRafRef = useRef<number>(0);
   const lastEmittedMarkdownRef = useRef(initialMarkdown);
   const editorRef = useRef<Editor | null>(null);
   const pointerSelectingRef = useRef(false);
@@ -408,6 +403,8 @@ export const RichDocumentEditor = forwardRef<
   const bubbleRef = useRef<HTMLDivElement>(null);
   const selectionBubbleRef = useRef<SelectionBubbleState | null>(null);
   selectionBubbleRef.current = selectionBubble;
+  const bubbleMenuOpenRef = useRef(false);
+  bubbleMenuOpenRef.current = bubbleColorOpen || bubbleLinkOpen || bubbleAiOpen;
   const colorMenuRef = useRef<HTMLDivElement>(null);
   const colorTriggerRef = useRef<HTMLButtonElement>(null);
   const insertMenuRef = useRef<HTMLDivElement>(null);
@@ -491,6 +488,24 @@ export const RichDocumentEditor = forwardRef<
     }
     return filtered;
   }, [editorPrefs.aiEnabled, slashTrigger]);
+
+  useEffect(() => {
+    if (!slashTrigger) return;
+    document
+      .getElementById(
+        `slash-opt-${Math.min(slashIndex, Math.max(0, slashCandidates.length - 1))}`
+      )
+      ?.scrollIntoView({ block: "nearest" });
+  }, [slashTrigger, slashIndex, slashCandidates.length]);
+
+  useEffect(() => {
+    if (!wikiTrigger) return;
+    document
+      .getElementById(
+        `wiki-opt-${Math.min(wikiIndex, Math.max(0, wikiCandidates.length - 1))}`
+      )
+      ?.scrollIntoView({ block: "nearest" });
+  }, [wikiTrigger, wikiIndex, wikiCandidates.length]);
 
   const wikiTriggerRef = useRef<WikiTriggerState | null>(null);
   const wikiCandidatesRef = useRef<NoteItem[]>([]);
@@ -634,7 +649,7 @@ export const RichDocumentEditor = forwardRef<
         noteTitle: noteTitleRef.current,
         noteTags: noteTagsRef.current,
         noteHeadings,
-        stylePromptBlock: styleProfileRef.current.promptBlock || undefined,
+        stylePromptBlock: getFreshStylePromptBlock() || undefined,
         relatedNotes: includeRelated ? relatedNotes : undefined,
       };
 
@@ -677,7 +692,7 @@ export const RichDocumentEditor = forwardRef<
         );
       }
     },
-    [resolveRelatedForEditor]
+    [getFreshStylePromptBlock, resolveRelatedForEditor]
   );
 
   const handleRefineAiResult = useCallback(
@@ -697,7 +712,7 @@ export const RichDocumentEditor = forwardRef<
         noteTitle: noteTitleRef.current,
         noteTags: noteTagsRef.current,
         noteHeadings,
-        stylePromptBlock: styleProfileRef.current.promptBlock || undefined,
+        stylePromptBlock: getFreshStylePromptBlock() || undefined,
         relatedNotes: aiPanel.includeRelated ? aiPanel.relatedNotes : undefined,
       };
 
@@ -746,7 +761,7 @@ export const RichDocumentEditor = forwardRef<
         );
       }
     },
-    [aiPanel]
+    [aiPanel, getFreshStylePromptBlock]
   );
 
   const executeSlashCommand = useCallback(
@@ -1192,19 +1207,32 @@ export const RichDocumentEditor = forwardRef<
       if (pluginState) {
         onFindMetricsRef.current(pluginState.matches.length, pluginState.activeIndex);
       }
-      setSelectionRevision((v) => v + 1);
-      syncSelectionBubbleRef.current(instance);
+      if (!instance.state.selection.empty || selectionBubbleRef.current) {
+        syncSelectionBubbleRef.current(instance);
+      }
+      if (typingRevTimerRef.current !== null) {
+        window.clearTimeout(typingRevTimerRef.current);
+      }
+      typingRevTimerRef.current = window.setTimeout(() => {
+        typingRevTimerRef.current = null;
+        setSelectionRevision((v) => v + 1);
+      }, 90);
       if (pendingSyncTimerRef.current !== null) {
         window.clearTimeout(pendingSyncTimerRef.current);
       }
       pendingSyncTimerRef.current = window.setTimeout(() => {
         flushMarkdownNow(instance);
-      }, 160);
+      }, 320);
     },
     onSelectionUpdate: ({ editor: instance }) => {
       editorRef.current = instance;
       detectWikiAtSelection(instance);
-      setSelectionRevision((v) => v + 1);
+      if (selectionRevRafRef.current === 0) {
+        selectionRevRafRef.current = requestAnimationFrame(() => {
+          selectionRevRafRef.current = 0;
+          setSelectionRevision((v) => v + 1);
+        });
+      }
       syncSelectionBubbleRef.current(instance);
     },
     onBlur: ({ editor: instance }) => {
@@ -1214,6 +1242,9 @@ export const RichDocumentEditor = forwardRef<
   });
 
   const dismissSelectionBubble = useCallback(() => {
+    if (!selectionBubbleRef.current && !bubbleMenuOpenRef.current) {
+      return;
+    }
     setSelectionBubble(null);
     setBubbleColorOpen(false);
     setBubbleLinkOpen(false);
@@ -1384,6 +1415,12 @@ export const RichDocumentEditor = forwardRef<
     };
 
     const handleViewportUpdate = () => {
+      if (
+        !selectionBubbleRef.current &&
+        (editorRef.current?.state.selection.empty ?? true)
+      ) {
+        return;
+      }
       if (scrollRaf !== 0) return;
       scrollRaf = requestAnimationFrame(() => {
         scrollRaf = 0;
@@ -1468,6 +1505,14 @@ export const RichDocumentEditor = forwardRef<
 
   useEffect(() => {
     return () => {
+      if (typingRevTimerRef.current !== null) {
+        window.clearTimeout(typingRevTimerRef.current);
+        typingRevTimerRef.current = null;
+      }
+      if (selectionRevRafRef.current !== 0) {
+        cancelAnimationFrame(selectionRevRafRef.current);
+        selectionRevRafRef.current = 0;
+      }
       if (pendingSyncTimerRef.current !== null) {
         flushMarkdownNow();
       }

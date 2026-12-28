@@ -493,7 +493,10 @@ function NoteEditorInner({
     : docFindMatchCount;
   const safeActiveMatchIdx =
     totalMatches === 0 ? 0 : activeMatchIdx % totalMatches;
-  const outline = useMemo(() => extractOutline(content), [content]);
+  const outline = useMemo(
+    () => (outlineOpen ? extractOutline(content) : []),
+    [content, outlineOpen]
+  );
   const stats = useMemo(() => computeEditorStats(content), [content]);
 
   const folderNameMap = useMemo(
@@ -526,15 +529,20 @@ function NoteEditorInner({
 
   const backlinks = useMemo(
     () =>
-      findBacklinks(note, allNotes, folders, (candidate) => {
-        if (candidate.isLocked && !unlockedNoteIds.has(candidate.id)) return true;
-        if (candidate.folderId) {
-          const parent = folders.find((f) => f.id === candidate.folderId);
-          if (parent?.isLocked && !unlockedFolderIds.has(parent.id)) return true;
+      findBacklinks(
+        { id: note.id, title: note.title } as NoteItem,
+        allNotes,
+        folders,
+        (candidate) => {
+          if (candidate.isLocked && !unlockedNoteIds.has(candidate.id)) return true;
+          if (candidate.folderId) {
+            const parent = folders.find((f) => f.id === candidate.folderId);
+            if (parent?.isLocked && !unlockedFolderIds.has(parent.id)) return true;
+          }
+          return false;
         }
-        return false;
-      }),
-    [allNotes, folders, note, unlockedFolderIds, unlockedNoteIds]
+      ),
+    [allNotes, folders, note.id, note.title, unlockedFolderIds, unlockedNoteIds]
   );
 
   const applyContentZoom = useCallback((nextValue: number) => {

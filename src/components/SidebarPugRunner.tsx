@@ -505,6 +505,7 @@ const MeadowBackdrop = memo(function MeadowBackdrop({
     <div
       aria-hidden="true"
       className={`pug-meadow-sky-${meadowMood} pug-meadow-weather-${meadowWeather} pointer-events-none absolute inset-0 z-0 overflow-hidden select-none`}
+      style={{ contain: "layout paint style" }}
     >
       <div
         className="h-full w-full"
@@ -886,7 +887,7 @@ export function SidebarPugRunner({
   // Expressive idle loop (paused when hidden/minimized)
   useEffect(() => {
     if (reducedMotion || isRunning || pageHidden) return;
-    const intervalMs = hovered ? 180 : 480;
+    const intervalMs = hovered ? 220 : 750;
     const id = window.setInterval(() => {
       setIdleTick((t) => t + 1);
     }, intervalMs);

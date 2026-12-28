@@ -522,7 +522,7 @@ pub fn run() {
 
     let _rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
-        .max_blocking_threads(2)
+        .max_blocking_threads(6)
         .enable_all()
         .build()
         .expect("failed to build desktop async runtime");
@@ -780,10 +780,9 @@ pub fn run() {
                 .visible(false)
                 .background_color(tauri::window::Color(21, 20, 22, 255))
                 .additional_browser_args(
-                    "--js-flags=--max-old-space-size=128 --optimize-for-size \
-                     --disk-cache-size=524288 --media-cache-size=524288 \
-                     --disable-gpu-shader-disk-cache \
-                     --num-raster-threads=1 --renderer-process-limit=1 \
+                    "--js-flags=--max-old-space-size=256 \
+                     --disk-cache-size=16777216 --media-cache-size=4194304 \
+                     --renderer-process-limit=1 \
                      --disable-extensions --disable-sync --disable-background-networking \
                      --disable-component-update --disable-default-apps \
                      --disable-domain-reliability --disable-client-side-phishing-detection \
@@ -805,7 +804,7 @@ pub fn run() {
             let _ = window_slot.set(window.clone());
 
             tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(900)).await;
+                tokio::time::sleep(Duration::from_millis(450)).await;
                 ready_cb();
             });
 
@@ -840,9 +839,6 @@ pub fn run() {
             };
             let shutdown_db = db_state.clone();
             window.on_window_event(move |event| match event {
-                WindowEvent::Focused(false) => {
-                    maybe_trim_idle_memory(false);
-                }
                 WindowEvent::Resized(_) => {
                     if state_window.is_minimized().unwrap_or(false) {
                         maybe_trim_idle_memory(true);
