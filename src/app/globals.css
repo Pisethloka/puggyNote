@@ -2174,6 +2174,15 @@ figure.group:hover .tiptap-image-resize-handle,
     transform: none !important;
     animation: none !important;
   }
+  .update-pug-track {
+    animation: none !important;
+    transform: translate3d(96px, 0, 0) !important;
+  }
+  .update-cloud-slow,
+  .update-star-twinkle,
+  .update-modal-pop {
+    animation: none !important;
+  }
   .timer-progress-sheen,
   .timer-eq-bar,
   .timer-reset-spin,
@@ -2296,5 +2305,74 @@ html[data-platform="mobile"] .app-shell-root {
   .context-menu-floating {
     left: var(--cm-left, 8px);
     top: var(--cm-top, 8px);
+  }
+}
+
+.update-modal-pop {
+  animation: update-modal-pop 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes update-modal-pop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.update-pug-track {
+  animation: update-pug-trot 4.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes update-pug-trot {
+  0% {
+    transform: translate3d(20px, 0, 0);
+  }
+  48% {
+    transform: translate3d(172px, 0, 0);
+  }
+  58% {
+    transform: translate3d(172px, -4px, 0);
+  }
+  64% {
+    transform: translate3d(172px, 0, 0);
+  }
+  96% {
+    transform: translate3d(20px, 0, 0);
+  }
+  100% {
+    transform: translate3d(20px, 0, 0);
+  }
+}
+
+.update-cloud-slow {
+  animation: update-cloud-drift 18s ease-in-out infinite;
+}
+
+@keyframes update-cloud-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(5px, 0, 0);
+  }
+}
+
+.update-star-twinkle {
+  animation: update-star-twinkle 2.6s ease-in-out infinite;
+}
+
+@keyframes update-star-twinkle {
+  0%,
+  100% {
+    opacity: 0.95;
+  }
+  50% {
+    opacity: 0.32;
   }
 }

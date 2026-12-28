@@ -1,13 +1,10 @@
 {
-  "version": "2.1.1",
-  "pubDate": "2026-12-28T08:15:00Z",
+  "version": "2.1.2",
+  "pubDate": "2026-12-28T15:36:00Z",
   "notes": [
-    "Made Ballpoint, Fountain, Pencil, and Marker clearly distinct while keeping Highlighter and Eraser smooth.",
-    "Removed predicted-point overshoot spikes and tightened passive hold-to-straighten during normal handwriting.",
-    "Expanded Shape Assist to support Line, Arrow, Right Angle, Rectangle, Diamond, Triangle, Pentagon, Hexagon, Star, Circle, and Ellipse.",
-    "Fixed floating browser zoom so it zooms around the viewport center instead of snapping to the top-left corner.",
-    "Kept the Pomodoro timer card height steady when switching between Off, Rain, and Warm."
+    "Added a new Puggy delivery update pop-up modal with animated pixel art across all themes.",
+    "Pressing Android Back cleanly dismisses the update pop-up before leaving your workspace."
   ],
-  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.1/puggyNote_2.1.1_arm64.apk",
-  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.1"
+  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.2/puggyNote_2.1.2_arm64.apk",
+  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.2"
 }
