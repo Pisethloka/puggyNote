@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type {
   FocusStatsSummary,
   FolderItem,
@@ -109,7 +109,7 @@ function getIsDesktopClient(): boolean {
   );
 }
 
-export function Sidebar({
+function SidebarInner({
   folders,
   notes,
   pendingTaskCount,
@@ -929,3 +929,5 @@ export function Sidebar({
     </>
   );
 }
+
+export const Sidebar = memo(SidebarInner);

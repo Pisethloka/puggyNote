@@ -580,6 +580,8 @@ function FileGridInner({
               style={{
                 backgroundColor: isSelected ? "var(--surface-selected)" : undefined,
                 boxShadow: isSelected ? "inset 0 0 0 1px var(--accent)" : undefined,
+                contentVisibility: "auto",
+                containIntrinsicSize: "auto 52px",
               }}
             >
               <span className="flex min-w-0 items-center gap-2.5">
@@ -835,6 +837,8 @@ function FileGridInner({
                   style={{
                     backgroundColor: isSelected ? "var(--surface-selected)" : undefined,
                     boxShadow: isSelected ? "inset 0 0 0 1px var(--accent)" : undefined,
+                    contentVisibility: "auto",
+                    containIntrinsicSize: "auto 180px",
                   }}
                 >
                   {(note.isLocked || note.inheritedLockFolderId) && !(multiSelectActive && isSelected) && (

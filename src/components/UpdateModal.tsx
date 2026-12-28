@@ -609,9 +609,10 @@ export function UpdateModal({
                 style={{ backgroundColor: "var(--bg-chrome)" }}
               >
                 <div
-                  className="h-full rounded-full transition-[width] duration-200"
+                  className="h-full w-full rounded-full transition-transform duration-150 ease-out"
                   style={{
-                    width: `${progressPct}%`,
+                    transform: `scaleX(${progressPct / 100})`,
+                    transformOrigin: "left center",
                     backgroundColor: "var(--accent)",
                   }}
                 />

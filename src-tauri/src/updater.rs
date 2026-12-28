@@ -271,18 +271,29 @@ impl DesktopUpdaterController {
             let progress_ctrl = Arc::clone(&controller);
             let finish_ctrl = Arc::clone(&controller);
             let mut downloaded: u64 = 0;
+            let mut last_pct: Option<u8> = None;
+            let mut last_emit: Option<std::time::Instant> = None;
 
             let result = update
                 .download_and_install(
                     move |chunk_len, content_len| {
                         downloaded = downloaded.saturating_add(chunk_len as u64);
                         let pct = compute_progress_percent(downloaded, content_len);
-                        progress_ctrl.update_status(|s| {
-                            s.state = "downloading".to_string();
-                            s.downloaded_bytes = downloaded;
-                            s.total_bytes = content_len;
-                            s.progress_percent = pct;
-                        });
+                        let now = std::time::Instant::now();
+                        let should_emit = last_emit
+                            .map(|prev| now.duration_since(prev) >= std::time::Duration::from_millis(80))
+                            .unwrap_or(true)
+                            || pct != last_pct;
+                        if should_emit {
+                            last_pct = pct;
+                            last_emit = Some(now);
+                            progress_ctrl.update_status(|s| {
+                                s.state = "downloading".to_string();
+                                s.downloaded_bytes = downloaded;
+                                s.total_bytes = content_len;
+                                s.progress_percent = pct;
+                            });
+                        }
                     },
                     move || {
                         finish_ctrl.update_status(|s| {

@@ -3158,10 +3158,12 @@ fn initialize_schema(conn: &mut Connection) -> Result<(), DbError> {
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
          PRAGMA journal_mode = WAL;
-         PRAGMA journal_size_limit = 524288;
-         PRAGMA cache_size = -512;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA busy_timeout = 5000;
+         PRAGMA journal_size_limit = 4194304;
+         PRAGMA cache_size = -8192;
          PRAGMA temp_store = MEMORY;
-         PRAGMA mmap_size = 0;
+         PRAGMA mmap_size = 33554432;
          PRAGMA auto_vacuum = INCREMENTAL;
 
          CREATE TABLE IF NOT EXISTS meta (
@@ -3318,6 +3320,7 @@ fn initialize_schema(conn: &mut Connection) -> Result<(), DbError> {
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_folders_deleted ON folders(deleted_at);
          CREATE INDEX IF NOT EXISTS idx_notes_deleted ON notes(deleted_at);
+         CREATE INDEX IF NOT EXISTS idx_notes_deleted_folder_updated ON notes(deleted_at, folder_id, updated_at DESC);
          CREATE INDEX IF NOT EXISTS idx_notes_pinned ON notes(is_pinned);
          CREATE INDEX IF NOT EXISTS idx_notes_scheduled ON notes(scheduled_date);",
     )
