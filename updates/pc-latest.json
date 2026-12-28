@@ -1,0 +1,11 @@
+{
+  "version": "2.1.0",
+  "notes": "Added signed 1-click desktop auto-updates with in-app update notifications and Settings update controls.",
+  "pub_date": "2026-12-28T07:18:36Z",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdVJLWFVkZlZFcGdBUkc2czBmTXRNZUg0SXAwK1VObEUwbUc1Qi84NFpZcDBZVDQyS25XRS9oQ3FEM1VhRDdXUFJzTzdVcVczZVFZMUhpTnFtVTAwNUdZSUNlQUc3akFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDQyMzA3CWZpbGU6cHVnZ3lOb3RlXzIuMS4wX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoyLjEuMAp4MnZHb2FHQVhlTzRUNGdZT3ZON05EQmtvemtuY1RDbUdwbGhkc3BxQjZqNWxOcHVtWXk0TEJDUGx2ck54SjM5UENpZUZZUHBsUzdKZnRrWE1NVFVDdz09Cg==",
+      "url": "https://github.com/Pisethloka/puggyNote/releases/download/v2.1.0/puggyNote_2.1.0_x64-setup.exe"
+    }
+  }
+}

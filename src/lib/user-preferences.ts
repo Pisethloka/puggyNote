@@ -54,6 +54,11 @@ export interface DesktopUserPreferences {
   timerSoundEnabled?: boolean;
   timerAmbientSound?: AmbientSoundId;
   timerAmbientVolume?: number;
+
+  // App updater preferences
+  autoCheckUpdates?: boolean;
+  skippedUpdateVersion?: string | null;
+  lastUpdateCheckAt?: number;
 }
 
 export const DEFAULT_DESKTOP_PREFS: DesktopUserPreferences = {
@@ -74,6 +79,9 @@ export const DEFAULT_DESKTOP_PREFS: DesktopUserPreferences = {
   editorPaper: "plain",
   editorZoom: 100,
   sortMode: "name",
+  autoCheckUpdates: true,
+  skippedUpdateVersion: null,
+  lastUpdateCheckAt: 0,
 };
 
 function isValidAiProvider(val: unknown): val is AiProviderId {
@@ -238,6 +246,21 @@ function normalizePrefsObject(
       typeof parsed.timerAmbientVolume === "number" && Number.isFinite(parsed.timerAmbientVolume)
         ? Math.min(1, Math.max(0.1, Math.round(parsed.timerAmbientVolume * 20) / 20))
         : undefined,
+    autoCheckUpdates:
+      typeof parsed.autoCheckUpdates === "boolean"
+        ? parsed.autoCheckUpdates
+        : DEFAULT_DESKTOP_PREFS.autoCheckUpdates,
+    skippedUpdateVersion:
+      typeof parsed.skippedUpdateVersion === "string" &&
+      parsed.skippedUpdateVersion.trim().length > 0
+        ? parsed.skippedUpdateVersion.trim().slice(0, 64)
+        : null,
+    lastUpdateCheckAt:
+      typeof parsed.lastUpdateCheckAt === "number" &&
+      Number.isFinite(parsed.lastUpdateCheckAt) &&
+      parsed.lastUpdateCheckAt >= 0
+        ? Math.floor(parsed.lastUpdateCheckAt)
+        : 0,
   };
 }
 

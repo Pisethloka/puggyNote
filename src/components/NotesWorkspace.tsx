@@ -40,6 +40,14 @@ import {
   saveDesktopPrefs,
   type DesktopUserPreferences,
 } from "@/lib/user-preferences";
+import {
+  checkForDesktopUpdates,
+  fetchUpdaterStatus,
+  formatBytes,
+  shouldRunAutoUpdateCheck,
+  startDesktopUpdateInstall,
+  type DesktopUpdaterStatus,
+} from "@/lib/app-updater";
 import { StyledSelect, type StyledSelectOption } from "@/components/StyledSelect";
 import { Sidebar, type DragPayload } from "@/components/Sidebar";
 import { DesktopTitlebar } from "@/components/DesktopTitlebar";
@@ -83,6 +91,7 @@ import {
   CloseGlyph,
   CommandGlyph,
   CopyGlyph,
+  DownloadGlyph,
   FolderMoveGlyph,
   GridViewGlyph,
   KeyboardGlyph,
@@ -205,6 +214,12 @@ export function NotesWorkspace() {
   const [desktopPrefs, setDesktopPrefs] = useState<DesktopUserPreferences>(() =>
     loadDesktopPrefs()
   );
+  const [updaterStatus, setUpdaterStatus] = useState<DesktopUpdaterStatus | null>(
+    null
+  );
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const [prefsHydrated, setPrefsHydrated] = useState(false);
+  const autoCheckTriggeredRef = useRef(false);
 
   useEffect(() => {
     const sync = () => setDesktopPrefs(loadDesktopPrefs());
@@ -387,31 +402,157 @@ export function NotesWorkspace() {
   }, [applyWorkspace]);
 
   useEffect(() => {
-    void hydrateDesktopPrefsFromServer().then((hydrated) => {
-      if (!hydrated) return;
-      setSortMode(hydrated.sortMode);
-      if (hydrated.theme) {
-        document.documentElement.dataset.theme = hydrated.theme;
-        try {
-          localStorage.setItem("notes-theme", hydrated.theme);
-        } catch {
-          // Ignore storage write errors
+    void hydrateDesktopPrefsFromServer()
+      .then((hydrated) => {
+        if (!hydrated) return;
+        setSortMode(hydrated.sortMode);
+        if (hydrated.theme) {
+          document.documentElement.dataset.theme = hydrated.theme;
+          try {
+            localStorage.setItem("notes-theme", hydrated.theme);
+          } catch {
+            // Ignore storage write errors
+          }
         }
-      }
-      if (hydrated.layoutMode) {
-        try {
-          localStorage.setItem("notes-layout", hydrated.layoutMode);
-        } catch {
-          // Ignore storage write errors
+        if (hydrated.layoutMode) {
+          try {
+            localStorage.setItem("notes-layout", hydrated.layoutMode);
+          } catch {
+            // Ignore storage write errors
+          }
+          window.dispatchEvent(new Event("notes-layout-change"));
         }
-        window.dispatchEvent(new Event("notes-layout-change"));
-      }
-      if (hydrated.sidebarCollapsed !== undefined) {
-        setSidebarCollapsed(hydrated.sidebarCollapsed);
-      }
-    });
+        if (hydrated.sidebarCollapsed !== undefined) {
+          setSidebarCollapsed(hydrated.sidebarCollapsed);
+        }
+      })
+      .finally(() => {
+        setPrefsHydrated(true);
+      });
     void migrateLegacyLocalStorageGeminiKey();
   }, []);
+
+  const handleCheckForUpdates = useCallback(async () => {
+    setUpdaterStatus((prev) =>
+      prev
+        ? { ...prev, state: "checking", error: null }
+        : {
+            supported: true,
+            currentVersion: "2.1.0",
+            state: "checking",
+            availableVersion: null,
+            notes: null,
+            pubDate: null,
+            downloadedBytes: 0,
+            totalBytes: null,
+            progressPercent: null,
+            error: null,
+            lastCheckedAt: null,
+          }
+    );
+    const snap = await checkForDesktopUpdates();
+    if (snap) {
+      setUpdaterStatus(snap);
+      if (snap.state === "available") {
+        setUpdateBannerDismissed(false);
+      }
+      if (snap.supported) {
+        saveDesktopPrefs({ lastUpdateCheckAt: Date.now() });
+      }
+    } else {
+      setUpdaterStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              state: "error",
+              error: "Could not reach the local update service. Please try again.",
+            }
+          : null
+      );
+    }
+  }, []);
+
+  const handleInstallUpdate = useCallback(async () => {
+    const res = await startDesktopUpdateInstall();
+    if (res.status) {
+      setUpdaterStatus(res.status);
+    } else if (res.error) {
+      setUpdaterStatus((prev) =>
+        prev
+          ? { ...prev, state: "error", error: res.error }
+          : {
+              supported: true,
+              currentVersion: "2.1.0",
+              state: "error",
+              availableVersion: null,
+              notes: null,
+              pubDate: null,
+              downloadedBytes: 0,
+              totalBytes: null,
+              progressPercent: null,
+              error: res.error,
+              lastCheckedAt: null,
+            }
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!prefsHydrated) return;
+    let cancelled = false;
+    void fetchUpdaterStatus().then((snap) => {
+      if (cancelled || !snap) return;
+      setUpdaterStatus(snap);
+      if (
+        !snap.supported ||
+        autoCheckTriggeredRef.current ||
+        desktopPrefs.autoCheckUpdates === false ||
+        !shouldRunAutoUpdateCheck(desktopPrefs.lastUpdateCheckAt)
+      ) {
+        return;
+      }
+      autoCheckTriggeredRef.current = true;
+      window.setTimeout(() => {
+        if (cancelled) return;
+        void checkForDesktopUpdates().then((checked) => {
+          if (cancelled || !checked) return;
+          if (checked.state !== "error") {
+            setUpdaterStatus(checked);
+            if (checked.state === "available") {
+              setUpdateBannerDismissed(false);
+            }
+          }
+          saveDesktopPrefs({ lastUpdateCheckAt: Date.now() });
+        });
+      }, 4000);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    prefsHydrated,
+    desktopPrefs.autoCheckUpdates,
+    desktopPrefs.lastUpdateCheckAt,
+  ]);
+
+  useEffect(() => {
+    if (
+      updaterStatus?.state !== "downloading" &&
+      updaterStatus?.state !== "installing"
+    ) {
+      return;
+    }
+    const id = window.setInterval(() => {
+      void fetchUpdaterStatus().then((snap) => {
+        if (snap) {
+          setUpdaterStatus(snap);
+        }
+      });
+    }, 350);
+    return () => {
+      window.clearInterval(id);
+    };
+  }, [updaterStatus?.state]);
 
   useEffect(() => {
     let active = true;
@@ -2842,6 +2983,88 @@ export function NotesWorkspace() {
           </div>
         )}
 
+        {updaterStatus?.supported &&
+          viewMode !== "settings" &&
+          ((updaterStatus.state === "available" &&
+            updaterStatus.availableVersion &&
+            updaterStatus.availableVersion !==
+              desktopPrefs.skippedUpdateVersion &&
+            !updateBannerDismissed) ||
+            updaterStatus.state === "downloading" ||
+            updaterStatus.state === "installing") && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="no-print mx-3 mt-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-md border px-3.5 py-2 text-[13px]"
+              style={{
+                borderColor: "var(--accent)",
+                backgroundColor: "var(--surface-selected)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <span className="flex min-w-0 items-center gap-2 font-medium">
+                <DownloadGlyph
+                  size={15}
+                  className="shrink-0 text-[var(--accent)]"
+                />
+                {updaterStatus.state === "downloading" ? (
+                  <span className="tabular-nums">
+                    Downloading v{updaterStatus.availableVersion} (
+                    {updaterStatus.progressPercent ?? 0}%
+                    {updaterStatus.totalBytes
+                      ? ` · ${formatBytes(updaterStatus.downloadedBytes)} / ${formatBytes(updaterStatus.totalBytes)}`
+                      : ""}
+                    )
+                  </span>
+                ) : updaterStatus.state === "installing" ? (
+                  <span>Installing update and restarting...</span>
+                ) : (
+                  <span>
+                    Update v{updaterStatus.availableVersion} is ready to install.
+                  </span>
+                )}
+              </span>
+
+              {updaterStatus.state === "available" && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleInstallUpdate()}
+                    className="ui-press min-h-[34px] cursor-pointer rounded-md px-3 text-[12.5px] font-semibold"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    Update &amp; Restart
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUpdateBannerDismissed(true)}
+                    className="ui-press min-h-[34px] cursor-pointer rounded-md border px-2.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                    style={{ borderColor: "var(--border-control)" }}
+                  >
+                    Later
+                  </button>
+                  {updaterStatus.availableVersion && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        saveDesktopPrefs({
+                          skippedUpdateVersion: updaterStatus.availableVersion,
+                        });
+                        setUpdateBannerDismissed(true);
+                      }}
+                      className="ui-press min-h-[34px] cursor-pointer rounded-md px-2 text-[12.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    >
+                      Skip
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
         {actionError && (
           <div
             role="alert"
@@ -3422,6 +3645,9 @@ export function NotesWorkspace() {
                 onToggleSound={focusTimer.toggleSound}
                 onChangeAmbientSound={focusTimer.updateAmbientSound}
                 onChangeAmbientVolume={focusTimer.updateAmbientVolume}
+                updaterStatus={updaterStatus}
+                onCheckForUpdates={handleCheckForUpdates}
+                onInstallUpdate={handleInstallUpdate}
               />
             </Suspense>
           ) : viewMode === "calendar" ? (

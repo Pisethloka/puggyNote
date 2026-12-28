@@ -30,11 +30,20 @@ import {
   saveGeminiKey,
   type GeminiSecretStatus,
 } from "@/lib/ai-assistant";
+import {
+  APP_RELEASES_URL,
+  formatBytes,
+  parseReleaseNotesLines,
+  type DesktopUpdaterStatus,
+} from "@/lib/app-updater";
+import { openExternalUrl } from "@/lib/external-links";
 import { spawnClickRipple } from "@/lib/motion";
 import {
   ArrowLeftGlyph,
   BackupGlyph,
   CheckGlyph,
+  DownloadGlyph,
+  ExternalLinkGlyph,
   ResetGlyph,
   SunGlyph,
   SyncGlyph,
@@ -66,6 +75,9 @@ interface SettingsViewProps {
   onToggleSound: () => void;
   onChangeAmbientSound: (mode: AmbientSoundId) => void;
   onChangeAmbientVolume: (vol: number) => void;
+  updaterStatus?: DesktopUpdaterStatus | null;
+  onCheckForUpdates?: () => Promise<void>;
+  onInstallUpdate?: () => Promise<void>;
 }
 
 const TABS: Array<{ id: SettingsTabId; label: string }> = [
@@ -235,6 +247,9 @@ export function SettingsView({
   onToggleSound,
   onChangeAmbientSound,
   onChangeAmbientVolume,
+  updaterStatus = null,
+  onCheckForUpdates,
+  onInstallUpdate,
 }: SettingsViewProps) {
   const [activeTab, setActiveTab] = useState<SettingsTabId>("quick");
   const [prefs, setPrefs] = useState<DesktopUserPreferences>(() => loadDesktopPrefs());
@@ -1725,6 +1740,240 @@ export function SettingsView({
                 <SyncGlyph size={13} />
                 <span>All notes stay stored locally on your computer.</span>
               </div>
+            </div>
+
+            <div
+              className="space-y-3 border-t pt-5"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[16px] font-bold text-[var(--text-primary)]">
+                  App Updates
+                </h3>
+                <span
+                  className="rounded-md border px-2.5 py-1 text-[12px] font-semibold tabular-nums text-[var(--text-secondary)]"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-canvas)",
+                  }}
+                >
+                  Installed: v{updaterStatus?.currentVersion ?? "2.1.0"}
+                </span>
+              </div>
+
+              <ToggleRow
+                label="Check for updates automatically"
+                description="Checks GitHub Releases once a day when puggyNote opens. Fails silently when offline."
+                checked={prefs.autoCheckUpdates !== false}
+                onToggle={() => {
+                  updatePrefs({
+                    autoCheckUpdates: prefs.autoCheckUpdates === false,
+                  });
+                }}
+              />
+
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                {updaterStatus?.supported !== false && onCheckForUpdates && (
+                  <button
+                    type="button"
+                    disabled={
+                      updaterStatus?.state === "checking" ||
+                      updaterStatus?.state === "downloading" ||
+                      updaterStatus?.state === "installing"
+                    }
+                    onClick={(e) => {
+                      spawnClickRipple(e);
+                      void onCheckForUpdates();
+                    }}
+                    className="ui-press ui-ripple-host flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border px-4 text-[13.5px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+                    style={{
+                      borderColor: "var(--border-control)",
+                      backgroundColor: "var(--bg-canvas)",
+                    }}
+                  >
+                    <DownloadGlyph size={15} />
+                    <span>
+                      {updaterStatus?.state === "checking"
+                        ? "Checking..."
+                        : "Check for Updates"}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    spawnClickRipple(e);
+                    void openExternalUrl(APP_RELEASES_URL);
+                  }}
+                  className="ui-press ui-ripple-host flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border px-4 text-[13.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-canvas)",
+                  }}
+                >
+                  <ExternalLinkGlyph size={14} />
+                  <span>Releases Page</span>
+                </button>
+              </div>
+
+              {updaterStatus && !updaterStatus.supported && (
+                <p
+                  className="rounded-lg border px-3.5 py-2.5 text-[12.5px] text-[var(--text-secondary)]"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-canvas)",
+                  }}
+                >
+                  One-click updates run inside the Windows desktop app. You can download new versions from the Releases Page.
+                </p>
+              )}
+
+              {updaterStatus?.supported && updaterStatus.state === "up-to-date" && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex items-center gap-2 rounded-lg border px-3.5 py-2.5 text-[13px] font-medium text-[var(--text-primary)]"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-canvas)",
+                  }}
+                >
+                  <CheckGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                  <span>
+                    puggyNote is up to date (v{updaterStatus.currentVersion}).
+                  </span>
+                </div>
+              )}
+
+              {updaterStatus?.supported && updaterStatus.state === "available" && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="space-y-2.5 rounded-lg border p-4"
+                  style={{
+                    borderColor: "var(--accent)",
+                    backgroundColor: "var(--surface-selected)",
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[14px] font-bold text-[var(--text-primary)]">
+                      Version v{updaterStatus.availableVersion} is ready
+                    </p>
+                    {onInstallUpdate && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          spawnClickRipple(e);
+                          void onInstallUpdate();
+                        }}
+                        className="ui-press ui-ripple-host flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg px-4 text-[13.5px] font-semibold"
+                        style={{
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-fg)",
+                        }}
+                      >
+                        <DownloadGlyph size={15} />
+                        <span>Update &amp; Restart</span>
+                      </button>
+                    )}
+                  </div>
+                  {parseReleaseNotesLines(updaterStatus.notes).length > 0 && (
+                    <ul className="list-disc space-y-1 pl-5 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
+                      {parseReleaseNotesLines(updaterStatus.notes).map((line, i) => (
+                        <li key={i}>{line}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              {updaterStatus?.supported &&
+                (updaterStatus.state === "downloading" ||
+                  updaterStatus.state === "installing") && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="space-y-2 rounded-lg border p-4"
+                    style={{
+                      borderColor: "var(--accent)",
+                      backgroundColor: "var(--bg-canvas)",
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
+                      <span>
+                        {updaterStatus.state === "installing"
+                          ? "Installing update and restarting..."
+                          : `Downloading v${updaterStatus.availableVersion}...`}
+                      </span>
+                      <span className="tabular-nums text-[var(--text-secondary)]">
+                        {updaterStatus.progressPercent ?? 0}%
+                      </span>
+                    </div>
+                    <div
+                      role="progressbar"
+                      aria-label="Update download progress"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={updaterStatus.progressPercent ?? 0}
+                      className="h-2 w-full overflow-hidden rounded-full"
+                      style={{ backgroundColor: "var(--bg-chrome)" }}
+                    >
+                      <div
+                        className="h-full rounded-full transition-[width] duration-200"
+                        style={{
+                          width: `${updaterStatus.progressPercent ?? 0}%`,
+                          backgroundColor: "var(--accent)",
+                        }}
+                      />
+                    </div>
+                    <p className="text-[12px] tabular-nums text-[var(--text-secondary)]">
+                      {updaterStatus.totalBytes
+                        ? `${formatBytes(updaterStatus.downloadedBytes)} / ${formatBytes(updaterStatus.totalBytes)}`
+                        : `${formatBytes(updaterStatus.downloadedBytes)} downloaded`}
+                    </p>
+                  </div>
+                )}
+
+              {updaterStatus?.supported && updaterStatus.state === "error" && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border px-3.5 py-3 text-[12.5px]"
+                  style={{
+                    borderColor: "var(--danger)",
+                    backgroundColor: "var(--danger-hover-bg)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  <span>{updaterStatus.error || "Could not check for updates."}</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onCheckForUpdates && (
+                      <button
+                        type="button"
+                        onClick={() => void onCheckForUpdates()}
+                        className="ui-press min-h-[36px] cursor-pointer rounded-md border px-3 text-[12px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                        style={{
+                          borderColor: "var(--border-control)",
+                          backgroundColor: "var(--bg-canvas)",
+                        }}
+                      >
+                        Retry
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void openExternalUrl(APP_RELEASES_URL)}
+                      className="ui-press min-h-[36px] cursor-pointer rounded-md border px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                      style={{
+                        borderColor: "var(--border-control)",
+                        backgroundColor: "var(--bg-canvas)",
+                      }}
+                    >
+                      Download Manually
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}

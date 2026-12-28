@@ -31,6 +31,7 @@ pub struct AppState {
     pub on_open_url: Option<Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>>,
     pub on_window_action:
         Option<Arc<dyn Fn(&str) -> Result<WindowControlState, String> + Send + Sync>>,
+    pub updater: Option<Arc<crate::updater::DesktopUpdaterController>>,
 }
 
 #[derive(Deserialize)]
@@ -223,7 +224,7 @@ fn validate_items(raw: Option<Vec<SelectionEntry>>) -> Result<Vec<SelectionEntry
 
 #[cfg(test)]
 pub fn build_router(db: DbState) -> Router {
-    build_router_with_callbacks(db, None, None, None, None, None)
+    build_router_with_callbacks(db, None, None, None, None, None, None)
 }
 
 pub fn build_router_with_callbacks(
@@ -234,6 +235,7 @@ pub fn build_router_with_callbacks(
     on_open_url: Option<Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>>,
     on_window_action:
         Option<Arc<dyn Fn(&str) -> Result<WindowControlState, String> + Send + Sync>>,
+    updater: Option<Arc<crate::updater::DesktopUpdaterController>>,
 ) -> Router {
     let state = AppState {
         db,
@@ -242,6 +244,7 @@ pub fn build_router_with_callbacks(
         pick_save_path,
         on_open_url,
         on_window_action,
+        updater,
     };
     Router::new()
         .route("/api/workspace", get(get_workspace))
@@ -312,6 +315,9 @@ pub fn build_router_with_callbacks(
         .route("/api/internal/open-url", post(open_external_url))
         .route("/api/internal/window/state", get(get_window_state_route))
         .route("/api/internal/window/action", post(window_action_route))
+        .route("/api/updater/status", get(updater_status_route))
+        .route("/api/updater/check", post(updater_check_route))
+        .route("/api/updater/install", post(updater_install_route))
         .route("/api/ai/models", post(ai_list_models))
         .route("/api/ai/chat", post(ai_chat))
         .route(
@@ -336,6 +342,39 @@ async fn mark_window_ready(State(state): State<AppState>) -> Response {
         cb();
     }
     (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+}
+
+async fn updater_status_route(State(state): State<AppState>) -> Response {
+    let snap = state
+        .updater
+        .as_ref()
+        .map(|u| u.snapshot())
+        .unwrap_or_else(crate::updater::unsupported_snapshot);
+    (StatusCode::OK, Json(snap)).into_response()
+}
+
+async fn updater_check_route(State(state): State<AppState>) -> Response {
+    let snap = match state.updater.as_ref() {
+        Some(u) => u.check_for_updates().await,
+        None => crate::updater::unsupported_snapshot(),
+    };
+    (StatusCode::OK, Json(snap)).into_response()
+}
+
+async fn updater_install_route(State(state): State<AppState>) -> Response {
+    match state.updater.as_ref() {
+        Some(u) => match u.start_install().await {
+            Ok(snap) => (StatusCode::OK, Json(snap)).into_response(),
+            Err(msg) => (StatusCode::CONFLICT, Json(json!({ "error": msg }))).into_response(),
+        },
+        None => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": "Auto-update is only available in the installed desktop app."
+            })),
+        )
+            .into_response(),
+    }
 }
 
 fn is_allowed_external_url(raw: &str) -> Option<String> {
@@ -2579,6 +2618,7 @@ mod tests {
             })),
             None,
             None,
+            None,
         );
 
         let save_res = picker_app
@@ -2605,6 +2645,7 @@ mod tests {
             None,
             None,
             Some(Arc::new(|_suggested: &str| None)),
+            None,
             None,
             None,
         );
@@ -2997,7 +3038,7 @@ mod tests {
                 cap_clone.lock().unwrap().push(url.to_string());
                 Ok(())
             });
-        let app = build_router_with_callbacks(db, None, None, None, Some(open_cb), None);
+        let app = build_router_with_callbacks(db, None, None, None, Some(open_cb), None, None);
 
         let ok_res = app
             .clone()
@@ -3058,7 +3099,7 @@ mod tests {
                     always_on_top: pinned_clone.load(std::sync::atomic::Ordering::SeqCst),
                 })
             });
-        let app = build_router_with_callbacks(db, None, None, None, None, Some(action_cb));
+        let app = build_router_with_callbacks(db, None, None, None, None, Some(action_cb), None);
 
         let state_res = app
             .clone()
@@ -3327,6 +3368,45 @@ mod tests {
             json!("gemini-3.5-flash-lite")
         );
         assert!(get_json["desktopPrefs"].get("aiGeminiKey").is_none());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn updater_routes_return_unsupported_when_controller_missing() {
+        let (app, dir) = test_router();
+
+        let status_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/updater/status")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(status_res.status(), StatusCode::OK);
+        let status_json: serde_json::Value = serde_json::from_slice(
+            &to_bytes(status_res.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(status_json["supported"], json!(false));
+        assert_eq!(status_json["currentVersion"], json!(env!("CARGO_PKG_VERSION")));
+        assert_eq!(status_json["state"], json!("idle"));
+
+        let install_res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/updater/install")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(install_res.status(), StatusCode::BAD_REQUEST);
 
         let _ = std::fs::remove_dir_all(dir);
     }

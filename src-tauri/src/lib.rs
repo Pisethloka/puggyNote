@@ -2,6 +2,7 @@ mod db;
 mod lock;
 mod secrets;
 mod server;
+mod updater;
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -541,8 +542,10 @@ pub fn run() {
 
     let _ = fs::write(&port_file, port.to_string());
     let cleanup_port_file = port_file.clone();
+    let updater_port_file = port_file.clone();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let initial_bounds = load_window_state(&window_state_file);
             let initial_maximized = initial_bounds.maximized;
@@ -731,6 +734,12 @@ pub fn run() {
                 }
             });
 
+            let updater_ctrl = Arc::new(updater::DesktopUpdaterController::new(
+                app.handle().clone(),
+                updater_port_file.clone(),
+                db_state.clone(),
+            ));
+
             let app_router = server::build_router_with_callbacks(
                 db_state.clone(),
                 Some(focus_cb),
@@ -738,6 +747,7 @@ pub fn run() {
                 Some(save_picker_cb),
                 Some(open_url_cb),
                 Some(window_action_cb),
+                Some(updater_ctrl),
             );
             let auto_backup_db = db_state.clone();
             tauri::async_runtime::spawn(async move {

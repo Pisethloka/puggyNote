@@ -1,6 +1,6 @@
 [package]
 name = "puggy-note"
-version = "2.0.0"
+version = "2.1.0"
 description = "puggyNote desktop study notes and folder workspace"
 authors = ["puggyNote"]
 edition = "2021"
@@ -28,6 +28,7 @@ uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+tauri-plugin-updater = "2"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
