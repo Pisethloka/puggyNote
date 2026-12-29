@@ -1,12 +1,12 @@
 {
-  "version": "2.1.4",
-  "pubDate": "2026-12-28T16:12:29Z",
-  "sha256": "7b60cebda2748bb31965b8887bd8e355801daca5642183e009e36323a743de03",
+  "version": "2.1.5",
+  "pubDate": "2026-12-29T01:38:38Z",
+  "sha256": "12e5dc159dc358c0a6e228c9b95bbb48e3507770cf808b1d8543ab26062995f9",
   "notes": [
-    "Updates now download directly inside puggyNote with a live progress bar, SHA-256 verification, and Android installer sheet (no browser or GitHub redirect needed).",
-    "Optimized Android release with opt-level 2, tuned SQLite WAL (NORMAL sync, 4 MB cache, 16 MB mmap, busy timeout) plus composite folder/updated index.",
-    "Removed per-event stylus allocations, enabled WebView hardware layer and static asset caching, memoized Sidebar, and added async image decoding and paint containment in FileGrid."
+    "Redesigned all 5 unlockable companion scenes (Sakura Park, Cozy Study Desk, Starry Night Camp, Snowy Pine Cabin, and Ocean Boardwalk) directly in ArtCraft VectorCraft and PhotoCraft.",
+    "Exported lush 768x288 lossless WebP art with clear bottom running paths, warm-vs-cool lighting, and dedicated PhotoCraft pixel-detail layers.",
+    "Updated CompanionArt scene dimensions to match the new ArtCraft exports across phone, tablet, and wardrobe previews."
   ],
-  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.4/puggyNote_2.1.4_arm64.apk",
-  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.4"
+  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.5/puggyNote_2.1.5_arm64.apk",
+  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.5"
 }

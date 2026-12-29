@@ -1078,8 +1078,8 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
         <img
           src={sceneSrc}
           alt=""
-          width={isMeadow ? 512 : 640}
-          height={isMeadow ? 286 : 240}
+          width={isMeadow ? 512 : 768}
+          height={isMeadow ? 286 : 288}
           className={`h-full w-full object-cover object-bottom ${
             isMeadow
               ? "pug-meadow-breeze"
