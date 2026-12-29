@@ -723,6 +723,15 @@ const SCENE_IMAGE_MAP: Partial<Record<CompanionBackgroundId, string>> = {
   boardwalk: "/scenes/boardwalk.webp",
 };
 
+const SCENE_FALLBACK_BG: Record<CompanionBackgroundId, string> = {
+  meadow: "#2f5d48",
+  sakura: "#3b5c49",
+  desk: "#593827",
+  "night-camp": "#1a2838",
+  "snow-cabin": "#7ba4c4",
+  boardwalk: "#7a5435",
+};
+
 export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
   background = "meadow",
   meadowMood,
@@ -763,14 +772,22 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
     <div
       aria-hidden="true"
       className={`pug-meadow-sky-${meadowMood} pug-meadow-weather-${meadowWeather} pointer-events-none absolute inset-0 z-0 overflow-hidden select-none`}
-      style={{ animationPlayState: animState }}
+      style={{
+        animationPlayState: animState,
+        backgroundColor: SCENE_FALLBACK_BG[background] ?? "#2f5d48",
+        contain: "layout paint style",
+      }}
     >
       {/* Lush 16-bit panoramic scene image + scene-locked ArtCraft FX layers */}
       <div
-        className="relative h-full w-full"
+        className="absolute"
         style={{
+          top: -2,
+          right: -14,
+          bottom: -2,
+          left: -14,
           transform: `translate3d(${
-            reducedMotion || compact
+            reducedMotion || compact || phase === "init"
               ? 0
               : phase === "run-right" || phase === "rest-right"
                 ? -6

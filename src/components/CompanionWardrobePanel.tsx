@@ -292,7 +292,7 @@ export function CompanionWardrobePanel({
             reducedMotion={false}
             suspended={false}
             isRunning={false}
-            phase="rest-right"
+            phase="init"
             bloomCount={3}
           />
           <div className="pointer-events-none absolute inset-x-0 bottom-1 z-10 flex justify-center">
@@ -537,7 +537,7 @@ export function CompanionWardrobePanel({
                       reducedMotion={true}
                       suspended={true}
                       isRunning={false}
-                      phase="rest-right"
+                      phase="init"
                       bloomCount={2}
                       compact={true}
                     />
