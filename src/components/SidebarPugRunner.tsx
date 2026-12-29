@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ThemeId } from "@/types/notes";
 import type { AmbientSoundId } from "@/lib/useFocusTimer";
 import {
@@ -16,6 +16,7 @@ import {
 import {
   CompanionSceneBackdrop,
   CompanionSprite,
+  getPetSpeechAnchor,
   type CompanionBehavior,
   type MeadowMood,
   type MeadowWeather,
@@ -125,87 +126,130 @@ const STRIDE_WRAPPERS: Record<StrideIndex, string> = {
 
 function PixelSpeechBubble({
   message,
-  side,
-  pugWidthPx = 44,
-  pugHeightPx = 34,
-  trackHeight = 92,
+  headWorldX,
+  headTopFromBottomPx,
+  trackWidth,
+  trackHeight,
+  isRunning,
+  clipToTrack,
   large = false,
 }: {
   message: string;
-  side: "left" | "right";
-  pugWidthPx?: number;
-  pugHeightPx?: number;
-  trackHeight?: number;
+  headWorldX: number;
+  headTopFromBottomPx: number;
+  trackWidth: number;
+  trackHeight: number;
+  isRunning: boolean;
+  clipToTrack: boolean;
   large?: boolean;
 }) {
-  const bottomPx = Math.min(
-    Math.max(pugHeightPx + 8, 40),
-    Math.max(40, trackHeight - (large ? 40 : 32))
+  const bubbleRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<{ w: number; h: number }>({
+    w: large ? 132 : 112,
+    h: large ? 32 : 28,
+  });
+
+  useLayoutEffect(() => {
+    const el = bubbleRef.current;
+    if (!el) return;
+    // Measure layout dimensions so .pug-bubble-pop's initial scale(0.86) never shrinks clamping bounds.
+    const nextW = el.offsetWidth;
+    const nextH = el.offsetHeight;
+    if (nextW > 0 && nextH > 0) {
+      setSize((prev) =>
+        Math.abs(prev.w - nextW) <= 1 && Math.abs(prev.h - nextH) <= 1
+          ? prev
+          : { w: nextW, h: nextH }
+      );
+    }
+  }, [message, large]);
+
+  const edgePad = 6;
+  const maxLeft = Math.max(edgePad, trackWidth - size.w - edgePad);
+  const bubbleLeftPx = Math.max(
+    edgePad,
+    Math.min(maxLeft, Math.round(headWorldX - size.w / 2))
   );
-  const tailOffsetPx = Math.max(12, Math.round(pugWidthPx * 0.42));
+  const tailLeftPx = Math.max(
+    10,
+    Math.min(Math.max(10, size.w - 20), Math.round(headWorldX - bubbleLeftPx - 5))
+  );
+  const targetBottom = headTopFromBottomPx + (large ? 8 : 6);
+  const maxBottom = clipToTrack
+    ? Math.max(24, trackHeight - size.h - 6)
+    : Math.max(24, trackHeight - 8);
+  const bottomPx = Math.min(Math.max(24, targetBottom), maxBottom);
+
   return (
     <div
-      key={`${side}:${message}`}
-      className={`pug-pixel-bubble pug-bubble-pop pointer-events-none absolute z-20 flex max-w-[260px] items-center gap-1.5 transition-[bottom] duration-250 ease-out ${
-        large ? "px-3 py-1.5" : "px-2.5 py-1.5"
-      }`}
+      aria-hidden="true"
+      className="pointer-events-none absolute bottom-0 left-0 z-20 will-change-transform"
       style={{
-        bottom: `${bottomPx}px`,
-        ...(side === "left"
-          ? { left: `${TRACK_PADDING_X + 2}px`, transformOrigin: `${tailOffsetPx}px bottom` }
-          : { right: `${TRACK_PADDING_X + 2}px`, transformOrigin: `calc(100% - ${tailOffsetPx}px) bottom` }),
+        transform: `translate3d(${bubbleLeftPx}px, ${-bottomPx}px, 0)`,
+        transition: isRunning
+          ? `transform ${RUN_DURATION_MS}ms cubic-bezier(0.32, 0.04, 0.24, 1)`
+          : "transform 240ms ease-out",
       }}
-      role="status"
-      aria-live="polite"
     >
-      <svg
-        width={large ? "11" : "10"}
-        height={large ? "10" : "9"}
-        viewBox="0 0 7 6"
-        shapeRendering="crispEdges"
-        aria-hidden="true"
-        className="shrink-0"
-      >
-        <rect x="1" y="0" width="2" height="1" fill={OUTLINE} />
-        <rect x="4" y="0" width="2" height="1" fill={OUTLINE} />
-        <rect x="0" y="1" width="1" height="2" fill={OUTLINE} />
-        <rect x="3" y="1" width="1" height="1" fill={OUTLINE} />
-        <rect x="6" y="1" width="1" height="2" fill={OUTLINE} />
-        <rect x="1" y="3" width="1" height="1" fill={OUTLINE} />
-        <rect x="5" y="3" width="1" height="1" fill={OUTLINE} />
-        <rect x="2" y="4" width="1" height="1" fill={OUTLINE} />
-        <rect x="4" y="4" width="1" height="1" fill={OUTLINE} />
-        <rect x="3" y="5" width="1" height="1" fill={OUTLINE} />
-        <rect x="1" y="1" width="2" height="2" fill={TONGUE} />
-        <rect x="4" y="1" width="2" height="2" fill={TONGUE} />
-        <rect x="2" y="2" width="3" height="2" fill={TONGUE} />
-        <rect x="3" y="4" width="1" height="1" fill={TONGUE} />
-      </svg>
-      <span
-        className={`font-mono font-semibold leading-tight tracking-[-0.01em] whitespace-nowrap ${
-          large ? "text-[12px]" : "text-[11px]"
+      <div
+        ref={bubbleRef}
+        key={message}
+        className={`pug-pixel-bubble pug-bubble-pop relative flex max-w-[260px] items-center gap-1.5 ${
+          large ? "px-3 py-1.5" : "px-2.5 py-1.5"
         }`}
+        style={{
+          transformOrigin: `${tailLeftPx + 5}px bottom`,
+        }}
       >
-        {message}
-      </span>
-      <svg
-        width="10"
-        height="6"
-        viewBox="0 0 10 6"
-        shapeRendering="crispEdges"
-        aria-hidden="true"
-        className="absolute -bottom-[6px] block"
-        style={side === "left" ? { left: `${tailOffsetPx}px` } : { right: `${tailOffsetPx}px` }}
-      >
-        {/* Stepped 2px pixel bubble pointer bridging bottom edge */}
-        <rect x="2" y="0" width="6" height="2" fill="#f7f1e5" />
-        <rect x="0" y="0" width="2" height="2" fill={OUTLINE} />
-        <rect x="8" y="0" width="2" height="2" fill={OUTLINE} />
-        <rect x="2" y="2" width="2" height="2" fill={OUTLINE} />
-        <rect x="4" y="2" width="2" height="2" fill="#f7f1e5" />
-        <rect x="6" y="2" width="2" height="2" fill={OUTLINE} />
-        <rect x="4" y="4" width="2" height="2" fill={OUTLINE} />
-      </svg>
+        <svg
+          width={large ? "11" : "10"}
+          height={large ? "10" : "9"}
+          viewBox="0 0 7 6"
+          shapeRendering="crispEdges"
+          aria-hidden="true"
+          className="shrink-0"
+        >
+          <rect x="1" y="0" width="2" height="1" fill={OUTLINE} />
+          <rect x="4" y="0" width="2" height="1" fill={OUTLINE} />
+          <rect x="0" y="1" width="1" height="2" fill={OUTLINE} />
+          <rect x="3" y="1" width="1" height="2" fill={OUTLINE} />
+          <rect x="6" y="1" width="1" height="2" fill={OUTLINE} />
+          <rect x="1" y="3" width="1" height="1" fill={OUTLINE} />
+          <rect x="5" y="3" width="1" height="1" fill={OUTLINE} />
+          <rect x="2" y="4" width="1" height="1" fill={OUTLINE} />
+          <rect x="4" y="4" width="1" height="1" fill={OUTLINE} />
+          <rect x="3" y="5" width="1" height="1" fill={OUTLINE} />
+          <rect x="1" y="1" width="2" height="2" fill={TONGUE} />
+          <rect x="4" y="1" width="2" height="2" fill={TONGUE} />
+          <rect x="2" y="2" width="3" height="2" fill={TONGUE} />
+          <rect x="3" y="4" width="1" height="1" fill={TONGUE} />
+        </svg>
+        <span
+          className={`font-mono font-semibold leading-tight tracking-[-0.01em] whitespace-nowrap ${
+            large ? "text-[12px]" : "text-[11px]"
+          }`}
+        >
+          {message}
+        </span>
+        <svg
+          width="10"
+          height="6"
+          viewBox="0 0 10 6"
+          shapeRendering="crispEdges"
+          aria-hidden="true"
+          className="absolute -bottom-[6px] block"
+          style={{ left: `${tailLeftPx}px` }}
+        >
+          {/* Stepped 2px pixel bubble pointer bridging bottom edge */}
+          <rect x="2" y="0" width="6" height="2" fill="#f7f1e5" />
+          <rect x="0" y="0" width="2" height="2" fill={OUTLINE} />
+          <rect x="8" y="0" width="2" height="2" fill={OUTLINE} />
+          <rect x="2" y="2" width="2" height="2" fill={OUTLINE} />
+          <rect x="4" y="2" width="2" height="2" fill="#f7f1e5" />
+          <rect x="6" y="2" width="2" height="2" fill={OUTLINE} />
+          <rect x="4" y="4" width="2" height="2" fill={OUTLINE} />
+        </svg>
+      </div>
     </div>
   );
 }
@@ -500,8 +544,7 @@ export function SidebarPugRunner({
   const frameTag = isRunning ? `run-${stride}` : `sit-${idleTick % 24}`;
   const dynamicWrapperTransform = isRunning ? STRIDE_WRAPPERS[stride] : undefined;
   const showSitSettle = !isRunning && phase !== "init" && !reducedMotion;
-  const showBubble = !isRunning && Boolean(bubbleMessage) && (bubbleAutoVisible || hovered);
-  const bubbleSide: "left" | "right" = !reducedMotion && phase === "rest-right" ? "right" : "left";
+  const showBubble = Boolean(bubbleMessage) && (bubbleAutoVisible || hovered);
   const meadowMood = themeToMood(theme);
   const meadowWeather: MeadowWeather =
     focusRunning && focusPhase === "focus" && ambientSound === "rain"
@@ -532,6 +575,28 @@ export function SidebarPugRunner({
           : reducedMotion || pugMood === "studying"
             ? "idle"
             : currentEpisode.behavior;
+
+  const speechAnchor = getPetSpeechAnchor({
+    animal: activeAnimal,
+    hat: activeHat,
+    pose: isRunning ? "run" : "sit",
+    mood: pugMood,
+    // Keep anchor stable during sprints so the 1650ms transform transition does not restart every 85ms.
+    stride: isRunning ? 0 : stride,
+    idleTick,
+    behavior: activeBehavior,
+    behaviorFrame,
+    reducedMotion,
+    hovered,
+  });
+  const spriteSide = Math.min(pugWidthPx, pugHeightPx);
+  const spriteOffsetX = (pugWidthPx - spriteSide) / 2;
+  const headXRatio = facingLeft
+    ? 1 - speechAnchor.headCenterXRatio
+    : speechAnchor.headCenterXRatio;
+  const snoutNudge = (facingLeft ? -0.04 : 0.04) * spriteSide;
+  const headWorldX = posX + spriteOffsetX + headXRatio * spriteSide + snoutNudge;
+  const headTopFromBottomPx = Math.round(speechAnchor.headTopFromBottomRatio * spriteSide);
 
   // Autonomous lifelike behavior episodes & gentle curiosity micro-wander during rest phases
   useEffect(() => {
@@ -599,13 +664,19 @@ export function SidebarPugRunner({
         bloomCount={bloomCount}
       />
 
+      <span className="sr-only" role="status" aria-live="polite">
+        {showBubble && bubbleMessage ? bubbleMessage : ""}
+      </span>
+
       {showBubble && bubbleMessage && (
         <PixelSpeechBubble
           message={bubbleMessage}
-          side={bubbleSide}
-          pugWidthPx={pugWidthPx}
-          pugHeightPx={pugHeightPx}
+          headWorldX={headWorldX}
+          headTopFromBottomPx={headTopFromBottomPx}
+          trackWidth={trackSize.w}
           trackHeight={trackSize.h}
+          isRunning={isRunning}
+          clipToTrack={variant === "banner"}
           large={pugScale >= 2.5}
         />
       )}
@@ -664,45 +735,53 @@ export function SidebarPugRunner({
           }}
         />
         <span
-          className={`relative block ${
-            !reducedMotion && pugMood === "cheering"
-              ? petted
-                ? "pug-pet-hop"
-                : "pug-cheer-hop"
-              : ""
-          }`}
+          className="relative block"
           style={{
             transform: facingLeft ? "scaleX(-1)" : "scaleX(1)",
           }}
         >
           <span
-            key={showSitSettle ? phase : "motion"}
-            className={showSitSettle ? "pug-sit-settle block" : "block"}
-            style={{
-              transformOrigin: "center bottom",
-              transform: dynamicWrapperTransform,
-            }}
+            className={`relative block ${
+              !reducedMotion && pugMood === "cheering"
+                ? petted
+                  ? "pug-pet-hop"
+                  : "pug-cheer-hop"
+                : ""
+            }`}
           >
-            <CompanionSprite
-              animal={activeAnimal}
-              hat={activeHat}
-              pose={isRunning ? "run" : "sit"}
-              idleTick={idleTick}
-              stride={stride}
-              hovered={hovered}
-              reducedMotion={reducedMotion}
-              mood={pugMood}
-              behavior={activeBehavior}
-              behaviorFrame={behaviorFrame}
-              width={pugWidthPx}
-              height={pugHeightPx}
-            />
+            <span
+              key={showSitSettle ? phase : "motion"}
+              className={showSitSettle ? "pug-sit-settle block" : "block"}
+              style={{
+                transformOrigin: "center bottom",
+                transform: dynamicWrapperTransform,
+              }}
+            >
+              <CompanionSprite
+                animal={activeAnimal}
+                hat={activeHat}
+                pose={isRunning ? "run" : "sit"}
+                idleTick={idleTick}
+                stride={stride}
+                hovered={hovered}
+                reducedMotion={reducedMotion}
+                mood={pugMood}
+                behavior={activeBehavior}
+                behaviorFrame={behaviorFrame}
+                width={pugWidthPx}
+                height={pugHeightPx}
+              />
+            </span>
           </span>
         </span>
         {pugMood === "napping" && !reducedMotion && (
           <span
             aria-hidden="true"
-            className="pug-zzz-float pointer-events-none absolute -top-3.5 -right-1 font-mono text-[9.5px] font-bold text-[#f7f1e5] drop-shadow-[0_1px_0_rgba(36,20,22,0.9)] select-none"
+            className="pug-zzz-float pointer-events-none absolute -translate-x-1/2 font-mono text-[9.5px] font-bold text-[#f7f1e5] drop-shadow-[0_1px_0_rgba(36,20,22,0.9)] select-none"
+            style={{
+              left: `${Math.round(headWorldX - posX)}px`,
+              bottom: `${headTopFromBottomPx + 4}px`,
+            }}
           >
             zZz
           </span>
@@ -710,7 +789,8 @@ export function SidebarPugRunner({
         {pugMood === "cheering" && !reducedMotion && (
           <span
             aria-hidden="true"
-            className="pug-heart-rise pointer-events-none absolute -top-3 left-1/2 -translate-x-1/2 select-none"
+            className="pug-heart-rise pointer-events-none absolute left-1/2 select-none"
+            style={{ bottom: `${headTopFromBottomPx + 6}px` }}
           >
             <svg
               width={Math.round(10 * heartScale)}

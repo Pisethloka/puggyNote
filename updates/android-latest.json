@@ -1,12 +1,13 @@
 {
-  "version": "2.1.11",
-  "pubDate": "2026-12-29T10:31:41Z",
-  "sha256": "e680fb2d33bb1a525604e937a7961093f26597df7aa01c8da62ddb5d2a0e4658",
+  "version": "2.1.12",
+  "pubDate": "2026-12-29T11:17:31Z",
+  "sha256": "0c6ca50eecd0371f7d32806e2f77d43507f2d87a5f8ce22324a49f45f6ffda27",
   "notes": [
-    "Overscanned all animated companion scene backdrops (Meadow, Sakura Park, Study Desk, Night Camp, Snow Cabin, Boardwalk) so they never drift out of frame or show dark edges.",
-    "Removed vertical lift from the meadow breeze animation to prevent dark bottom hairlines.",
-    "Centered static preview cards in Settings Level and Wardrobe while keeping scene-locked effects aligned."
+    "Replaced all 5 companion pets (Pug, Calico Cat, Corgi, Bunny, Red Panda) and all 6 hats with crisp high-resolution 192x192 pixel art strips.",
+    "Removed every floating particle, sparkle, dust puff, and shadow artifact baked into animal sprites.",
+    "Moved the coin-shortage notice directly under the locked pet, hat, or background card you tap.",
+    "Anchored companion speech bubbles closely above the active animal's head and ears so messages glide dynamically with movement and poses."
   ],
-  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.11/puggyNote_2.1.11_arm64.apk",
-  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.11"
+  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.12/puggyNote_2.1.12_arm64.apk",
+  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.12"
 }

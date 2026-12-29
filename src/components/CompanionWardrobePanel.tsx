@@ -59,6 +59,8 @@ export function CompanionWardrobePanel({
   const [previewWeather, setPreviewWeather] = useState<MeadowWeather>("clear");
   const [nameDraft, setNameDraft] = useState(profile.displayName);
   const [shopError, setShopError] = useState<{
+    category: ShopCategory;
+    itemId: string;
     missing: number;
     target: "buddy" | "hat" | "scene";
   } | null>(null);
@@ -66,6 +68,7 @@ export function CompanionWardrobePanel({
 
   useEffect(() => {
     const id = window.setInterval(() => {
+      if (document.hidden) return;
       setPreviewTick((t) => (t + 1) % 24);
     }, 460);
     return () => window.clearInterval(id);
@@ -98,7 +101,7 @@ export function CompanionWardrobePanel({
       return;
     }
     if (pawCoins < cost) {
-      setShopError({ missing: cost - pawCoins, target: "buddy" });
+      setShopError({ category: "animals", itemId: id, missing: cost - pawCoins, target: "buddy" });
       return;
     }
     const next = saveCompanionProfile({
@@ -118,7 +121,7 @@ export function CompanionWardrobePanel({
       return;
     }
     if (pawCoins < cost) {
-      setShopError({ missing: cost - pawCoins, target: "hat" });
+      setShopError({ category: "hats", itemId: id, missing: cost - pawCoins, target: "hat" });
       return;
     }
     const next = saveCompanionProfile({
@@ -138,7 +141,7 @@ export function CompanionWardrobePanel({
       return;
     }
     if (pawCoins < cost) {
-      setShopError({ missing: cost - pawCoins, target: "scene" });
+      setShopError({ category: "backgrounds", itemId: id, missing: cost - pawCoins, target: "scene" });
       return;
     }
     const next = saveCompanionProfile({
@@ -382,189 +385,251 @@ export function CompanionWardrobePanel({
           </div>
         </div>
 
-        {shopError && (
-          <p
-            role="alert"
-            className="flex flex-wrap items-center gap-1 rounded-xl border px-3.5 py-2.5 text-[13px] font-medium"
-            style={{
-              borderColor: "var(--danger)",
-              backgroundColor: "var(--bg-elevated)",
-              color: "var(--danger)",
-            }}
-          >
-            <span>Need</span>
-            <CoinAmount amount={shopError.missing} size={15} className="font-bold" />
-            <span>more to unlock this {shopError.target}.</span>
-          </p>
-        )}
-
         {category === "animals" && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {COMPANION_ANIMALS.map((item) => {
               const unlocked = profile.unlockedAnimals.includes(item.id);
               const equipped = profile.equippedAnimal === item.id;
+              const isCardError =
+                shopError?.category === "animals" && shopError.itemId === item.id;
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={(e) => {
-                    spawnClickRipple(e);
-                    handleSelectAnimal(item.id, item.cost);
-                  }}
-                  className="ui-press flex cursor-pointer items-center gap-3.5 rounded-2xl border p-3.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
-                  style={{
-                    borderColor: equipped ? "var(--accent)" : "var(--border-subtle)",
-                    backgroundColor: equipped ? "var(--surface-selected)" : "var(--bg-elevated)",
-                  }}
-                >
-                  <div
-                    className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border"
+                <div key={item.id} className="flex flex-col gap-1.5">
+                  <button
+                    type="button"
+                    aria-describedby={
+                      isCardError ? `shop-error-animals-${item.id}` : undefined
+                    }
+                    onClick={(e) => {
+                      spawnClickRipple(e);
+                      handleSelectAnimal(item.id, item.cost);
+                    }}
+                    className="ui-press flex w-full cursor-pointer items-center gap-3.5 rounded-2xl border p-3.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
                     style={{
-                      backgroundColor: "#f3eee4",
-                      borderColor: "var(--border-subtle)",
+                      borderColor: isCardError
+                        ? "var(--danger)"
+                        : equipped
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                      backgroundColor: equipped ? "var(--surface-selected)" : "var(--bg-elevated)",
                     }}
                   >
-                    <CompanionSprite
-                      animal={item.id}
-                      hat={equipped ? profile.equippedHat : "none"}
-                      pose="sit"
-                      idleTick={0}
-                      width={52}
-                      height={54}
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[14.5px] font-bold text-[var(--text-primary)]">{item.name}</p>
-                    <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
-                      {item.description}
-                    </p>
-                    <p
-                      className="mt-1.5 text-[12px] font-bold tabular-nums"
-                      style={{ color: equipped || !unlocked ? "var(--accent)" : "var(--text-secondary)" }}
+                    <div
+                      className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border"
+                      style={{
+                        backgroundColor: "#f3eee4",
+                        borderColor: "var(--border-subtle)",
+                      }}
                     >
-                      {equipped ? (
-                        "Equipped"
-                      ) : unlocked ? (
-                        "Tap to equip"
-                      ) : (
-                        <CoinAmount amount={item.cost} size={15} />
-                      )}
+                      <CompanionSprite
+                        animal={item.id}
+                        hat={equipped ? profile.equippedHat : "none"}
+                        pose="sit"
+                        idleTick={0}
+                        width={52}
+                        height={54}
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[14.5px] font-bold text-[var(--text-primary)]">{item.name}</p>
+                      <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
+                        {item.description}
+                      </p>
+                      <p
+                        className="mt-1.5 text-[12px] font-bold tabular-nums"
+                        style={{ color: equipped || !unlocked ? "var(--accent)" : "var(--text-secondary)" }}
+                      >
+                        {equipped ? (
+                          "Equipped"
+                        ) : unlocked ? (
+                          "Tap to equip"
+                        ) : (
+                          <CoinAmount amount={item.cost} size={15} />
+                        )}
+                      </p>
+                    </div>
+                  </button>
+                  {isCardError && shopError && (
+                    <p
+                      id={`shop-error-${shopError.category}-${shopError.itemId}`}
+                      role="alert"
+                      className="flex flex-wrap items-center gap-1 rounded-xl border px-3 py-2 text-[12.5px] font-medium"
+                      style={{
+                        borderColor: "var(--danger)",
+                        backgroundColor: "var(--bg-elevated)",
+                        color: "var(--danger)",
+                      }}
+                    >
+                      <span>Need</span>
+                      <CoinAmount amount={shopError.missing} size={14} className="font-bold" />
+                      <span>more to unlock this {shopError.target}.</span>
                     </p>
-                  </div>
-                </button>
+                  )}
+                </div>
               );
             })}
           </div>
         )}
 
         {category === "hats" && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {COMPANION_HATS.map((item) => {
               const unlocked = profile.unlockedHats.includes(item.id);
               const equipped = profile.equippedHat === item.id;
+              const isCardError =
+                shopError?.category === "hats" && shopError.itemId === item.id;
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={(e) => {
-                    spawnClickRipple(e);
-                    handleSelectHat(item.id, item.cost);
-                  }}
-                  className="ui-press flex cursor-pointer items-center gap-3.5 rounded-2xl border p-3.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
-                  style={{
-                    borderColor: equipped ? "var(--accent)" : "var(--border-subtle)",
-                    backgroundColor: equipped ? "var(--surface-selected)" : "var(--bg-elevated)",
-                  }}
-                >
-                  <div
-                    className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border"
+                <div key={item.id} className="flex flex-col gap-1.5">
+                  <button
+                    type="button"
+                    aria-describedby={
+                      isCardError ? `shop-error-hats-${item.id}` : undefined
+                    }
+                    onClick={(e) => {
+                      spawnClickRipple(e);
+                      handleSelectHat(item.id, item.cost);
+                    }}
+                    className="ui-press flex w-full cursor-pointer items-center gap-3.5 rounded-2xl border p-3.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
                     style={{
-                      backgroundColor: "#f3eee4",
-                      borderColor: "var(--border-subtle)",
+                      borderColor: isCardError
+                        ? "var(--danger)"
+                        : equipped
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                      backgroundColor: equipped ? "var(--surface-selected)" : "var(--bg-elevated)",
                     }}
                   >
-                    <PixelHatPreview hat={item.id} size={46} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[14.5px] font-bold text-[var(--text-primary)]">{item.name}</p>
-                    <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
-                      {item.description}
-                    </p>
-                    <p
-                      className="mt-1.5 text-[12px] font-bold tabular-nums"
-                      style={{ color: equipped || !unlocked ? "var(--accent)" : "var(--text-secondary)" }}
+                    <div
+                      className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border"
+                      style={{
+                        backgroundColor: "#f3eee4",
+                        borderColor: "var(--border-subtle)",
+                      }}
                     >
-                      {equipped ? (
-                        "Equipped"
-                      ) : unlocked ? (
-                        "Tap to equip"
-                      ) : (
-                        <CoinAmount amount={item.cost} size={15} />
-                      )}
+                      <PixelHatPreview hat={item.id} size={46} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[14.5px] font-bold text-[var(--text-primary)]">{item.name}</p>
+                      <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
+                        {item.description}
+                      </p>
+                      <p
+                        className="mt-1.5 text-[12px] font-bold tabular-nums"
+                        style={{ color: equipped || !unlocked ? "var(--accent)" : "var(--text-secondary)" }}
+                      >
+                        {equipped ? (
+                          "Equipped"
+                        ) : unlocked ? (
+                          "Tap to equip"
+                        ) : (
+                          <CoinAmount amount={item.cost} size={15} />
+                        )}
+                      </p>
+                    </div>
+                  </button>
+                  {isCardError && shopError && (
+                    <p
+                      id={`shop-error-${shopError.category}-${shopError.itemId}`}
+                      role="alert"
+                      className="flex flex-wrap items-center gap-1 rounded-xl border px-3 py-2 text-[12.5px] font-medium"
+                      style={{
+                        borderColor: "var(--danger)",
+                        backgroundColor: "var(--bg-elevated)",
+                        color: "var(--danger)",
+                      }}
+                    >
+                      <span>Need</span>
+                      <CoinAmount amount={shopError.missing} size={14} className="font-bold" />
+                      <span>more to unlock this {shopError.target}.</span>
                     </p>
-                  </div>
-                </button>
+                  )}
+                </div>
               );
             })}
           </div>
         )}
 
         {category === "backgrounds" && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
             {COMPANION_BACKGROUNDS.map((item) => {
               const unlocked = profile.unlockedBackgrounds.includes(item.id);
               const equipped = profile.equippedBackground === item.id;
+              const isCardError =
+                shopError?.category === "backgrounds" && shopError.itemId === item.id;
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={(e) => {
-                    spawnClickRipple(e);
-                    handleSelectBackground(item.id, item.cost);
-                  }}
-                  className="ui-press overflow-hidden rounded-2xl border text-left transition-colors hover:bg-[var(--surface-hover)]"
-                  style={{
-                    borderColor: equipped ? "var(--accent)" : "var(--border-subtle)",
-                    backgroundColor: equipped ? "var(--surface-selected)" : "var(--bg-elevated)",
-                  }}
-                >
-                  <div className="relative h-24 w-full overflow-hidden">
-                    <CompanionSceneBackdrop
-                      background={item.id}
-                      meadowMood={item.id === "night-camp" ? "night" : "day"}
-                      meadowWeather="clear"
-                      isNightSky={item.id === "night-camp"}
-                      reducedMotion={true}
-                      suspended={true}
-                      isRunning={false}
-                      phase="init"
-                      bloomCount={2}
-                      compact={true}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between gap-3 px-4 py-3">
-                    <div className="min-w-0">
-                      <p className="text-[14.5px] font-bold text-[var(--text-primary)]">
-                        {item.name}
-                      </p>
-                      <p className="text-[12px] text-[var(--text-secondary)]">
-                        {item.description}
-                      </p>
+                <div key={item.id} className="flex flex-col gap-1.5">
+                  <button
+                    type="button"
+                    aria-describedby={
+                      isCardError ? `shop-error-backgrounds-${item.id}` : undefined
+                    }
+                    onClick={(e) => {
+                      spawnClickRipple(e);
+                      handleSelectBackground(item.id, item.cost);
+                    }}
+                    className="ui-press w-full overflow-hidden rounded-2xl border text-left transition-colors hover:bg-[var(--surface-hover)]"
+                    style={{
+                      borderColor: isCardError
+                        ? "var(--danger)"
+                        : equipped
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                      backgroundColor: equipped ? "var(--surface-selected)" : "var(--bg-elevated)",
+                    }}
+                  >
+                    <div className="relative h-24 w-full overflow-hidden">
+                      <CompanionSceneBackdrop
+                        background={item.id}
+                        meadowMood={item.id === "night-camp" ? "night" : "day"}
+                        meadowWeather="clear"
+                        isNightSky={item.id === "night-camp"}
+                        reducedMotion={true}
+                        suspended={true}
+                        isRunning={false}
+                        phase="init"
+                        bloomCount={2}
+                        compact={true}
+                      />
                     </div>
-                    <span
-                      className="shrink-0 text-[12px] font-bold tabular-nums"
-                      style={{ color: equipped || !unlocked ? "var(--accent)" : "var(--text-secondary)" }}
+                    <div className="flex items-center justify-between gap-3 px-4 py-3">
+                      <div className="min-w-0">
+                        <p className="text-[14.5px] font-bold text-[var(--text-primary)]">
+                          {item.name}
+                        </p>
+                        <p className="text-[12px] text-[var(--text-secondary)]">
+                          {item.description}
+                        </p>
+                      </div>
+                      <span
+                        className="shrink-0 text-[12px] font-bold tabular-nums"
+                        style={{ color: equipped || !unlocked ? "var(--accent)" : "var(--text-secondary)" }}
+                      >
+                        {equipped ? (
+                          "Equipped"
+                        ) : unlocked ? (
+                          "Equip"
+                        ) : (
+                          <CoinAmount amount={item.cost} size={15} />
+                        )}
+                      </span>
+                    </div>
+                  </button>
+                  {isCardError && shopError && (
+                    <p
+                      id={`shop-error-${shopError.category}-${shopError.itemId}`}
+                      role="alert"
+                      className="flex flex-wrap items-center gap-1 rounded-xl border px-3 py-2 text-[12.5px] font-medium"
+                      style={{
+                        borderColor: "var(--danger)",
+                        backgroundColor: "var(--bg-elevated)",
+                        color: "var(--danger)",
+                      }}
                     >
-                      {equipped ? (
-                        "Equipped"
-                      ) : unlocked ? (
-                        "Equip"
-                      ) : (
-                        <CoinAmount amount={item.cost} size={15} />
-                      )}
-                    </span>
-                  </div>
-                </button>
+                      <span>Need</span>
+                      <CoinAmount amount={shopError.missing} size={14} className="font-bold" />
+                      <span>more to unlock this {shopError.target}.</span>
+                    </p>
+                  )}
+                </div>
               );
             })}
           </div>

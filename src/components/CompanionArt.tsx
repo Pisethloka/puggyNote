@@ -49,45 +49,121 @@ const HAT_BASE_Y = 20;
 
 /**
  * Exact 48x48 logical [head_cx, head_top_y] skull-crown anchors measured from
- * the user's uploaded sprite sheet and visually verified across all 80 frames.
+ * the HD 192x192 chroma-keyed sprite strips and visually verified on qa_hat_align_v2.png.
  */
 const HEAD_TOP_ANCHORS: Record<CompanionAnimalId, Record<number, readonly [number, number]>> = {
   pug: {
-    0: [30, 21], 1: [30, 20], 2: [30, 21],
-    3: [31, 20], 4: [32, 18], 5: [32, 18], 6: [31, 19],
-    7: [29, 20], 8: [30, 19],
-    9: [30, 33], 10: [29, 32],
-    11: [31, 18], 12: [29, 20], 13: [32, 29], 14: [34, 30], 15: [30, 28],
+    0: [31, 16], 1: [31, 14], 2: [31, 16], 3: [32, 20], 4: [33, 16], 5: [33, 17], 6: [32, 18], 7: [30, 13],
+    8: [30, 13], 9: [34, 30], 10: [34, 28], 11: [30, 12], 12: [29, 12], 13: [35, 28], 14: [35, 30], 15: [34, 25],
   },
   cat: {
-    0: [30, 21], 1: [30, 19], 2: [29, 22],
-    3: [32, 21], 4: [31, 18], 5: [31, 21], 6: [32, 21],
-    7: [29, 20], 8: [30, 19],
-    9: [29, 35], 10: [30, 34],
-    11: [29, 21], 12: [30, 19], 13: [32, 29], 14: [30, 31], 15: [31, 25],
+    0: [31, 16], 1: [30, 14], 2: [30, 17], 3: [32, 22], 4: [32, 17], 5: [32, 20], 6: [32, 20], 7: [31, 16],
+    8: [31, 15], 9: [31, 30], 10: [31, 29], 11: [30, 16], 12: [31, 14], 13: [36, 24], 14: [33, 26], 15: [32, 20],
   },
   corgi: {
-    0: [29, 20], 1: [29, 22], 2: [29, 23],
-    3: [30, 23], 4: [30, 17], 5: [31, 20], 6: [30, 20],
-    7: [30, 21], 8: [29, 20],
-    9: [31, 35], 10: [30, 35],
-    11: [31, 24], 12: [33, 24], 13: [29, 22], 14: [28, 18], 15: [29, 18],
+    0: [31, 16], 1: [30, 16], 2: [30, 16], 3: [32, 21], 4: [32, 18], 5: [32, 20], 6: [32, 19], 7: [30, 16],
+    8: [29, 15], 9: [32, 30], 10: [31, 28], 11: [34, 22], 12: [34, 22], 13: [30, 15], 14: [30, 15], 15: [30, 12],
   },
   bunny: {
-    0: [29, 19], 1: [30, 20], 2: [29, 24],
-    3: [29, 20], 4: [28, 13], 5: [28, 18], 6: [29, 18],
-    7: [31, 19], 8: [28, 18],
-    9: [28, 35], 10: [27, 36],
-    11: [26, 17], 12: [25, 17], 13: [28, 20], 14: [28, 24], 15: [28, 16],
+    0: [30, 21], 1: [29, 20], 2: [29, 21], 3: [31, 24], 4: [32, 21], 5: [31, 22], 6: [31, 21], 7: [30, 20],
+    8: [30, 19], 9: [30, 32], 10: [29, 31], 11: [25, 18], 12: [27, 18], 13: [29, 20], 14: [29, 21], 15: [32, 21],
   },
   "red-panda": {
-    0: [31, 19], 1: [31, 18], 2: [31, 17],
-    3: [32, 17], 4: [31, 15], 5: [31, 17], 6: [32, 19],
-    7: [31, 19], 8: [30, 20],
-    9: [30, 35], 10: [30, 33],
-    11: [31, 18], 12: [32, 19], 13: [32, 21], 14: [31, 19], 15: [30, 21],
+    0: [33, 18], 1: [32, 18], 2: [33, 18], 3: [34, 20], 4: [34, 18], 5: [34, 18], 6: [34, 20], 7: [31, 17],
+    8: [30, 15], 9: [31, 31], 10: [32, 30], 11: [29, 14], 12: [27, 14], 13: [26, 18], 14: [26, 18], 15: [32, 19],
   },
 };
+
+/**
+ * Exact highest visible opaque pixel Y (including ears/tails) in 0..48 logical coordinates
+ * so speech bubbles hug directly above each animal's real head/ears in every animation frame.
+ */
+const VISUAL_TOP_Y: Record<CompanionAnimalId, Record<number, number>> = {
+  pug: {
+    0: 14, 1: 13, 2: 14, 3: 19, 4: 14, 5: 16, 6: 16, 7: 12,
+    8: 12, 9: 28, 10: 27, 11: 10, 12: 10, 13: 24, 14: 23, 15: 15,
+  },
+  cat: {
+    0: 10, 1: 8, 2: 12, 3: 18, 4: 12, 5: 16, 6: 15, 7: 10,
+    8: 9, 9: 28, 10: 26, 11: 10, 12: 9, 13: 10, 14: 15, 15: 15,
+  },
+  corgi: {
+    0: 9, 1: 8, 2: 10, 3: 15, 4: 12, 5: 14, 6: 12, 7: 8,
+    8: 8, 9: 28, 10: 26, 11: 16, 12: 16, 13: 8, 14: 8, 15: 4,
+  },
+  bunny: {
+    0: 11, 1: 10, 2: 11, 3: 16, 4: 13, 5: 15, 6: 12, 7: 10,
+    8: 8, 9: 29, 10: 28, 11: 7, 12: 8, 13: 11, 14: 12, 15: 13,
+  },
+  "red-panda": {
+    0: 14, 1: 14, 2: 14, 3: 16, 4: 15, 5: 14, 6: 17, 7: 13,
+    8: 11, 9: 28, 10: 27, 11: 9, 12: 9, 13: 14, 14: 14, 15: 16,
+  },
+};
+
+const HAT_SPEECH_HEADROOM: Record<CompanionHatId, number> = {
+  none: 0,
+  sprout: 6,
+  beanie: 5,
+  headphones: 4,
+  "grad-cap": 6,
+  wizard: 9,
+  crown: 5,
+};
+
+export interface PetSpeechAnchor {
+  headCenterXRatio: number;
+  headTopFromBottomRatio: number;
+}
+
+export function getPetSpeechAnchor({
+  animal = "pug",
+  hat = "none",
+  pose = "sit",
+  mood = "idle",
+  stride = 0,
+  idleTick = 0,
+  behavior,
+  behaviorFrame = 0,
+  reducedMotion = false,
+  hovered = false,
+}: {
+  animal?: CompanionAnimalId;
+  hat?: CompanionHatId;
+  pose?: "sit" | "run";
+  mood?: PugMoodState;
+  stride?: StrideIndex;
+  idleTick?: number;
+  behavior?: CompanionBehavior;
+  behaviorFrame?: number;
+  reducedMotion?: boolean;
+  hovered?: boolean;
+}): PetSpeechAnchor {
+  const frameIndex = reducedMotion
+    ? pose === "run"
+      ? 3
+      : mood === "napping"
+        ? 9
+        : 0
+    : getAnimalFrameIndex({
+        pose,
+        mood,
+        stride,
+        idleTick,
+        behavior: hovered && !behavior && pose !== "run" && mood === "idle" ? "cheer" : behavior,
+        behaviorFrame,
+      });
+
+  const [headCx, headTopY] = HEAD_TOP_ANCHORS[animal][frameIndex] ?? [HAT_BASE_CX, HAT_BASE_Y];
+  const visualTopY = VISUAL_TOP_Y[animal][frameIndex] ?? 12;
+  const hatTopY = hat === "none" ? visualTopY : headTopY - HAT_SPEECH_HEADROOM[hat];
+  const effectiveTopY = Math.max(2, Math.min(42, Math.min(visualTopY, hatTopY)));
+
+  return {
+    headCenterXRatio: headCx / 48,
+    headTopFromBottomRatio: (48 - effectiveTopY) / 48,
+  };
+}
 
 const HIDE_STUDY_GEAR_FRAMES: Record<CompanionAnimalId, readonly number[]> = {
   pug: [9, 10, 13, 14, 15],
@@ -152,7 +228,8 @@ export function getAnimalFrameIndex({
 }
 
 /**
- * Renders one cell from a horizontal ArtCraft sprite strip with crisp nearest-neighbor pixels.
+ * Renders one cell from a horizontal sprite strip (defaults to smooth supersampling
+ * for 192x192 HD sprites; pass crispScaling="pixelated" for small 48x48 FX strips).
  */
 function SpriteSheetCell({
   src,
@@ -165,6 +242,7 @@ function SpriteSheetCell({
   animDuration,
   animDelay,
   animPlayState,
+  crispScaling = "auto",
 }: {
   src: string;
   cols: number;
@@ -176,6 +254,7 @@ function SpriteSheetCell({
   animDuration?: string;
   animDelay?: string;
   animPlayState?: "running" | "paused";
+  crispScaling?: "pixelated" | "auto";
 }) {
   const offsetPct = (frame * 100) / cols;
   return (
@@ -192,7 +271,7 @@ function SpriteSheetCell({
         style={{
           width: `${cols * 100}%`,
           maxWidth: "none",
-          imageRendering: "pixelated",
+          imageRendering: crispScaling,
           transform: animClass ? undefined : `translate3d(-${offsetPct}%, 0, 0)`,
           ["--fx-start" as string]: `-${offsetPct}%`,
           animationDuration: animDuration,
@@ -316,14 +395,15 @@ export function CoinAmount({
   className?: string;
 }) {
   return (
-    <span
-      aria-label={`${prefix}${amount} coins`}
-      className={`inline-flex items-center gap-1 tabular-nums ${className}`}
-    >
+    <span className={`inline-flex items-center gap-1 tabular-nums ${className}`}>
       <PixelCoinIcon size={size} animated={animated} />
-      <span>
+      <span aria-hidden="true">
         {prefix}
         {amount}
+      </span>
+      <span className="sr-only">
+        {prefix}
+        {amount} coins
       </span>
     </span>
   );
@@ -356,14 +436,14 @@ export function PixelHatPreview({ hat, size = 40 }: { hat: CompanionHatId; size?
         src="/sprites/hats-preview.webp"
         cols={HAT_COLS}
         frame={hatIdx}
-        naturalCellW={96}
-        naturalCellH={96}
+        naturalCellW={192}
+        naturalCellH={192}
       />
     </span>
   );
 }
 
-export function CompanionSprite({
+export const CompanionSprite = memo(function CompanionSprite({
   animal = "pug",
   hat = "none",
   pose = "sit",
@@ -428,8 +508,8 @@ export function CompanionSprite({
           src={`/sprites/animals/${animal}.webp`}
           cols={ANIMAL_COLS}
           frame={frameIndex}
-          naturalCellW={96}
-          naturalCellH={96}
+          naturalCellW={192}
+          naturalCellH={192}
         />
 
         {hatIdx !== undefined && (
@@ -444,8 +524,8 @@ export function CompanionSprite({
               src="/sprites/hats.webp"
               cols={HAT_COLS}
               frame={hatIdx}
-              naturalCellW={96}
-              naturalCellH={96}
+              naturalCellW={192}
+              naturalCellH={192}
             />
           </span>
         )}
@@ -473,7 +553,7 @@ export function CompanionSprite({
       </span>
     </span>
   );
-}
+});
 
 const PIXEL_RAIN_DROPS = [
   { left: "6%", delay: "0s", duration: "0.85s" },
