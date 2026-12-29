@@ -1320,6 +1320,145 @@
   }
 }
 
+/* ArtCraft FX sprite-sheet frame stepping (uses CSS vars --fx-from / --fx-to) */
+.pug-fx-step-2 {
+  animation: pug-fx-strip-step 1s steps(2, end) infinite;
+}
+
+.pug-fx-step-4 {
+  animation: pug-fx-strip-step 1s steps(4, end) infinite;
+}
+
+.pug-fx-step-6 {
+  animation: pug-fx-strip-step 1s steps(6, end) infinite;
+}
+
+@keyframes pug-fx-strip-step {
+  from {
+    transform: translate3d(var(--fx-from, 0%), 0, 0);
+  }
+  to {
+    transform: translate3d(var(--fx-to, -100%), 0, 0);
+  }
+}
+
+.pug-dandelion-drift {
+  animation: pug-dandelion-drift 10s ease-in-out infinite;
+}
+
+@keyframes pug-dandelion-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(-6deg);
+    opacity: 0.72;
+  }
+  35% {
+    transform: translate3d(18px, -10px, 0) rotate(8deg);
+    opacity: 0.96;
+  }
+  70% {
+    transform: translate3d(32px, 6px, 0) rotate(-10deg);
+    opacity: 0.8;
+  }
+}
+
+.pug-shooting-star {
+  animation: pug-shooting-star 9s ease-out infinite;
+  opacity: 0;
+}
+
+@keyframes pug-shooting-star {
+  0%,
+  82% {
+    transform: translate3d(0, 0, 0) scale(0.9);
+    opacity: 0;
+  }
+  85% {
+    opacity: 1;
+  }
+  94% {
+    transform: translate3d(140px, 34px, 0) scale(1);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(165px, 42px, 0) scale(0.8);
+    opacity: 0;
+  }
+}
+
+.pug-lighthouse-beam {
+  animation: pug-lighthouse-beam 3.4s ease-in-out infinite;
+}
+
+@keyframes pug-lighthouse-beam {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: translate(-50%, 50%) scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(-50%, 50%) scale(1.22);
+  }
+}
+
+.pug-boat-bob {
+  animation: pug-boat-bob 2.8s ease-in-out infinite;
+}
+
+@keyframes pug-boat-bob {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0.4;
+  }
+  50% {
+    transform: translate3d(2px, -2px, 0);
+    opacity: 0.9;
+  }
+}
+
+.pug-window-cloud {
+  animation: pug-window-drift 22s linear infinite;
+}
+
+.pug-window-bird {
+  animation: pug-window-drift 15s linear -6s infinite;
+}
+
+@keyframes pug-window-drift {
+  0% {
+    transform: translate3d(-24px, 0, 0);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.9;
+  }
+  88% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(140px, -4px, 0);
+    opacity: 0;
+  }
+}
+
+.pug-warm-breath {
+  animation: pug-warm-breath 3.6s ease-in-out infinite;
+}
+
+@keyframes pug-warm-breath {
+  0%,
+  100% {
+    opacity: 0.7;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
 @keyframes pug-sit-settle {
   0% {
     transform: scaleX(1.08) scaleY(0.9) translateY(1px);
@@ -2261,7 +2400,17 @@ figure.group:hover .tiptap-image-resize-handle,
   .pug-pixel-flame,
   .pug-pixel-petal-fall,
   .pug-pixel-snow-fall,
-  .pug-gull-glide {
+  .pug-gull-glide,
+  .pug-fx-step-2,
+  .pug-fx-step-4,
+  .pug-fx-step-6,
+  .pug-dandelion-drift,
+  .pug-shooting-star,
+  .pug-lighthouse-beam,
+  .pug-boat-bob,
+  .pug-window-cloud,
+  .pug-window-bird,
+  .pug-warm-breath {
     animation: none !important;
   }
   .timer-segment-thumb,

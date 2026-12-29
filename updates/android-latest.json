@@ -1,12 +1,12 @@
 {
-  "version": "2.1.5",
-  "pubDate": "2026-12-29T01:38:38Z",
-  "sha256": "12e5dc159dc358c0a6e228c9b95bbb48e3507770cf808b1d8543ab26062995f9",
+  "version": "2.1.6",
+  "pubDate": "2026-12-29T02:01:00Z",
+  "sha256": "3a7f5e5d6bad7c70092c64d336e562f5d31bc89bd5e46b76a517728c573cdaa5",
   "notes": [
-    "Redesigned all 5 unlockable companion scenes (Sakura Park, Cozy Study Desk, Starry Night Camp, Snowy Pine Cabin, and Ocean Boardwalk) directly in ArtCraft VectorCraft and PhotoCraft.",
-    "Exported lush 768x288 lossless WebP art with clear bottom running paths, warm-vs-cool lighting, and dedicated PhotoCraft pixel-detail layers.",
-    "Updated CompanionArt scene dimensions to match the new ArtCraft exports across phone, tablet, and wardrobe previews."
+    "Authored 16-frame animated sprite sheets for all 5 companion animals (Pug, Cat, Corgi, Bunny, Red Panda) and all 6 hats directly in ArtCraft AniCraft and PhotoCraft.",
+    "Added lifelike species behaviors with autonomous cycles and micro-wandering: Pug head-tilt, sniff, and play-bow; Cat face groom, yoga stretch, and loaf; Corgi sploot, ear-radar wiggle, and hop-bark; Bunny periscope, ear wash, and binky hop; Red Panda bipedal stand, tail hug, and paw-pat.",
+    "Authored animated ArtCraft FX sprite sheets for all 6 companion backgrounds: butterflies and dandelions in Meadow, tumbling notched petals and lantern glow in Sakura, mug steam and window drift in Study Desk, crackling campfire, embers, fireflies, and shooting star in Night Camp, crystal snow and chimney smoke in Snow Cabin, and seagulls, surf glints, and lighthouse beacon in Boardwalk."
   ],
-  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.5/puggyNote_2.1.5_arm64.apk",
-  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.5"
+  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.6/puggyNote_2.1.6_arm64.apk",
+  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.6"
 }

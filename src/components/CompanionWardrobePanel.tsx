@@ -297,6 +297,12 @@ export function CompanionWardrobePanel({
               hovered={false}
               reducedMotion={false}
               mood="idle"
+              behavior={
+                (["idle", "behavior-a", "behavior-b", "behavior-c", "cheer"] as const)[
+                  Math.floor(previewTick / 5) % 5
+                ]
+              }
+              behaviorFrame={previewTick % 2}
               width={96}
               height={104}
             />
@@ -512,6 +518,7 @@ export function CompanionWardrobePanel({
                       isRunning={false}
                       phase="rest-right"
                       bloomCount={2}
+                      compact={true}
                     />
                   </div>
                   <div className="flex items-center justify-between gap-3 px-4 py-3">

@@ -16,6 +16,7 @@ import {
 import {
   CompanionSceneBackdrop,
   CompanionSprite,
+  type CompanionBehavior,
   type MeadowMood,
   type MeadowWeather,
   type PugMoodState,
@@ -48,12 +49,59 @@ const ENCOURAGING_MESSAGES = [
   "Almost there!",
 ] as const;
 
-const PET_MESSAGES = [
-  "Pets! Thank you!",
-  "Happy tail wags!",
-  "Best study buddy!",
-  "Cozy vibes!",
-] as const;
+const PET_MESSAGES_BY_ANIMAL: Record<CompanionAnimalId, readonly string[]> = {
+  pug: ["Pets! Thank you!", "Happy tail wags!", "Best study buddy!", "Play-bow time!"],
+  cat: ["Soft purrs!", "Headbonk! Thanks!", "Cozy loaf mode!", "Slow blink love!"],
+  corgi: ["Sploot mode!", "Happy butt wiggles!", "Big ear perks!", "Best study buddy!"],
+  bunny: ["Happy binky hop!", "Soft nose twitch!", "Cozy loaf mode!", "Pets! Thank you!"],
+  "red-panda": ["Fluffy tail wags!", "Stand tall cheer!", "Cozy tail hug!", "Best study buddy!"],
+};
+
+const BEHAVIOR_SEQUENCE_BY_ANIMAL: Record<
+  CompanionAnimalId,
+  readonly { behavior: CompanionBehavior; durationMs: number }[]
+> = {
+  pug: [
+    { behavior: "idle", durationMs: 2200 },
+    { behavior: "behavior-b", durationMs: 2800 }, // Sniff ground
+    { behavior: "idle", durationMs: 1600 },
+    { behavior: "behavior-a", durationMs: 2400 }, // Curious head-tilt
+    { behavior: "blink", durationMs: 700 },
+    { behavior: "behavior-c", durationMs: 2200 }, // Play-bow
+  ],
+  cat: [
+    { behavior: "idle", durationMs: 2200 },
+    { behavior: "behavior-a", durationMs: 2600 }, // Paw-lick face groom
+    { behavior: "idle", durationMs: 1500 },
+    { behavior: "behavior-b", durationMs: 2400 }, // Big yoga stretch
+    { behavior: "behavior-c", durationMs: 4200 }, // Cozy bread-loaf
+    { behavior: "blink", durationMs: 800 },
+  ],
+  corgi: [
+    { behavior: "idle", durationMs: 2000 },
+    { behavior: "behavior-b", durationMs: 2600 }, // Ear-radar swivel
+    { behavior: "behavior-a", durationMs: 3800 }, // Full corgi sploot
+    { behavior: "idle", durationMs: 1400 },
+    { behavior: "behavior-c", durationMs: 1800 }, // Happy hop-bark
+    { behavior: "blink", durationMs: 650 },
+  ],
+  bunny: [
+    { behavior: "idle", durationMs: 2000 },
+    { behavior: "behavior-a", durationMs: 2600 }, // Periscope stand-up
+    { behavior: "behavior-b", durationMs: 2400 }, // Face & ear wash
+    { behavior: "idle", durationMs: 1600 },
+    { behavior: "behavior-c", durationMs: 1500 }, // Joyful binky hop
+    { behavior: "blink", durationMs: 650 },
+  ],
+  "red-panda": [
+    { behavior: "idle", durationMs: 2100 },
+    { behavior: "behavior-a", durationMs: 2500 }, // Bipedal paws-up stand
+    { behavior: "idle", durationMs: 1500 },
+    { behavior: "behavior-b", durationMs: 3400 }, // Bushy tail hug
+    { behavior: "behavior-c", durationMs: 2200 }, // Curious forward paw-pat
+    { behavior: "blink", durationMs: 700 },
+  ],
+};
 
 
 const OUTLINE = "#241416";
@@ -230,6 +278,9 @@ export function SidebarPugRunner({
   const [bubbleAutoVisible, setBubbleAutoVisible] = useState(false);
   const [cheerBurst, setCheerBurst] = useState(false);
   const [petted, setPetted] = useState(false);
+  const [behaviorStep, setBehaviorStep] = useState(0);
+  const [behaviorFrame, setBehaviorFrame] = useState(0);
+  const [wanderOffset, setWanderOffset] = useState(0);
 
   useEffect(() => {
     return () => {
@@ -438,8 +489,8 @@ export function SidebarPugRunner({
 
   const posX =
     reducedMotion || phase === "init" || phase === "run-left" || phase === "rest-left"
-      ? TRACK_PADDING_X
-      : maxX;
+      ? TRACK_PADDING_X + (isRunning || reducedMotion ? 0 : wanderOffset)
+      : maxX - (isRunning || reducedMotion ? 0 : wanderOffset);
 
   // Sit facing inward toward the track; run facing direction of travel
   const facingLeft =
@@ -468,6 +519,49 @@ export function SidebarPugRunner({
         : focusPhase === "break" && !isRunning
           ? "napping"
           : "idle";
+
+  const activeSequence = BEHAVIOR_SEQUENCE_BY_ANIMAL[activeAnimal];
+  const currentEpisode = activeSequence[behaviorStep % activeSequence.length];
+  const activeBehavior: CompanionBehavior =
+    isRunning
+      ? "run"
+      : pugMood === "cheering"
+        ? "cheer"
+        : pugMood === "napping"
+          ? "nap"
+          : reducedMotion || pugMood === "studying"
+            ? "idle"
+            : currentEpisode.behavior;
+
+  // Autonomous lifelike behavior episodes & gentle curiosity micro-wander during rest phases
+  useEffect(() => {
+    if (reducedMotion || isSuspended || isRunning || pugMood !== "idle") {
+      return;
+    }
+    const seq = BEHAVIOR_SEQUENCE_BY_ANIMAL[activeAnimal];
+    const ep = seq[behaviorStep % seq.length];
+    const timer = window.setTimeout(() => {
+      setBehaviorStep((prev) => (prev + 1) % seq.length);
+      if (ep.behavior === "behavior-b") {
+        setWanderOffset((prev) => (prev > 8 ? 0 : Math.min(18, Math.round(12 * pugScale))));
+      }
+    }, ep.durationMs);
+    return () => window.clearTimeout(timer);
+  }, [activeAnimal, behaviorStep, isRunning, isSuspended, pugMood, pugScale, reducedMotion]);
+
+  useEffect(() => {
+    if (reducedMotion || isSuspended || isRunning) return;
+    const frameTimer = window.setInterval(() => {
+      setBehaviorFrame((prev) => (prev + 1) % 2);
+    }, 390);
+    return () => window.clearInterval(frameTimer);
+  }, [isRunning, isSuspended, reducedMotion]);
+
+  useEffect(() => {
+    if (!isRunning) return;
+    const t = window.setTimeout(() => setWanderOffset(0), 0);
+    return () => window.clearTimeout(t);
+  }, [isRunning]);
 
   return (
     <div
@@ -527,8 +621,9 @@ export function SidebarPugRunner({
             setPetted(false);
           }, 1350);
 
-          const pool = PET_MESSAGES.filter((m) => m !== bubbleMessage);
-          const msg = pool[Math.floor(Math.random() * pool.length)] ?? PET_MESSAGES[0];
+          const msgs = PET_MESSAGES_BY_ANIMAL[activeAnimal];
+          const pool = msgs.filter((m) => m !== bubbleMessage);
+          const msg = pool[Math.floor(Math.random() * pool.length)] ?? msgs[0];
           setBubbleMessage(msg);
           setBubbleAutoVisible(true);
           if (petBubbleTimerRef.current !== null) {
@@ -597,6 +692,8 @@ export function SidebarPugRunner({
               hovered={hovered}
               reducedMotion={reducedMotion}
               mood={pugMood}
+              behavior={activeBehavior}
+              behaviorFrame={behaviorFrame}
               width={pugWidthPx}
               height={pugHeightPx}
             />
