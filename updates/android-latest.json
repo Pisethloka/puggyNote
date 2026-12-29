@@ -1,12 +1,12 @@
 {
-  "version": "2.1.6",
-  "pubDate": "2026-12-29T02:01:00Z",
-  "sha256": "3a7f5e5d6bad7c70092c64d336e562f5d31bc89bd5e46b76a517728c573cdaa5",
+  "version": "2.1.7",
+  "pubDate": "2026-12-29T02:26:00Z",
+  "sha256": "3b7a72216a97bad3550c1f8d65b3b7d34563559946052e47ef8daba1a5ce0bfd",
   "notes": [
-    "Authored 16-frame animated sprite sheets for all 5 companion animals (Pug, Cat, Corgi, Bunny, Red Panda) and all 6 hats directly in ArtCraft AniCraft and PhotoCraft.",
-    "Added lifelike species behaviors with autonomous cycles and micro-wandering: Pug head-tilt, sniff, and play-bow; Cat face groom, yoga stretch, and loaf; Corgi sploot, ear-radar wiggle, and hop-bark; Bunny periscope, ear wash, and binky hop; Red Panda bipedal stand, tail hug, and paw-pat.",
-    "Authored animated ArtCraft FX sprite sheets for all 6 companion backgrounds: butterflies and dandelions in Meadow, tumbling notched petals and lantern glow in Sakura, mug steam and window drift in Study Desk, crackling campfire, embers, fireflies, and shooting star in Night Camp, crystal snow and chimney smoke in Snow Cabin, and seagulls, surf glints, and lighthouse beacon in Boardwalk."
+    "Rebuilt all 6 companion scenes (Sunny Meadow, Sakura Park, Cozy Study Desk, Starry Night Camp, Snowy Pine Cabin, and Ocean Boardwalk) directly in ArtCraft VectorCraft and PhotoCraft at 384x144 logical resolution (2x nearest to 768x288) with Texture Grain layers and dense Pixel Details textures.",
+    "Rebuilt all 5 companion pets (Pug, Calico Cat, Corgi, Bunny, Red Panda) and all 6 unlockable hats at 48x48 logical resolution (4x detail area, 2x nearest to 96x96 per frame) in ArtCraft AniCraft with selective colored outlines, 5-to-6 tone fur ramps, and clipped PhotoCraft Overlay fur grain.",
+    "Updated CompanionArt to load lossless meadow.webp, unified 768x288 scene sizing, exact 48x48 per-frame hat anchors, and crisp 48x48 study glasses and scholar bandana overlays."
   ],
-  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.6/puggyNote_2.1.6_arm64.apk",
-  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.6"
+  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.7/puggyNote_2.1.7_arm64.apk",
+  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.7"
 }

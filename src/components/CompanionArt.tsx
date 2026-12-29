@@ -45,89 +45,69 @@ interface HeadAnchor {
   hideStudyGear?: boolean;
 }
 
+const HAT_BASE_CX = 27;
+const HAT_BASE_Y = 22;
+
 /**
- * Per-animal, per-frame head anchor offsets in 24x24 logical pixels,
- * measured relative to the canonical hat base anchor inside /sprites/hats.webp.
+ * Exact 48x48 logical [head_cx, head_top_y] coordinates exported by Workers 4 & 5.
+ */
+const HEAD_TOP_ANCHORS: Record<CompanionAnimalId, Record<number, readonly [number, number]>> = {
+  pug: {
+    0: [27, 14], 1: [27, 15], 2: [27, 14],
+    3: [30, 17], 4: [31, 14], 5: [30, 17], 6: [31, 15],
+    7: [27, 15], 8: [27, 12],
+    9: [29, 26], 10: [29, 25],
+    11: [28, 14], 12: [28, 15], 13: [33, 27], 14: [34, 28], 15: [30, 20],
+  },
+  corgi: {
+    0: [27, 14], 1: [27, 15], 2: [27, 14],
+    3: [31, 18], 4: [32, 15], 5: [31, 18], 6: [32, 16],
+    7: [27, 15], 8: [27, 12],
+    9: [29, 26], 10: [29, 25],
+    11: [31, 22], 12: [31, 23], 13: [28, 15], 14: [28, 14], 15: [28, 12],
+  },
+  cat: {
+    0: [27, 14], 1: [27, 15], 2: [27, 14],
+    3: [31, 18], 4: [33, 16], 5: [32, 18], 6: [31, 17],
+    7: [27, 14], 8: [27, 10],
+    9: [29, 27], 10: [29, 26],
+    11: [27, 14], 12: [27, 15], 13: [31, 25], 14: [31, 26], 15: [28, 22],
+  },
+  bunny: {
+    0: [27, 14], 1: [27, 15], 2: [27, 14],
+    3: [29, 20], 4: [31, 15], 5: [32, 12], 6: [30, 20],
+    7: [27, 14], 8: [27, 10],
+    9: [29, 27], 10: [29, 26],
+    11: [26, 12], 12: [26, 11], 13: [27, 14], 14: [27, 15], 15: [30, 12],
+  },
+  "red-panda": {
+    0: [27, 14], 1: [27, 15], 2: [27, 14],
+    3: [31, 18], 4: [32, 16], 5: [32, 18], 6: [31, 17],
+    7: [27, 14], 8: [27, 10],
+    9: [29, 27], 10: [29, 26],
+    11: [26, 12], 12: [26, 11], 13: [28, 17], 14: [28, 18], 15: [30, 17],
+  },
+};
+
+const HIDE_STUDY_GEAR_FRAMES: Record<CompanionAnimalId, readonly number[]> = {
+  pug: [9, 10, 13, 14, 15],
+  corgi: [9, 10],
+  cat: [9, 10, 11, 12, 13, 14],
+  bunny: [9, 10, 13, 14],
+  "red-panda": [9, 10, 13, 14],
+};
+
+/**
+ * Per-animal, per-frame head anchor offsets in 48x48 logical pixels,
+ * measured relative to the canonical hat base anchor (27, 22) inside /sprites/hats.webp.
  */
 function getHeadAnchor(animal: CompanionAnimalId, frameIndex: number): HeadAnchor {
-  const sitDy = animal === "bunny" ? -4 : -3;
-  if (frameIndex === 0 || frameIndex === 2) return { dx: 0, dy: sitDy };
-  if (frameIndex === 1) return { dx: 0, dy: sitDy - 1 };
-  if (frameIndex === 3) return { dx: 3, dy: -2 };
-  if (frameIndex === 4) return { dx: 2, dy: animal === "bunny" ? -6 : -4 };
-  if (frameIndex === 5) return { dx: 2, dy: animal === "bunny" ? -5 : -2 };
-  if (frameIndex === 6) return { dx: 3, dy: -2 };
-  if (frameIndex === 7) return { dx: 0, dy: -3 };
-  if (frameIndex === 8) return { dx: 0, dy: -5 };
-  if (frameIndex === 9) return { dx: 2, dy: 3, hideStudyGear: true };
-  if (frameIndex === 10) return { dx: 2, dy: 2, hideStudyGear: true };
-
-  if (animal === "pug") {
-    switch (frameIndex) {
-      case 11:
-      case 12:
-        return { dx: 0, dy: -4 };
-      case 13:
-        return { dx: 3, dy: 4, hideStudyGear: true };
-      case 14:
-        return { dx: 4, dy: 4, hideStudyGear: true };
-      default:
-        return { dx: 3, dy: 0, hideStudyGear: true };
-    }
-  }
-  if (animal === "cat") {
-    switch (frameIndex) {
-      case 11:
-      case 12:
-        return { dx: 0, dy: -3, hideStudyGear: true };
-      case 13:
-        return { dx: 3, dy: 2, hideStudyGear: true };
-      case 14:
-        return { dx: 3, dy: 3, hideStudyGear: true };
-      default:
-        return { dx: 2, dy: -1 };
-    }
-  }
-  if (animal === "corgi") {
-    switch (frameIndex) {
-      case 11:
-        return { dx: 2, dy: -1 };
-      case 12:
-        return { dx: 2, dy: -2 };
-      case 13:
-        return { dx: 0, dy: -3 };
-      case 14:
-        return { dx: 0, dy: -4 };
-      default:
-        return { dx: 0, dy: -5 };
-    }
-  }
-  if (animal === "bunny") {
-    switch (frameIndex) {
-      case 11:
-        return { dx: 0, dy: -6 };
-      case 12:
-        return { dx: 0, dy: -7 };
-      case 13:
-        return { dx: 0, dy: -4, hideStudyGear: true };
-      case 14:
-        return { dx: 0, dy: -5, hideStudyGear: true };
-      default:
-        return { dx: 2, dy: -7 };
-    }
-  }
-  // red-panda
-  switch (frameIndex) {
-    case 11:
-      return { dx: -1, dy: -5 };
-    case 12:
-      return { dx: -1, dy: -6 };
-    case 13:
-    case 14:
-      return { dx: 0, dy: -3, hideStudyGear: true };
-    default:
-      return { dx: 1, dy: -3 };
-  }
+  const [cx, topY] = HEAD_TOP_ANCHORS[animal][frameIndex] ?? [HAT_BASE_CX, 14];
+  return {
+    dx: cx - HAT_BASE_CX,
+    dy: topY - HAT_BASE_Y,
+    hideStudyGear: HIDE_STUDY_GEAR_FRAMES[animal].includes(frameIndex),
+  };
 }
 
 export function getAnimalFrameIndex({
@@ -369,8 +349,10 @@ export function CompanionSprite({
 
   // Keep square 1:1 sprite aspect grounded cleanly at bottom of allocated box
   const spriteSide = Math.min(width, height);
-  const hatLeftPct = (anchor.dx / 24) * 100;
-  const hatTopPct = (anchor.dy / 24) * 100;
+  const hatHugDy = hat === "sprout" ? 0 : 1;
+  const hatLeftPct = (anchor.dx / 48) * 100;
+  const hatTopPct = ((anchor.dy + hatHugDy) / 48) * 100;
+  const studyTopPct = ((anchor.dy + 8) / 48) * 100;
 
   return (
     <span
@@ -410,22 +392,25 @@ export function CompanionSprite({
         {studying && (
           <svg
             aria-hidden="true"
-            viewBox="0 0 24 24"
+            viewBox="0 0 48 48"
             shapeRendering="crispEdges"
             className="pointer-events-none absolute inset-0 h-full w-full"
             style={{
-              transform: `translate3d(${hatLeftPct}%, ${((anchor.dy + 3) / 24) * 100}%, 0)`,
+              transform: `translate3d(${hatLeftPct}%, ${studyTopPct}%, 0)`,
             }}
           >
-            {/* Study glasses aligned with eyes */}
-            <rect x="11" y="9" width="4" height="3" fill={GLASSES_RIM} />
-            <rect x="12" y="10" width="2" height="1" fill={GLASSES_LENS} />
-            <rect x="15" y="10" width="2" height="1" fill={GLASSES_RIM} />
-            <rect x="17" y="9" width="1" height="3" fill={GLASSES_RIM} />
+            {/* Study glasses aligned with 48x48 eyes */}
+            <rect x="22" y="19" width="7" height="5" fill={GLASSES_RIM} />
+            <rect x="23" y="20" width="5" height="3" fill={GLASSES_LENS} />
+            <rect x="29" y="21" width="3" height="1" fill={GLASSES_RIM} />
+            <rect x="32" y="19" width="4" height="5" fill={GLASSES_RIM} />
+            <rect x="33" y="20" width="2" height="3" fill={GLASSES_LENS} />
+            <rect x="20" y="21" width="2" height="1" fill={GLASSES_RIM} />
             {/* Cozy scholar bandana on collar */}
-            <rect x="10" y="15" width="7" height="2" fill={OUTLINE} />
-            <rect x="11" y="15" width="5" height="1" fill={BANDANA_MAIN} />
-            <rect x="14" y="16" width="2" height="1" fill={BANDANA_SHADOW} />
+            <rect x="20" y="30" width="14" height="3" fill={OUTLINE} />
+            <rect x="21" y="30" width="12" height="2" fill={BANDANA_MAIN} />
+            <rect x="26" y="32" width="5" height="2" fill={BANDANA_MAIN} />
+            <rect x="28" y="32" width="3" height="2" fill={BANDANA_SHADOW} />
           </svg>
         )}
       </span>
@@ -673,7 +658,7 @@ function PixelRainOverlay({
 }
 
 const SCENE_IMAGE_MAP: Partial<Record<CompanionBackgroundId, string>> = {
-  meadow: "/pug-meadow.jpg",
+  meadow: "/scenes/meadow.webp",
   sakura: "/scenes/sakura.webp",
   desk: "/scenes/desk.webp",
   "night-camp": "/scenes/night-camp.webp",
@@ -712,7 +697,7 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
     meadowWeather !== "rain" &&
     background !== "desk" &&
     background !== "night-camp";
-  const sceneSrc = SCENE_IMAGE_MAP[background] ?? "/pug-meadow.jpg";
+  const sceneSrc = SCENE_IMAGE_MAP[background] ?? "/scenes/meadow.webp";
   const animState: "running" | "paused" = suspended || reducedMotion ? "paused" : "running";
   const showParticles = !compact && !reducedMotion;
   const isMeadow = background === "meadow";
@@ -743,8 +728,8 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
         <img
           src={sceneSrc}
           alt=""
-          width={isMeadow ? 512 : 768}
-          height={isMeadow ? 286 : 288}
+          width={768}
+          height={288}
           className={`h-full w-full object-cover object-bottom ${
             isMeadow
               ? "pug-meadow-breeze"
