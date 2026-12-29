@@ -553,7 +553,7 @@ export function SidebarPugRunner({
     if (reducedMotion || isSuspended || isRunning) return;
     const frameTimer = window.setInterval(() => {
       setBehaviorFrame((prev) => (prev + 1) % 2);
-    }, 390);
+    }, 320);
     return () => window.clearInterval(frameTimer);
   }, [isRunning, isSuspended, reducedMotion]);
 

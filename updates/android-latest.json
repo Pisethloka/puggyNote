@@ -1,12 +1,12 @@
 {
-  "version": "2.1.8",
-  "pubDate": "2026-12-29T02:32:00Z",
-  "sha256": "7853c0a4f3bbd70ca573a8d9743f9a63603d7b1c6595b47122584880d00ca951",
+  "version": "2.1.9",
+  "pubDate": "2026-12-29T03:02:00Z",
+  "sha256": "069fe58bb0447d4d7c1725e543c22a768db53e074e4626fdb422f25bd764f467",
   "notes": [
-    "Added a 4-frame golden pixel coin sprite crafted in ArtCraft AniCraft and PhotoCraft with a subtle jewel-like periodic gleam animation.",
-    "Replaced all visible Coins and Paw Coins labels across Wardrobe, Settings, Daily Login Bonus, check-in rewards, shop prices, and insufficient-balance alerts with the crisp pixel coin icon and screen-reader labels.",
-    "Added prefers-reduced-motion handling so coin shimmer pauses cleanly when reduced motion is enabled."
+    "Restored all 5 companion animals (Pug, Cat, Corgi, Bunny, Red Panda) and all 6 hats back to the classic puggyNote side-profile silhouettes from v2.1.5, enhanced cleanly at 2x resolution in ArtCraft AniCraft and PhotoCraft.",
+    "Added crisp 2x sub-pixel highlights, rounded dark side-profile eyes with specular catchlights, nose glints, trailing sprint dust puffs, subtle clipped PhotoCraft fur polish, and 16 smooth animation frames per pet while keeping all 6 high-detail ArtCraft backgrounds, FX sheets, and pixel coin intact.",
+    "Realigned per-frame hat anchors and classic side-profile study glasses/bandana overlays in CompanionArt, and tightened idle behavior frame stepping to 320ms in SidebarPugRunner."
   ],
-  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.8/puggyNote_2.1.8_arm64.apk",
-  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.8"
+  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.9/puggyNote_2.1.9_arm64.apk",
+  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.9"
 }

@@ -21,7 +21,6 @@ export type CompanionBehavior =
   | "behavior-b"
   | "behavior-c";
 
-const OUTLINE = "#241416";
 const BANDANA_MAIN = "#b04a5a";
 const BANDANA_SHADOW = "#7d313d";
 const GLASSES_RIM = "#4d3c3a";
@@ -45,47 +44,48 @@ interface HeadAnchor {
   hideStudyGear?: boolean;
 }
 
-const HAT_BASE_CX = 27;
-const HAT_BASE_Y = 22;
+const HAT_BASE_CX = 29;
+const HAT_BASE_Y = 20;
 
 /**
- * Exact 48x48 logical [head_cx, head_top_y] coordinates exported by Workers 4 & 5.
+ * Exact 48x48 logical [head_cx, head_top_y] coordinates matching the restored classic
+ * side-profile pets (0d7f7df geometry enhanced 2x inside ArtCraft AniCraft + PhotoCraft).
  */
 const HEAD_TOP_ANCHORS: Record<CompanionAnimalId, Record<number, readonly [number, number]>> = {
   pug: {
-    0: [27, 14], 1: [27, 15], 2: [27, 14],
-    3: [30, 17], 4: [31, 14], 5: [30, 17], 6: [31, 15],
-    7: [27, 15], 8: [27, 12],
-    9: [29, 26], 10: [29, 25],
-    11: [28, 14], 12: [28, 15], 13: [33, 27], 14: [34, 28], 15: [30, 20],
-  },
-  corgi: {
-    0: [27, 14], 1: [27, 15], 2: [27, 14],
-    3: [31, 18], 4: [32, 15], 5: [31, 18], 6: [32, 16],
-    7: [27, 15], 8: [27, 12],
-    9: [29, 26], 10: [29, 25],
-    11: [31, 22], 12: [31, 23], 13: [28, 15], 14: [28, 14], 15: [28, 12],
+    0: [29, 20], 1: [29, 18], 2: [29, 20],
+    3: [31, 20], 4: [31, 16], 5: [31, 18], 6: [31, 20],
+    7: [29, 20], 8: [29, 18],
+    9: [33, 34], 10: [33, 32],
+    11: [29, 18], 12: [29, 18], 13: [35, 32], 14: [37, 32], 15: [35, 24],
   },
   cat: {
-    0: [27, 14], 1: [27, 15], 2: [27, 14],
-    3: [31, 18], 4: [33, 16], 5: [32, 18], 6: [31, 17],
-    7: [27, 14], 8: [27, 10],
-    9: [29, 27], 10: [29, 26],
-    11: [27, 14], 12: [27, 15], 13: [31, 25], 14: [31, 26], 15: [28, 22],
+    0: [29, 20], 1: [29, 18], 2: [29, 20],
+    3: [31, 20], 4: [31, 16], 5: [31, 18], 6: [31, 20],
+    7: [29, 20], 8: [29, 18],
+    9: [33, 34], 10: [33, 32],
+    11: [29, 20], 12: [29, 18], 13: [33, 28], 14: [33, 30], 15: [31, 26],
+  },
+  corgi: {
+    0: [29, 20], 1: [29, 18], 2: [29, 20],
+    3: [31, 20], 4: [31, 16], 5: [31, 18], 6: [31, 20],
+    7: [29, 20], 8: [29, 18],
+    9: [33, 34], 10: [33, 32],
+    11: [33, 24], 12: [33, 23], 13: [29, 20], 14: [29, 18], 15: [29, 16],
   },
   bunny: {
-    0: [27, 14], 1: [27, 15], 2: [27, 14],
-    3: [29, 20], 4: [31, 15], 5: [32, 12], 6: [30, 20],
-    7: [27, 14], 8: [27, 10],
-    9: [29, 27], 10: [29, 26],
-    11: [26, 12], 12: [26, 11], 13: [27, 14], 14: [27, 15], 15: [30, 12],
+    0: [29, 20], 1: [29, 18], 2: [29, 20],
+    3: [31, 20], 4: [31, 12], 5: [31, 14], 6: [31, 20],
+    7: [29, 20], 8: [29, 18],
+    9: [33, 34], 10: [33, 32],
+    11: [28, 16], 12: [28, 16], 13: [29, 20], 14: [29, 18], 15: [31, 14],
   },
   "red-panda": {
-    0: [27, 14], 1: [27, 15], 2: [27, 14],
-    3: [31, 18], 4: [32, 16], 5: [32, 18], 6: [31, 17],
-    7: [27, 14], 8: [27, 10],
-    9: [29, 27], 10: [29, 26],
-    11: [26, 12], 12: [26, 11], 13: [28, 17], 14: [28, 18], 15: [30, 17],
+    0: [29, 20], 1: [29, 18], 2: [29, 20],
+    3: [31, 20], 4: [31, 16], 5: [31, 18], 6: [31, 20],
+    7: [29, 20], 8: [29, 18],
+    9: [33, 34], 10: [33, 32],
+    11: [29, 18], 12: [29, 18], 13: [29, 20], 14: [29, 18], 15: [31, 20],
   },
 };
 
@@ -411,10 +411,9 @@ export function CompanionSprite({
 
   // Keep square 1:1 sprite aspect grounded cleanly at bottom of allocated box
   const spriteSide = Math.min(width, height);
-  const hatHugDy = hat === "sprout" ? 0 : 1;
   const hatLeftPct = (anchor.dx / 48) * 100;
-  const hatTopPct = ((anchor.dy + hatHugDy) / 48) * 100;
-  const studyTopPct = ((anchor.dy + 8) / 48) * 100;
+  const hatTopPct = (anchor.dy / 48) * 100;
+  const studyTopPct = (anchor.dy / 48) * 100;
 
   return (
     <span
@@ -461,18 +460,14 @@ export function CompanionSprite({
               transform: `translate3d(${hatLeftPct}%, ${studyTopPct}%, 0)`,
             }}
           >
-            {/* Study glasses aligned with 48x48 eyes */}
-            <rect x="22" y="19" width="7" height="5" fill={GLASSES_RIM} />
-            <rect x="23" y="20" width="5" height="3" fill={GLASSES_LENS} />
-            <rect x="29" y="21" width="3" height="1" fill={GLASSES_RIM} />
-            <rect x="32" y="19" width="4" height="5" fill={GLASSES_RIM} />
-            <rect x="33" y="20" width="2" height="3" fill={GLASSES_LENS} />
-            <rect x="20" y="21" width="2" height="1" fill={GLASSES_RIM} />
-            {/* Cozy scholar bandana on collar */}
-            <rect x="20" y="30" width="14" height="3" fill={OUTLINE} />
-            <rect x="21" y="30" width="12" height="2" fill={BANDANA_MAIN} />
-            <rect x="26" y="32" width="5" height="2" fill={BANDANA_MAIN} />
-            <rect x="28" y="32" width="3" height="2" fill={BANDANA_SHADOW} />
+            {/* Classic side-profile study glasses aligned with eye at x=28..31, y=24..27 */}
+            <rect x="26" y="24" width="8" height="2" fill={GLASSES_RIM} />
+            <rect x="32" y="26" width="2" height="2" fill={GLASSES_LENS} fillOpacity="0.85" />
+            <rect x="26" y="28" width="8" height="2" fill={GLASSES_RIM} />
+            {/* Cozy classic red scholar bandana on neck */}
+            <rect x="24" y="32" width="10" height="4" fill={BANDANA_MAIN} />
+            <rect x="22" y="34" width="4" height="2" fill={BANDANA_SHADOW} />
+            <rect x="26" y="36" width="4" height="2" fill={BANDANA_MAIN} />
           </svg>
         )}
       </span>
