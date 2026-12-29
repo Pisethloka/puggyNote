@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ThemeId } from "@/types/notes";
 import {
   COMPANION_ANIMALS,
@@ -24,6 +24,10 @@ import {
   type MeadowMood,
   type MeadowWeather,
 } from "@/components/CompanionArt";
+import {
+  CompanionForegroundLayer,
+  CompanionMiddleGroundProps,
+} from "@/components/CompanionSceneLayers";
 import { CheckGlyph } from "@/components/icons/UiGlyphs";
 import { spawnClickRipple } from "@/lib/motion";
 
@@ -65,14 +69,60 @@ export function CompanionWardrobePanel({
     target: "buddy" | "hat" | "scene";
   } | null>(null);
   const [previewTick, setPreviewTick] = useState(0);
+  const [previewNote, setPreviewNote] = useState<string | null>(null);
+  const [previewCheer, setPreviewCheer] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const noteTimerRef = useRef<number | null>(null);
+  const cheerTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const sync = () => setReducedMotion(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (noteTimerRef.current !== null) window.clearTimeout(noteTimerRef.current);
+      if (cheerTimerRef.current !== null) window.clearTimeout(cheerTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (reducedMotion) return;
     const id = window.setInterval(() => {
       if (document.hidden) return;
       setPreviewTick((t) => (t + 1) % 24);
     }, 460);
     return () => window.clearInterval(id);
-  }, []);
+  }, [reducedMotion]);
+
+  const handlePreviewPropInteract = useCallback((ev: { message: string; cheer?: boolean }) => {
+    setPreviewNote(ev.message);
+    if (noteTimerRef.current !== null) window.clearTimeout(noteTimerRef.current);
+    noteTimerRef.current = window.setTimeout(() => {
+      setPreviewNote(null);
+      noteTimerRef.current = null;
+    }, 2400);
+
+    if (ev.cheer && !reducedMotion) {
+      setPreviewCheer(true);
+      if (cheerTimerRef.current !== null) window.clearTimeout(cheerTimerRef.current);
+      cheerTimerRef.current = window.setTimeout(() => {
+        setPreviewCheer(false);
+        cheerTimerRef.current = null;
+      }, 1500);
+    } else if (!ev.cheer) {
+      setPreviewCheer(false);
+      if (cheerTimerRef.current !== null) {
+        window.clearTimeout(cheerTimerRef.current);
+        cheerTimerRef.current = null;
+      }
+    }
+  }, [reducedMotion]);
 
   const checkIn = getNextCheckInPreview(profile);
   const mood = themeToMood(theme);
@@ -292,11 +342,24 @@ export function CompanionWardrobePanel({
             meadowMood={mood}
             meadowWeather={previewWeather}
             isNightSky={isNight}
-            reducedMotion={false}
+            reducedMotion={reducedMotion}
             suspended={false}
             isRunning={false}
             phase="init"
             bloomCount={3}
+          />
+          <CompanionMiddleGroundProps
+            background={profile.equippedBackground}
+            isNightSky={isNight}
+            reducedMotion={reducedMotion}
+            suspended={false}
+            isRunning={false}
+            phase="init"
+            bloomCount={3}
+            interactive={true}
+            avoidCenter={true}
+            scale={2}
+            onInteract={handlePreviewPropInteract}
           />
           <div className="pointer-events-none absolute inset-x-0 bottom-1 z-10 flex justify-center">
             <CompanionSprite
@@ -305,18 +368,40 @@ export function CompanionWardrobePanel({
               pose="sit"
               idleTick={previewTick}
               hovered={false}
-              reducedMotion={false}
-              mood="idle"
+              reducedMotion={reducedMotion}
+              mood={previewCheer ? "cheering" : "idle"}
               behavior={
-                (["idle", "behavior-a", "behavior-b", "behavior-c", "cheer"] as const)[
-                  Math.floor(previewTick / 5) % 5
-                ]
+                previewCheer
+                  ? "cheer"
+                  : (["idle", "behavior-a", "behavior-b", "behavior-c", "cheer"] as const)[
+                      Math.floor(previewTick / 5) % 5
+                    ]
               }
               behaviorFrame={previewTick % 2}
               width={96}
               height={104}
             />
           </div>
+          <CompanionForegroundLayer
+            background={profile.equippedBackground}
+            isNightSky={isNight}
+            meadowWeather={previewWeather}
+            reducedMotion={reducedMotion}
+            suspended={false}
+            isRunning={false}
+            phase="init"
+          />
+          <span className="sr-only" role="status" aria-live="polite">
+            {previewNote ?? ""}
+          </span>
+          {previewNote && (
+            <span
+              aria-hidden="true"
+              className="pug-pixel-bubble pug-bubble-pop pointer-events-none absolute right-3 bottom-3 z-20 px-2.5 py-1 font-mono text-[11px] font-semibold"
+            >
+              {previewNote}
+            </span>
+          )}
           <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5">
             {(
               [
@@ -587,6 +672,16 @@ export function CompanionWardrobePanel({
                         isRunning={false}
                         phase="init"
                         bloomCount={2}
+                        compact={true}
+                      />
+                      <CompanionForegroundLayer
+                        background={item.id}
+                        isNightSky={item.id === "night-camp"}
+                        meadowWeather="clear"
+                        reducedMotion={true}
+                        suspended={true}
+                        isRunning={false}
+                        phase="init"
                         compact={true}
                       />
                     </div>

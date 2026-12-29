@@ -43,6 +43,7 @@ import {
   CompanionSprite,
   type MeadowMood,
 } from "@/components/CompanionArt";
+import { CompanionForegroundLayer } from "@/components/CompanionSceneLayers";
 import { CompanionWardrobePanel } from "@/components/CompanionWardrobePanel";
 
 export type SettingsTab = "companion" | "quick" | "writing" | "look" | "timer";
@@ -444,6 +445,16 @@ export function SettingsView({
                 height={60}
               />
             </div>
+            <CompanionForegroundLayer
+              background={companionProfile.equippedBackground}
+              isNightSky={heroMood === "night" || heroMood === "twilight"}
+              meadowWeather="clear"
+              reducedMotion={true}
+              suspended={true}
+              isRunning={false}
+              phase="init"
+              compact={true}
+            />
             <div
               className="absolute inset-x-0 bottom-0 z-20 px-2.5 py-1 text-[11px] font-bold tracking-wide text-white"
               style={{

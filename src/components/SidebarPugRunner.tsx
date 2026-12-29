@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ThemeId } from "@/types/notes";
 import type { AmbientSoundId } from "@/lib/useFocusTimer";
 import {
@@ -23,6 +23,11 @@ import {
   type PugMoodState,
   type StrideIndex,
 } from "@/components/CompanionArt";
+import {
+  CompanionForegroundLayer,
+  CompanionMiddleGroundProps,
+  type PropInteractionEvent,
+} from "@/components/CompanionSceneLayers";
 
 type PugPhase = "init" | "run-right" | "rest-right" | "run-left" | "rest-left";
 
@@ -628,6 +633,29 @@ export function SidebarPugRunner({
     return () => window.clearTimeout(t);
   }, [isRunning]);
 
+  const handlePropInteract = useCallback((ev: PropInteractionEvent) => {
+    if (!cheerActiveRef.current) {
+      setBubbleMessage(ev.message);
+      setBubbleAutoVisible(true);
+      if (petBubbleTimerRef.current !== null) {
+        window.clearTimeout(petBubbleTimerRef.current);
+      }
+      petBubbleTimerRef.current = window.setTimeout(() => {
+        if (!cheerActiveRef.current) {
+          setBubbleAutoVisible(false);
+        }
+      }, 3600);
+    }
+
+    if (ev.cheer && !reducedMotion && !isRunning) {
+      setPetted(true);
+      if (petTimerRef.current !== null) window.clearTimeout(petTimerRef.current);
+      petTimerRef.current = window.setTimeout(() => {
+        setPetted(false);
+      }, 1100);
+    }
+  }, [isRunning, reducedMotion]);
+
   return (
     <div
       ref={trackRef}
@@ -651,7 +679,7 @@ export function SidebarPugRunner({
         backgroundColor: "var(--bg-chrome)",
       }}
     >
-      {/* Pixel companion scene backdrop */}
+      {/* Layer 3 - Background: slowest parallax panoramic scenery */}
       <CompanionSceneBackdrop
         background={activeBackground}
         meadowMood={meadowMood}
@@ -662,6 +690,20 @@ export function SidebarPugRunner({
         isRunning={isRunning}
         phase={phase}
         bloomCount={bloomCount}
+      />
+
+      {/* Layer 2a - Middle ground: interactive cozy props and decorations */}
+      <CompanionMiddleGroundProps
+        background={activeBackground}
+        isNightSky={isNightSky}
+        reducedMotion={reducedMotion}
+        suspended={isSuspended}
+        isRunning={isRunning}
+        phase={phase}
+        bloomCount={bloomCount}
+        interactive={true}
+        scale={pugScale}
+        onInteract={handlePropInteract}
       />
 
       <span className="sr-only" role="status" aria-live="polite">
@@ -810,6 +852,17 @@ export function SidebarPugRunner({
           </span>
         )}
       </button>
+
+      {/* Layer 1 - Foreground: fastest parallax tall grass, rocks, leaves, and corner sprigs */}
+      <CompanionForegroundLayer
+        background={activeBackground}
+        isNightSky={isNightSky}
+        meadowWeather={meadowWeather}
+        reducedMotion={reducedMotion}
+        suspended={isSuspended}
+        isRunning={isRunning}
+        phase={phase}
+      />
     </div>
   );
 }

@@ -858,7 +858,7 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
         contain: "layout paint style",
       }}
     >
-      {/* Lush 16-bit panoramic scene image + scene-locked ArtCraft FX layers */}
+      {/* Layer 3 - Background: slowest parallax panoramic scene + far-horizon depth */}
       <div
         className="absolute"
         style={{
@@ -870,8 +870,8 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
             reducedMotion || compact || phase === "init"
               ? 0
               : phase === "run-right" || phase === "rest-right"
-                ? -6
-                : 6
+                ? -4
+                : 4
           }px, 0, 0)`,
           transition: isRunning
             ? "transform 1650ms cubic-bezier(0.32, 0.04, 0.24, 1)"
@@ -896,6 +896,21 @@ export const CompanionSceneBackdrop = memo(function CompanionSceneBackdrop({
             animationPlayState: animState,
           }}
         />
+
+        {/* Subtle far-horizon atmospheric haze band for deeper separation from the pet */}
+        {!compact && background !== "desk" && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 z-[1] h-[52%]"
+            style={{
+              background: effectiveNight
+                ? "linear-gradient(to bottom, rgba(16, 26, 46, 0.16) 0%, rgba(16, 26, 46, 0) 100%)"
+                : background === "snow-cabin"
+                  ? "linear-gradient(to bottom, rgba(226, 242, 255, 0.2) 0%, rgba(226, 242, 255, 0) 100%)"
+                  : "linear-gradient(to bottom, rgba(255, 248, 224, 0.1) 0%, rgba(255, 248, 224, 0) 100%)",
+            }}
+          />
+        )}
 
         {/* Scene-locked 8:3 overlay container anchored to bottom to match object-bottom */}
         {!isMeadow && showParticles && (
