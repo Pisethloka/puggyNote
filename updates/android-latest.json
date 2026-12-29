@@ -1,12 +1,12 @@
 {
-  "version": "2.1.9",
-  "pubDate": "2026-12-29T03:02:00Z",
-  "sha256": "069fe58bb0447d4d7c1725e543c22a768db53e074e4626fdb422f25bd764f467",
+  "version": "2.1.10",
+  "pubDate": "2026-12-29T10:14:38Z",
+  "sha256": "a1a274c7b45ea03ab58ea87917f2d4fac830cf63b860a8172b4a376d00d861d0",
   "notes": [
-    "Restored all 5 companion animals (Pug, Cat, Corgi, Bunny, Red Panda) and all 6 hats back to the classic puggyNote side-profile silhouettes from v2.1.5, enhanced cleanly at 2x resolution in ArtCraft AniCraft and PhotoCraft.",
-    "Added crisp 2x sub-pixel highlights, rounded dark side-profile eyes with specular catchlights, nose glints, trailing sprint dust puffs, subtle clipped PhotoCraft fur polish, and 16 smooth animation frames per pet while keeping all 6 high-detail ArtCraft backgrounds, FX sheets, and pixel coin intact.",
-    "Realigned per-frame hat anchors and classic side-profile study glasses/bandana overlays in CompanionArt, and tightened idle behavior frame stepping to 320ms in SidebarPugRunner."
+    "Updated all 5 companion pets (Pug, Cat, Corgi, Bunny, Red Panda) with 16 expressive pixel animation frames each from the new sprite sheet.",
+    "Updated all 6 hats (Sprout, Beanie, Headphones, Graduation Cap, Wizard, Crown) with crisp halo-free cutouts and separate full-size wardrobe preview icons.",
+    "Calibrated per-frame skull-crown hat anchors and studying glasses alignment across all 80 animation frames."
   ],
-  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.9/puggyNote_2.1.9_arm64.apk",
-  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.9"
+  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.10/puggyNote_2.1.10_arm64.apk",
+  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.10"
 }

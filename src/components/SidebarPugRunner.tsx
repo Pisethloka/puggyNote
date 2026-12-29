@@ -702,7 +702,7 @@ export function SidebarPugRunner({
         {pugMood === "napping" && !reducedMotion && (
           <span
             aria-hidden="true"
-            className="pug-zzz-float pointer-events-none absolute -top-2.5 right-0 font-mono text-[9.5px] font-bold text-[#f7f1e5] drop-shadow-[0_1px_0_rgba(36,20,22,0.9)] select-none"
+            className="pug-zzz-float pointer-events-none absolute -top-3.5 -right-1 font-mono text-[9.5px] font-bold text-[#f7f1e5] drop-shadow-[0_1px_0_rgba(36,20,22,0.9)] select-none"
           >
             zZz
           </span>
