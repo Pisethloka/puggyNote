@@ -1459,6 +1459,28 @@
   }
 }
 
+/* ArtCraft pixel coin jewel-like periodic gleam across 4 frames */
+.pug-coin-gleam {
+  animation: pug-coin-gleam 3.6s steps(1, end) infinite;
+}
+
+@keyframes pug-coin-gleam {
+  0%,
+  70%,
+  100% {
+    transform: translate3d(0%, 0, 0);
+  }
+  74% {
+    transform: translate3d(-25%, 0, 0);
+  }
+  80% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  86% {
+    transform: translate3d(-75%, 0, 0);
+  }
+}
+
 @keyframes pug-sit-settle {
   0% {
     transform: scaleX(1.08) scaleY(0.9) translateY(1px);
@@ -2410,7 +2432,8 @@ figure.group:hover .tiptap-image-resize-handle,
   .pug-boat-bob,
   .pug-window-cloud,
   .pug-window-bird,
-  .pug-warm-breath {
+  .pug-warm-breath,
+  .pug-coin-gleam {
     animation: none !important;
   }
   .timer-segment-thumb,

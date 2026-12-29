@@ -1,12 +1,12 @@
 {
-  "version": "2.1.7",
-  "pubDate": "2026-12-29T02:26:00Z",
-  "sha256": "3b7a72216a97bad3550c1f8d65b3b7d34563559946052e47ef8daba1a5ce0bfd",
+  "version": "2.1.8",
+  "pubDate": "2026-12-29T02:32:00Z",
+  "sha256": "7853c0a4f3bbd70ca573a8d9743f9a63603d7b1c6595b47122584880d00ca951",
   "notes": [
-    "Rebuilt all 6 companion scenes (Sunny Meadow, Sakura Park, Cozy Study Desk, Starry Night Camp, Snowy Pine Cabin, and Ocean Boardwalk) directly in ArtCraft VectorCraft and PhotoCraft at 384x144 logical resolution (2x nearest to 768x288) with Texture Grain layers and dense Pixel Details textures.",
-    "Rebuilt all 5 companion pets (Pug, Calico Cat, Corgi, Bunny, Red Panda) and all 6 unlockable hats at 48x48 logical resolution (4x detail area, 2x nearest to 96x96 per frame) in ArtCraft AniCraft with selective colored outlines, 5-to-6 tone fur ramps, and clipped PhotoCraft Overlay fur grain.",
-    "Updated CompanionArt to load lossless meadow.webp, unified 768x288 scene sizing, exact 48x48 per-frame hat anchors, and crisp 48x48 study glasses and scholar bandana overlays."
+    "Added a 4-frame golden pixel coin sprite crafted in ArtCraft AniCraft and PhotoCraft with a subtle jewel-like periodic gleam animation.",
+    "Replaced all visible Coins and Paw Coins labels across Wardrobe, Settings, Daily Login Bonus, check-in rewards, shop prices, and insufficient-balance alerts with the crisp pixel coin icon and screen-reader labels.",
+    "Added prefers-reduced-motion handling so coin shimmer pauses cleanly when reduced motion is enabled."
   ],
-  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.7/puggyNote_2.1.7_arm64.apk",
-  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.7"
+  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.8/puggyNote_2.1.8_arm64.apk",
+  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.8"
 }

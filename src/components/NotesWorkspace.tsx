@@ -92,7 +92,7 @@ import {
   saveCompanionProfile,
   type CompanionProfileState,
 } from "@/lib/companion";
-import { CompanionSprite } from "@/components/CompanionArt";
+import { CoinAmount, CompanionSprite } from "@/components/CompanionArt";
 import type { SettingsTab } from "@/components/SettingsView";
 import { StyledSelect, type StyledSelectOption } from "@/components/StyledSelect";
 import { Sidebar, type DragPayload } from "@/components/Sidebar";
@@ -3976,8 +3976,14 @@ export function NotesWorkspace() {
                         <p className="text-[13.5px] font-bold text-[var(--text-primary)]">
                           Daily Login Bonus
                         </p>
-                        <p className="text-[12px] text-[var(--text-secondary)]">
-                          Day {preview.dayInCycle}: +{preview.rewardXp} XP and Paw Coins
+                        <p className="flex flex-wrap items-center gap-1 text-[12px] text-[var(--text-secondary)]">
+                          <span>Day {preview.dayInCycle}: +{preview.rewardXp} XP &amp;</span>
+                          <CoinAmount
+                            amount={preview.rewardXp}
+                            prefix="+"
+                            size={14}
+                            className="font-semibold text-[var(--accent)]"
+                          />
                         </p>
                       </div>
                     </div>

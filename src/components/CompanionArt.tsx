@@ -267,6 +267,68 @@ function FxSprite({
   );
 }
 
+export function PixelCoinIcon({
+  size = 16,
+  animated = false,
+  className = "",
+}: {
+  size?: number;
+  animated?: boolean;
+  className?: string;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`inline-block shrink-0 overflow-hidden align-middle ${className}`}
+      style={{ width: `${size}px`, height: `${size}px` }}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/sprites/coin.webp"
+        alt=""
+        width={192}
+        height={48}
+        decoding="async"
+        draggable={false}
+        className={`block h-full select-none ${animated ? "pug-coin-gleam" : ""}`}
+        style={{
+          width: "400%",
+          maxWidth: "none",
+          imageRendering: "pixelated",
+          transform: animated ? undefined : "translate3d(0, 0, 0)",
+        }}
+      />
+    </span>
+  );
+}
+
+export function CoinAmount({
+  amount,
+  size = 16,
+  animated = false,
+  prefix = "",
+  className = "",
+}: {
+  amount: number;
+  size?: number;
+  animated?: boolean;
+  prefix?: string;
+  className?: string;
+}) {
+  return (
+    <span
+      aria-label={`${prefix}${amount} coins`}
+      className={`inline-flex items-center gap-1 tabular-nums ${className}`}
+    >
+      <PixelCoinIcon size={size} animated={animated} />
+      <span>
+        {prefix}
+        {amount}
+      </span>
+    </span>
+  );
+}
+
 export function PixelHatPreview({ hat, size = 40 }: { hat: CompanionHatId; size?: number }) {
   if (hat === "none") {
     return (

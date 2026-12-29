@@ -38,6 +38,7 @@ import {
   type CompanionProfileState,
 } from "@/lib/companion";
 import {
+  CoinAmount,
   CompanionSceneBackdrop,
   CompanionSprite,
   type MeadowMood,
@@ -476,14 +477,14 @@ export function SettingsView({
                   )}
                 </span>
                 <span
-                  className="rounded-full border px-2.5 py-0.5 text-[11.5px] font-bold"
+                  className="inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11.5px] font-bold"
                   style={{
                     borderColor: "var(--border-subtle)",
                     backgroundColor: "var(--bg-canvas)",
                     color: "var(--text-primary)",
                   }}
                 >
-                  {xpStats.pawCoins} Coins
+                  <CoinAmount amount={xpStats.pawCoins} size={15} animated />
                 </span>
               </div>
             </div>

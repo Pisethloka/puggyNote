@@ -16,8 +16,10 @@ import {
   type CompanionProfileState,
 } from "@/lib/companion";
 import {
+  CoinAmount,
   CompanionSceneBackdrop,
   CompanionSprite,
+  PixelCoinIcon,
   PixelHatPreview,
   type MeadowMood,
   type MeadowWeather,
@@ -56,7 +58,10 @@ export function CompanionWardrobePanel({
   const [category, setCategory] = useState<ShopCategory>("animals");
   const [previewWeather, setPreviewWeather] = useState<MeadowWeather>("clear");
   const [nameDraft, setNameDraft] = useState(profile.displayName);
-  const [shopError, setShopError] = useState<string | null>(null);
+  const [shopError, setShopError] = useState<{
+    missing: number;
+    target: "buddy" | "hat" | "scene";
+  } | null>(null);
   const [previewTick, setPreviewTick] = useState(0);
 
   useEffect(() => {
@@ -93,7 +98,7 @@ export function CompanionWardrobePanel({
       return;
     }
     if (pawCoins < cost) {
-      setShopError(`Need ${cost - pawCoins} more Paw Coins to unlock this buddy.`);
+      setShopError({ missing: cost - pawCoins, target: "buddy" });
       return;
     }
     const next = saveCompanionProfile({
@@ -113,7 +118,7 @@ export function CompanionWardrobePanel({
       return;
     }
     if (pawCoins < cost) {
-      setShopError(`Need ${cost - pawCoins} more Paw Coins to unlock this hat.`);
+      setShopError({ missing: cost - pawCoins, target: "hat" });
       return;
     }
     const next = saveCompanionProfile({
@@ -133,7 +138,7 @@ export function CompanionWardrobePanel({
       return;
     }
     if (pawCoins < cost) {
-      setShopError(`Need ${cost - pawCoins} more Paw Coins to unlock this scene.`);
+      setShopError({ missing: cost - pawCoins, target: "scene" });
       return;
     }
     const next = saveCompanionProfile({
@@ -161,7 +166,9 @@ export function CompanionWardrobePanel({
               Daily Login &amp; Profile
             </h2>
             <p className="text-[12.5px] text-[var(--text-secondary)]">
-              Saved on this device. Claim once a day to earn XP and Paw Coins.
+              Saved on this device. Claim once a day to earn XP and{" "}
+              <PixelCoinIcon size={14} className="-translate-y-[1px]" />
+              <span className="sr-only">coins</span>.
             </p>
           </div>
           <span
@@ -172,7 +179,7 @@ export function CompanionWardrobePanel({
               color: "var(--accent)",
             }}
           >
-            {pawCoins} Paw Coins
+            <CoinAmount amount={pawCoins} size={18} animated />
           </span>
         </div>
 
@@ -260,7 +267,7 @@ export function CompanionWardrobePanel({
                     color: claimed || isToday ? "var(--accent)" : "var(--text-primary)",
                   }}
                 >
-                  {claimed ? "Done" : `+${reward}`}
+                  {claimed ? "Done" : <CoinAmount amount={reward} prefix="+" size={13} />}
                 </span>
               </div>
             );
@@ -378,14 +385,16 @@ export function CompanionWardrobePanel({
         {shopError && (
           <p
             role="alert"
-            className="rounded-xl border px-3.5 py-2.5 text-[13px] font-medium"
+            className="flex flex-wrap items-center gap-1 rounded-xl border px-3.5 py-2.5 text-[13px] font-medium"
             style={{
               borderColor: "var(--danger)",
               backgroundColor: "var(--bg-elevated)",
               color: "var(--danger)",
             }}
           >
-            {shopError}
+            <span>Need</span>
+            <CoinAmount amount={shopError.missing} size={15} className="font-bold" />
+            <span>more to unlock this {shopError.target}.</span>
           </p>
         )}
 
@@ -433,7 +442,13 @@ export function CompanionWardrobePanel({
                       className="mt-1.5 text-[12px] font-bold tabular-nums"
                       style={{ color: equipped || !unlocked ? "var(--accent)" : "var(--text-secondary)" }}
                     >
-                      {equipped ? "Equipped" : unlocked ? "Tap to equip" : `${item.cost} Coins`}
+                      {equipped ? (
+                        "Equipped"
+                      ) : unlocked ? (
+                        "Tap to equip"
+                      ) : (
+                        <CoinAmount amount={item.cost} size={15} />
+                      )}
                     </p>
                   </div>
                 </button>
@@ -479,7 +494,13 @@ export function CompanionWardrobePanel({
                       className="mt-1.5 text-[12px] font-bold tabular-nums"
                       style={{ color: equipped || !unlocked ? "var(--accent)" : "var(--text-secondary)" }}
                     >
-                      {equipped ? "Equipped" : unlocked ? "Tap to equip" : `${item.cost} Coins`}
+                      {equipped ? (
+                        "Equipped"
+                      ) : unlocked ? (
+                        "Tap to equip"
+                      ) : (
+                        <CoinAmount amount={item.cost} size={15} />
+                      )}
                     </p>
                   </div>
                 </button>
@@ -534,7 +555,13 @@ export function CompanionWardrobePanel({
                       className="shrink-0 text-[12px] font-bold tabular-nums"
                       style={{ color: equipped || !unlocked ? "var(--accent)" : "var(--text-secondary)" }}
                     >
-                      {equipped ? "Equipped" : unlocked ? "Equip" : `${item.cost} Coins`}
+                      {equipped ? (
+                        "Equipped"
+                      ) : unlocked ? (
+                        "Equip"
+                      ) : (
+                        <CoinAmount amount={item.cost} size={15} />
+                      )}
                     </span>
                   </div>
                 </button>
