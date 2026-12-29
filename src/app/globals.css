@@ -1247,6 +1247,70 @@
   }
 }
 
+/* 3-layer companion diorama prop animations */
+.pug-prop-bounce {
+  animation: pug-prop-bounce 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes pug-prop-bounce {
+  0%,
+  100% {
+    transform: translateY(0) scaleY(1);
+  }
+  35% {
+    transform: translateY(-6px) scaleY(1.08);
+  }
+  65% {
+    transform: translateY(0) scaleY(0.92);
+  }
+}
+
+.pug-prop-wiggle {
+  animation: pug-prop-wiggle 520ms ease-in-out;
+}
+
+@keyframes pug-prop-wiggle {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  20% {
+    transform: rotate(-7deg);
+  }
+  45% {
+    transform: rotate(6deg);
+  }
+  70% {
+    transform: rotate(-3deg);
+  }
+}
+
+.pug-prop-burst {
+  animation: pug-prop-burst 850ms ease-out both;
+}
+
+@keyframes pug-prop-burst {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 2px, 0) scale(0.6);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) scale(1.1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pug-prop-bounce,
+  .pug-prop-wiggle,
+  .pug-prop-burst {
+    animation: none;
+  }
+}
+
 .hljs {
   color: var(--text-primary);
 }

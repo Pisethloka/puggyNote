@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type { ThemeId } from "@/types/notes";
 import type { AmbientSoundId } from "@/lib/useFocusTimer";
 
@@ -491,7 +491,6 @@ const MeadowBackdrop = memo(function MeadowBackdrop({
   reducedMotion,
   isRunning,
   phase,
-  bloomCount,
 }: {
   meadowMood: MeadowMood;
   meadowWeather: MeadowWeather;
@@ -499,7 +498,6 @@ const MeadowBackdrop = memo(function MeadowBackdrop({
   reducedMotion: boolean;
   isRunning: boolean;
   phase: PugPhase;
-  bloomCount: number;
 }) {
   return (
     <div
@@ -507,6 +505,7 @@ const MeadowBackdrop = memo(function MeadowBackdrop({
       className={`pug-meadow-sky-${meadowMood} pug-meadow-weather-${meadowWeather} pointer-events-none absolute inset-0 z-0 overflow-hidden select-none`}
       style={{ contain: "layout paint style", backgroundColor: "#2f5d48" }}
     >
+      {/* Layer 3 - Background: slowest parallax distant meadow hills, trees & sky */}
       <div
         className="absolute"
         style={{
@@ -518,8 +517,8 @@ const MeadowBackdrop = memo(function MeadowBackdrop({
             reducedMotion || phase === "init"
               ? 0
               : phase === "run-right" || phase === "rest-right"
-                ? -6
-                : 6
+                ? -4
+                : 4
           }px, 0, 0)`,
           transition: isRunning
             ? `transform ${RUN_DURATION_MS}ms cubic-bezier(0.32, 0.04, 0.24, 1)`
@@ -604,103 +603,6 @@ const MeadowBackdrop = memo(function MeadowBackdrop({
           />
         </svg>
       )}
-
-      {/* Animated swaying pixel foreground grass blades & tiny meadow flowers */}
-      <svg
-        width="240"
-        height="24"
-        viewBox="0 0 120 12"
-        preserveAspectRatio="xMidYMax slice"
-        shapeRendering="crispEdges"
-        className="absolute inset-x-0 bottom-0 h-[24px] w-full"
-      >
-        <g className="pug-blade-sway-a" style={{ transformOrigin: "10px 12px" }}>
-          <rect x="6" y="9" width="1" height="3" fill={MEADOW_GRASS_DARK} />
-          <rect x="7" y="10" width="1" height="2" fill={MEADOW_GRASS_MID} />
-          <rect x="9" y="8" width="1" height="4" fill={MEADOW_GRASS_BRIGHT} />
-          <rect x="13" y="9" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-          <rect x="14" y="8" width="1" height="1" fill={MEADOW_FLOWER_GOLD} />
-          <rect x="14" y="10" width="1" height="2" fill={MEADOW_GRASS_MID} />
-        </g>
-        <g className="pug-blade-sway-b" style={{ transformOrigin: "34px 12px" }}>
-          <rect x="29" y="9" width="1" height="3" fill={MEADOW_GRASS_MID} />
-          <rect x="31" y="7" width="1" height="5" fill={MEADOW_GRASS_BRIGHT} />
-          <rect x="33" y="10" width="1" height="2" fill={MEADOW_GRASS_DARK} />
-          <rect x="38" y="8" width="1" height="1" fill={MEADOW_FLOWER_PINK} />
-          <rect x="38" y="9" width="1" height="3" fill={MEADOW_GRASS_MID} />
-        </g>
-        <g className="pug-blade-sway-a" style={{ transformOrigin: "62px 12px" }}>
-          <rect x="55" y="10" width="1" height="2" fill={MEADOW_GRASS_DARK} />
-          <rect x="57" y="8" width="1" height="4" fill={MEADOW_GRASS_MID} />
-          <rect x="59" y="9" width="1" height="3" fill={MEADOW_GRASS_BRIGHT} />
-          <rect x="64" y="9" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-          <rect x="64" y="10" width="1" height="2" fill={MEADOW_GRASS_DARK} />
-        </g>
-        <g className="pug-blade-sway-b" style={{ transformOrigin: "88px 12px" }}>
-          <rect x="82" y="9" width="1" height="3" fill={MEADOW_GRASS_DARK} />
-          <rect x="84" y="8" width="1" height="4" fill={MEADOW_GRASS_MID} />
-          <rect x="86" y="10" width="1" height="2" fill={MEADOW_GRASS_BRIGHT} />
-          <rect x="91" y="8" width="1" height="1" fill={MEADOW_FLOWER_GOLD} />
-          <rect x="91" y="9" width="1" height="3" fill={MEADOW_GRASS_DARK} />
-        </g>
-        <g className="pug-blade-sway-a" style={{ transformOrigin: "108px 12px" }}>
-          <rect x="103" y="9" width="1" height="3" fill={MEADOW_GRASS_MID} />
-          <rect x="105" y="7" width="1" height="5" fill={MEADOW_GRASS_BRIGHT} />
-          <rect x="108" y="8" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-          <rect x="109" y="9" width="1" height="1" fill={MEADOW_FLOWER_PINK} />
-          <rect x="109" y="10" width="1" height="2" fill={MEADOW_GRASS_DARK} />
-          <rect x="113" y="9" width="1" height="3" fill={MEADOW_GRASS_DARK} />
-        </g>
-
-        {/* Session-blooming meadow milestones (1 flower/lantern per completed focus session today, up to 6) */}
-        {bloomCount >= 1 && (
-          <g className="pug-blade-sway-b" style={{ transformOrigin: "21px 12px" }}>
-            <rect x="21" y="9" width="1" height="3" fill={MEADOW_GRASS_MID} />
-            <rect x="20" y="8" width="1" height="1" fill={MEADOW_FLOWER_PINK} />
-            <rect x="22" y="8" width="1" height="1" fill={MEADOW_FLOWER_PINK} />
-            <rect x="21" y="7" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-            <rect x="21" y="8" width="1" height="1" fill={MEADOW_FLOWER_GOLD} />
-          </g>
-        )}
-        {bloomCount >= 2 && (
-          <g className="pug-blade-sway-a" style={{ transformOrigin: "47px 12px" }}>
-            <rect x="47" y="9" width="1" height="3" fill={MEADOW_GRASS_BRIGHT} />
-            <rect x="46" y="8" width="1" height="1" fill={MEADOW_FLOWER_GOLD} />
-            <rect x="48" y="8" width="1" height="1" fill={MEADOW_FLOWER_GOLD} />
-            <rect x="47" y="7" width="1" height="1" fill={MEADOW_FLOWER_GOLD} />
-          </g>
-        )}
-        {bloomCount >= 3 && (
-          <g>
-            <rect x="73" y="9" width="2" height="3" fill="#e9dfc7" />
-            <rect x="72" y="7" width="4" height="2" fill="#b84a5a" />
-            <rect x="73" y="7" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-            <rect x="75" y="8" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-          </g>
-        )}
-        {bloomCount >= 4 && (
-          <g className="pug-blade-sway-b" style={{ transformOrigin: "97px 12px" }}>
-            <rect x="97" y="9" width="1" height="3" fill={MEADOW_GRASS_MID} />
-            <rect x="96" y="7" width="1" height="2" fill={MEADOW_FLOWER_BLUE} />
-            <rect x="98" y="8" width="1" height="1" fill={MEADOW_FLOWER_BLUE} />
-            <rect x="97" y="7" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-          </g>
-        )}
-        {bloomCount >= 5 && (
-          <g className="pug-blade-sway-a" style={{ transformOrigin: "36px 12px" }}>
-            <rect x="36" y="9" width="1" height="3" fill={MEADOW_GRASS_BRIGHT} />
-            <rect x="35" y="8" width="3" height="1" fill={MEADOW_FLOWER_LILAC} />
-            <rect x="36" y="7" width="1" height="1" fill={MEADOW_FLOWER_WHITE} />
-          </g>
-        )}
-        {bloomCount >= 6 && (
-          <g>
-            <rect x="88" y="7" width="1" height="5" fill={OUTLINE} />
-            <rect x="87" y="5" width="3" height="3" fill={OUTLINE} />
-            <rect x="88" y="6" width="1" height="1" fill="#ffe785" />
-          </g>
-        )}
-      </svg>
 
       {/* Floating pixel pollen motes (day/sunset) or drifting glowing fireflies (twilight/night) */}
       <span
@@ -790,6 +692,318 @@ const MeadowBackdrop = memo(function MeadowBackdrop({
       {meadowWeather === "warm" && (
         <div className="pug-meadow-warm-glow pointer-events-none absolute inset-0 z-[4]" />
       )}
+    </div>
+  );
+});
+
+const MeadowMiddleGroundProps = memo(function MeadowMiddleGroundProps({
+  isNightSky,
+  reducedMotion,
+  isRunning,
+  phase,
+  bloomCount,
+  onInteract,
+}: {
+  isNightSky: boolean;
+  reducedMotion: boolean;
+  isRunning: boolean;
+  phase: PugPhase;
+  bloomCount: number;
+  onInteract: (ev: { message: string; cheer?: boolean }) => void;
+}) {
+  const [lanternLit, setLanternLit] = useState<boolean | null>(null);
+  const [bursts, setBursts] = useState<Record<string, number>>({});
+  const [animating, setAnimating] = useState<Record<string, boolean>>({});
+  const timersRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      Object.values(timers).forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
+
+  const shiftX =
+    reducedMotion || phase === "init"
+      ? 0
+      : phase === "run-right" || phase === "rest-right"
+        ? -7
+        : 7;
+  const lit = lanternLit ?? isNightSky;
+
+  const trigger = (
+    id: string,
+    message: string,
+    cheer: boolean,
+    e: React.MouseEvent
+  ) => {
+    e.stopPropagation();
+    if (!reducedMotion) {
+      setBursts((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }));
+      setAnimating((prev) => ({ ...prev, [id]: true }));
+      if (timersRef.current[id]) window.clearTimeout(timersRef.current[id]);
+      timersRef.current[id] = window.setTimeout(() => {
+        setAnimating((prev) => ({ ...prev, [id]: false }));
+      }, 900);
+    }
+    onInteract({ message, cheer });
+  };
+
+  return (
+    <div
+      className="pointer-events-none absolute inset-0 z-[9] overflow-hidden select-none"
+      role="group"
+      aria-label="Interactive meadow objects"
+    >
+      <div
+        className="pointer-events-none absolute"
+        style={{
+          top: 0,
+          right: -14,
+          bottom: 0,
+          left: -14,
+          transform: `translate3d(${shiftX}px, 0, 0)`,
+          transition: isRunning
+            ? `transform ${RUN_DURATION_MS}ms cubic-bezier(0.32, 0.04, 0.24, 1)`
+            : "transform 700ms ease-out",
+        }}
+      >
+        {/* Session-blooming meadow milestones tucked behind foreground grass */}
+        {bloomCount > 0 && (
+          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-[6px]">
+            {[
+              { left: "24%", color: MEADOW_FLOWER_PINK, core: MEADOW_FLOWER_GOLD },
+              { left: "44%", color: MEADOW_FLOWER_GOLD, core: MEADOW_FLOWER_WHITE },
+              { left: "66%", color: MEADOW_FLOWER_BLUE, core: MEADOW_FLOWER_WHITE },
+              { left: "82%", color: MEADOW_FLOWER_LILAC, core: MEADOW_FLOWER_WHITE },
+            ]
+              .slice(0, Math.min(4, bloomCount))
+              .map((b, i) => (
+                <svg
+                  key={i}
+                  width="12"
+                  height="12"
+                  viewBox="0 0 6 6"
+                  shapeRendering="crispEdges"
+                  className="pug-blade-sway-b absolute bottom-0"
+                  style={{ transformOrigin: "center bottom", animationDelay: `${-i * 0.7}s` }}
+                >
+                  <rect x="2" y="3" width="2" height="3" fill={MEADOW_GRASS_MID} />
+                  <rect x="1" y="1" width="4" height="2" fill={b.color} />
+                  <rect x="2" y="0" width="2" height="1" fill={b.color} />
+                  <rect x="2" y="1" width="2" height="1" fill={b.core} />
+                </svg>
+              ))}
+          </div>
+        )}
+
+        {/* Interactive Wildflower & Clover Cluster */}
+        <button
+          type="button"
+          aria-label="Click wildflowers and clover"
+          title="Click wildflowers"
+          onClick={(e) => trigger("flowers", "Smells like spring!", false, e)}
+          className="pointer-events-auto absolute bottom-0 flex min-h-[36px] min-w-[36px] -translate-x-1/2 cursor-pointer items-end justify-center pb-[5px] transition-transform duration-150 hover:scale-105 focus-visible:outline-2 active:scale-95"
+          style={{ left: "34%" }}
+        >
+          <span
+            key={animating.flowers ? bursts.flowers : "idle"}
+            className={`relative inline-flex items-end ${animating.flowers ? "pug-prop-wiggle" : ""}`}
+            style={{ transformOrigin: "center bottom" }}
+          >
+            <svg width="24" height="20" viewBox="0 0 12 10" shapeRendering="crispEdges" aria-hidden="true">
+              <rect x="2" y="6" width="1" height="4" fill={MEADOW_GRASS_DARK} />
+              <rect x="1" y="4" width="3" height="2" fill={MEADOW_FLOWER_WHITE} />
+              <rect x="2" y="5" width="1" height="1" fill={MEADOW_FLOWER_GOLD} />
+              <rect x="6" y="5" width="1" height="5" fill={MEADOW_GRASS_MID} />
+              <rect x="5" y="3" width="3" height="2" fill={MEADOW_FLOWER_PINK} />
+              <rect x="6" y="4" width="1" height="1" fill="#fff6cf" />
+              <rect x="10" y="6" width="1" height="4" fill={MEADOW_GRASS_DARK} />
+              <rect x="9" y="4" width="3" height="2" fill={MEADOW_FLOWER_GOLD} />
+            </svg>
+            {(bursts.flowers ?? 0) > 0 && !reducedMotion && (
+              <span key={bursts.flowers} aria-hidden="true" className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2">
+                <span className="pug-prop-burst absolute -left-2 h-[3px] w-[3px]" style={{ backgroundColor: "#fff8d6" }} />
+                <span className="pug-prop-burst absolute left-1 h-[3px] w-[3px]" style={{ backgroundColor: MEADOW_FLOWER_PINK, animationDelay: "70ms" }} />
+              </span>
+            )}
+          </span>
+        </button>
+
+        {/* Interactive Mossy Red Mushroom */}
+        <button
+          type="button"
+          aria-label="Click red mushroom"
+          title="Click mushroom"
+          onClick={(e) => trigger("mushroom", "Boing! Soft cap!", true, e)}
+          className="pointer-events-auto absolute bottom-0 flex min-h-[36px] min-w-[36px] -translate-x-1/2 cursor-pointer items-end justify-center pb-[5px] transition-transform duration-150 hover:scale-105 focus-visible:outline-2 active:scale-95"
+          style={{ left: "54%" }}
+        >
+          <span
+            key={animating.mushroom ? bursts.mushroom : "idle"}
+            className={`relative inline-flex items-end ${animating.mushroom ? "pug-prop-bounce" : ""}`}
+            style={{ transformOrigin: "center bottom" }}
+          >
+            <svg width="24" height="20" viewBox="0 0 12 10" shapeRendering="crispEdges" aria-hidden="true">
+              <rect x="2" y="7" width="3" height="3" fill="#6f7a7c" />
+              <rect x="2" y="7" width="2" height="1" fill={MEADOW_GRASS_BRIGHT} />
+              <rect x="6" y="5" width="3" height="5" fill="#f0e2c6" />
+              <rect x="4" y="2" width="7" height="3" fill="#d14b4b" />
+              <rect x="5" y="1" width="5" height="1" fill="#e0665e" />
+              <rect x="5" y="3" width="1" height="1" fill="#fff7e6" />
+              <rect x="8" y="2" width="1" height="1" fill="#fff7e6" />
+              <rect x="4" y="5" width="7" height="1" fill="#8f2c2c" />
+            </svg>
+            {(bursts.mushroom ?? 0) > 0 && !reducedMotion && (
+              <span key={bursts.mushroom} aria-hidden="true" className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2">
+                <span className="pug-prop-burst absolute -left-2 h-[3px] w-[3px]" style={{ backgroundColor: "#fff3c4" }} />
+                <span className="pug-prop-burst absolute left-1 h-[3px] w-[3px]" style={{ backgroundColor: "#f26b6b", animationDelay: "70ms" }} />
+              </span>
+            )}
+          </span>
+        </button>
+
+        {/* Interactive Cozy Meadow Lantern */}
+        <button
+          type="button"
+          aria-label="Toggle cozy meadow lantern"
+          aria-pressed={lit}
+          title="Toggle lantern"
+          onClick={(e) => {
+            const next = !lit;
+            setLanternLit(next);
+            trigger(
+              "lantern",
+              next ? "Warm lantern glow!" : "Saving lantern light!",
+              false,
+              e
+            );
+          }}
+          className="pointer-events-auto absolute bottom-0 flex min-h-[36px] min-w-[36px] -translate-x-1/2 cursor-pointer items-end justify-center pb-[4px] transition-transform duration-150 hover:scale-105 focus-visible:outline-2 active:scale-95"
+          style={{ left: "73%" }}
+        >
+          <span
+            key={animating.lantern ? bursts.lantern : "idle"}
+            className={`relative inline-flex items-end ${animating.lantern ? "pug-prop-wiggle" : ""}`}
+            style={{ transformOrigin: "center bottom" }}
+          >
+            <svg width="20" height="28" viewBox="0 0 10 14" shapeRendering="crispEdges" aria-hidden="true" className="overflow-visible">
+              {lit && <circle cx="6.5" cy="5.5" r="6.5" fill="rgba(255,214,102,0.34)" />}
+              <rect x="2" y="12" width="4" height="2" fill="#5a3b2a" />
+              <rect x="3" y="2" width="2" height="10" fill="#7c523a" />
+              <rect x="5" y="2" width="3" height="1" fill="#7c523a" />
+              <rect x="4" y="4" width="5" height="1" fill="#3a3f47" />
+              <rect x="5" y="5" width="3" height="3" fill={lit ? "#ffe37a" : "#7c8996"} />
+              {lit && <rect x="6" y="6" width="1" height="1" fill="#fffdf0" />}
+              <rect x="4" y="8" width="5" height="1" fill="#3a3f47" />
+            </svg>
+            {(bursts.lantern ?? 0) > 0 && !reducedMotion && (
+              <span key={bursts.lantern} aria-hidden="true" className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2">
+                <span className="pug-prop-burst absolute -left-1 h-[3px] w-[3px]" style={{ backgroundColor: "#ffe28a" }} />
+                <span className="pug-prop-burst absolute left-2 h-[3px] w-[3px]" style={{ backgroundColor: "#fff7d1", animationDelay: "70ms" }} />
+              </span>
+            )}
+          </span>
+        </button>
+      </div>
+    </div>
+  );
+});
+
+const MeadowForegroundLayer = memo(function MeadowForegroundLayer({
+  isNightSky,
+  meadowWeather,
+  reducedMotion,
+  isRunning,
+  phase,
+}: {
+  isNightSky: boolean;
+  meadowWeather: MeadowWeather;
+  reducedMotion: boolean;
+  isRunning: boolean;
+  phase: PugPhase;
+}) {
+  const shiftX =
+    reducedMotion || phase === "init"
+      ? 0
+      : phase === "run-right" || phase === "rest-right"
+        ? -12
+        : 12;
+
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 z-[15] overflow-hidden select-none"
+    >
+      <div
+        className="pointer-events-none absolute"
+        style={{
+          top: -2,
+          right: -20,
+          bottom: -2,
+          left: -20,
+          transform: `translate3d(${shiftX}px, 0, 0)`,
+          transition: isRunning
+            ? `transform ${RUN_DURATION_MS}ms cubic-bezier(0.32, 0.04, 0.24, 1)`
+            : "transform 700ms ease-out",
+          filter: isNightSky
+            ? "brightness(0.76) saturate(0.86)"
+            : meadowWeather === "rain"
+              ? "brightness(0.84) saturate(0.85)"
+              : undefined,
+        }}
+      >
+        {/* Tall grass tufts, wildflowers, mossy pebbles & leaves framing in front of the pug */}
+        <svg
+          width="100%"
+          height="22"
+          viewBox="0 0 140 12"
+          preserveAspectRatio="none"
+          shapeRendering="crispEdges"
+          className="absolute inset-x-0 bottom-0"
+        >
+          <g className="pug-blade-sway-a" style={{ transformOrigin: "8px 12px" }}>
+            <rect x="2" y="5" width="1" height="7" fill={MEADOW_GRASS_DARK} />
+            <rect x="4" y="2" width="1" height="10" fill={MEADOW_GRASS_MID} />
+            <rect x="6" y="4" width="1" height="8" fill={MEADOW_GRASS_BRIGHT} />
+            <rect x="9" y="7" width="1" height="5" fill={MEADOW_GRASS_DARK} />
+            <rect x="11" y="6" width="2" height="2" fill={MEADOW_FLOWER_WHITE} />
+            <rect x="12" y="7" width="1" height="1" fill={MEADOW_FLOWER_GOLD} />
+          </g>
+          <g className="pug-blade-sway-b" style={{ transformOrigin: "36px 12px" }}>
+            <rect x="33" y="8" width="1" height="4" fill={MEADOW_GRASS_MID} />
+            <rect x="35" y="6" width="1" height="6" fill={MEADOW_GRASS_BRIGHT} />
+            <rect x="40" y="9" width="1" height="3" fill={MEADOW_GRASS_DARK} />
+          </g>
+          <g className="pug-blade-sway-a" style={{ transformOrigin: "72px 12px" }}>
+            <rect x="69" y="9" width="1" height="3" fill={MEADOW_GRASS_DARK} />
+            <rect x="71" y="7" width="1" height="5" fill={MEADOW_GRASS_MID} />
+            <rect x="74" y="8" width="1" height="4" fill={MEADOW_GRASS_BRIGHT} />
+          </g>
+          <g className="pug-blade-sway-b" style={{ transformOrigin: "108px 12px" }}>
+            <rect x="104" y="7" width="1" height="5" fill={MEADOW_GRASS_MID} />
+            <rect x="106" y="5" width="1" height="7" fill={MEADOW_GRASS_BRIGHT} />
+            <rect x="110" y="8" width="2" height="1" fill={MEADOW_FLOWER_PINK} />
+          </g>
+          <g className="pug-blade-sway-a" style={{ transformOrigin: "130px 12px" }}>
+            <rect x="126" y="4" width="1" height="8" fill={MEADOW_GRASS_DARK} />
+            <rect x="128" y="2" width="1" height="10" fill={MEADOW_GRASS_BRIGHT} />
+            <rect x="131" y="5" width="1" height="7" fill={MEADOW_GRASS_MID} />
+            <rect x="134" y="3" width="1" height="9" fill={MEADOW_GRASS_DARK} />
+            <rect x="136" y="7" width="2" height="2" fill={MEADOW_FLOWER_GOLD} />
+          </g>
+          {/* Foreground mossy stones & scattered leaves */}
+          <rect x="15" y="9" width="5" height="3" fill="#5c686b" />
+          <rect x="16" y="8" width="3" height="1" fill="#829294" />
+          <rect x="52" y="10" width="3" height="2" fill="#5c686b" />
+          <rect x="92" y="10" width="4" height="2" fill="#687678" />
+          <rect x="119" y="9" width="5" height="3" fill="#5c686b" />
+          <rect x="120" y="8" width="3" height="1" fill="#859699" />
+          <rect x="26" y="10" width="2" height="1" fill={MEADOW_FLOWER_WHITE} />
+          <rect x="82" y="10" width="2" height="1" fill={MEADOW_FLOWER_GOLD} />
+          <rect x="115" y="10" width="2" height="1" fill={MEADOW_FLOWER_PINK} />
+        </svg>
+      </div>
     </div>
   );
 });
@@ -1046,6 +1260,32 @@ export function SidebarPugRunner({
           ? "napping"
           : "idle";
 
+  const handlePropInteract = useCallback(
+    (ev: { message: string; cheer?: boolean }) => {
+      if (!cheerActiveRef.current) {
+        setBubbleMessage(ev.message);
+        setBubbleAutoVisible(true);
+        if (petBubbleTimerRef.current !== null) {
+          window.clearTimeout(petBubbleTimerRef.current);
+        }
+        petBubbleTimerRef.current = window.setTimeout(() => {
+          if (!cheerActiveRef.current) {
+            setBubbleAutoVisible(false);
+          }
+        }, 3600);
+      }
+
+      if (ev.cheer && !reducedMotion && !isRunning) {
+        setPetted(true);
+        if (petTimerRef.current !== null) window.clearTimeout(petTimerRef.current);
+        petTimerRef.current = window.setTimeout(() => {
+          setPetted(false);
+        }, 1100);
+      }
+    },
+    [isRunning, reducedMotion]
+  );
+
   return (
     <div
       ref={trackRef}
@@ -1065,7 +1305,7 @@ export function SidebarPugRunner({
         backgroundColor: "var(--bg-chrome)",
       }}
     >
-      {/* Meadow backdrop (memoized so idle sprite ticks skip meadow re-renders) */}
+      {/* Layer 3 - Background: slowest parallax distant hills, trees & sky */}
       <MeadowBackdrop
         meadowMood={meadowMood}
         meadowWeather={meadowWeather}
@@ -1073,7 +1313,16 @@ export function SidebarPugRunner({
         reducedMotion={reducedMotion}
         isRunning={isRunning}
         phase={phase}
+      />
+
+      {/* Layer 2a - Middle ground: interactive cozy meadow props & milestone blooms */}
+      <MeadowMiddleGroundProps
+        isNightSky={isNightSky}
+        reducedMotion={reducedMotion}
+        isRunning={isRunning}
+        phase={phase}
         bloomCount={bloomCount}
+        onInteract={handlePropInteract}
       />
 
       {showBubble && bubbleMessage && (
@@ -1190,6 +1439,15 @@ export function SidebarPugRunner({
           </span>
         )}
       </button>
+
+      {/* Layer 1 - Foreground: fastest parallax tall grass, wildflowers & pebbles */}
+      <MeadowForegroundLayer
+        isNightSky={isNightSky}
+        meadowWeather={meadowWeather}
+        reducedMotion={reducedMotion}
+        isRunning={isRunning}
+        phase={phase}
+      />
     </div>
   );
 }
