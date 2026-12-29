@@ -1,11 +1,11 @@
 {
-  "version": "2.1.3",
-  "notes": "- Compiled Windows release with opt-level 3 for snappier rendering and startup.\n- Tuned SQLite WAL settings (NORMAL sync, 8 MB cache, 32 MB mmap, busy timeout) and added a composite folder/updated index.\n- Added HTTP caching for local static assets, memoized Sidebar, enabled FileGrid content-visibility, and smoothed update progress bar rendering.",
-  "pub_date": "2026-12-28T16:04:19Z",
+  "version": "2.1.4",
+  "notes": "Overscanned the animated meadow and Settings Desk Rank banner backgrounds so they never drift out of frame or expose dark edges on PC and laptops.",
+  "pub_date": "2026-12-29T10:26:33Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdVJLWFVkZlZFcGd1blB2TWFlL2hWZTFBUGlHazZzbmJrYnpULzJMbHh0KzVBL05weHhFQzRmQW9LaEhTV1RzeGYyWnZTYzcxYXNMOWVwbjVkU3BoMXdNQVNyanhLamdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDczODU5CWZpbGU6cHVnZ3lOb3RlXzIuMS4zX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoyLjEuMwpuSkhnR3JwWXZqdW14REhyaEpEK2ZXOHlnZmNjZm4vMTNpS2IzakgwUXNzVk5RZXdhQkQ5YXhLeWo1WjhQdnJ2TVE4Y0xHbERabFBZdG1qenh1NGtDQT09Cg==",
-      "url": "https://github.com/Pisethloka/puggyNote/releases/download/v2.1.3/puggyNote_2.1.3_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdVJLWFVkZlZFcGtlZ3hyOEprbXNTVTlxSERKOS9rTGFZdUdQd1BtbENOVEJ1eTMwcjR3ZlFxSExVL0FUSzBFRjdZMm02SlFrM3FTZUZQQ0E2TllMQnpyaHJuZ2d6RmdZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTM5OTg0CWZpbGU6cHVnZ3lOb3RlXzIuMS40X3g2NC1zZXR1cC5leGUJdmVyc2lvbjoyLjEuNApqSWZTSWxQMit6NHNnYjJsOHhSNWI1TTlwMEJ5T0JwWWtwSUc0RTlxL0o1Zjk5M3hHS2s5MVdlNUNYY05YL1BtalZNL2oxblZhcEFBaFpucDhRc3lEZz09Cg==",
+      "url": "https://github.com/Pisethloka/puggyNote/releases/download/v2.1.4/puggyNote_2.1.4_x64-setup.exe"
     }
   }
 }

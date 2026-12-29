@@ -540,13 +540,16 @@ export function SettingsView({
         <div className="grid gap-4 md:grid-cols-[200px_1fr] md:items-center">
           <div
             className="relative h-28 overflow-hidden rounded-lg border md:h-32"
-            style={{ borderColor: "var(--border-subtle)" }}
+            style={{
+              borderColor: "var(--border-subtle)",
+              backgroundColor: "#2f5d48",
+            }}
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/pug-meadow.jpg"
               alt="Pixel meadow banner"
-              className="h-full w-full object-cover"
+              className="h-full w-full scale-[1.03] object-cover object-bottom"
               style={{ imageRendering: "pixelated" }}
             />
             <span

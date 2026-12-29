@@ -505,13 +505,17 @@ const MeadowBackdrop = memo(function MeadowBackdrop({
     <div
       aria-hidden="true"
       className={`pug-meadow-sky-${meadowMood} pug-meadow-weather-${meadowWeather} pointer-events-none absolute inset-0 z-0 overflow-hidden select-none`}
-      style={{ contain: "layout paint style" }}
+      style={{ contain: "layout paint style", backgroundColor: "#2f5d48" }}
     >
       <div
-        className="h-full w-full"
+        className="absolute"
         style={{
+          top: -2,
+          right: -14,
+          bottom: -2,
+          left: -14,
           transform: `translate3d(${
-            reducedMotion
+            reducedMotion || phase === "init"
               ? 0
               : phase === "run-right" || phase === "rest-right"
                 ? -6
