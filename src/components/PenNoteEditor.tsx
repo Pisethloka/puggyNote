@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -30,6 +31,7 @@ import {
   parsePenNoteContent,
   renderStrokeToCanvas,
   resolveSketchColor,
+  rotateStroke,
   sanitizeSketchColor,
   scaleStroke,
   serializePenNoteContent,
@@ -58,6 +60,16 @@ import {
   exportPenNoteToPdfBlob,
   shareOrDownloadExportBlob,
 } from "@/lib/pen-export";
+import {
+  BUILT_IN_STICKERS,
+  clearLassoClipboard,
+  deleteCustomSticker,
+  loadLassoClipboard,
+  loadSavedStickers,
+  saveCustomSticker,
+  saveLassoClipboard,
+  type SavedSticker,
+} from "@/lib/stickers";
 import { detectAndSnapShape, type DetectedShapeKind } from "@/lib/shape-assist";
 import { renderPdfToSlidePngs } from "@/lib/pdf-slides";
 import { spawnClickRipple } from "@/lib/motion";
@@ -86,6 +98,8 @@ import { PenStickyNotesLayer } from "@/components/PenStickyNotesLayer";
 import { FloatingReferenceWindow } from "@/components/FloatingReferenceWindow";
 import {
   ArrowLeftGlyph,
+  ChevronLeftGlyph,
+  ChevronRightGlyph,
   CloseGlyph,
   CopyGlyph,
   EraserGlyph,
@@ -106,6 +120,7 @@ import {
   PinGlyph,
   PlusGlyph,
   RedoGlyph,
+  SearchGlyph,
   StarGlyph,
   StylusPenGlyph,
   TagGlyph,
@@ -625,6 +640,23 @@ export function PenNoteEditor({
   });
   const [noteStyleModalOpen, setNoteStyleModalOpen] = useState<boolean>(false);
   const [exportModalOpen, setExportModalOpen] = useState<boolean>(false);
+  const [stickersModalOpen, setStickersModalOpen] = useState<boolean>(false);
+  const [savedStickers, setSavedStickers] = useState<SavedSticker[]>(() =>
+    loadSavedStickers()
+  );
+  const [clipboardHasData, setClipboardHasData] = useState<boolean>(() =>
+    Boolean(loadLassoClipboard())
+  );
+  const [findOpen, setFindOpen] = useState<boolean>(() =>
+    Boolean(initialSearchQuery.trim())
+  );
+  const [findQuery, setFindQuery] = useState<string>(initialSearchQuery);
+  const [activeFindIdx, setActiveFindIdx] = useState<number>(0);
+  const findInputRef = useRef<HTMLInputElement | null>(null);
+  const findToggleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const stickersModalRef = useRef<HTMLDivElement | null>(null);
+  const stickersReturnFocusRef = useRef<HTMLElement | null>(null);
+  const findWasOpenRef = useRef<boolean>(false);
   const [eyedropperActive, setEyedropperActive] = useState<boolean>(false);
   const [noteMenuOpen, setNoteMenuOpen] = useState<boolean>(false);
   const [pageDrawerOpen, setPageDrawerOpen] = useState<boolean>(false);
@@ -1003,6 +1035,57 @@ export function PenNoteEditor({
       window.removeEventListener("storage", syncPrefs);
     };
   }, []);
+
+  useEffect(() => {
+    if (findOpen) {
+      findWasOpenRef.current = true;
+      setPagesState(shallowClonePages(pagesRef.current));
+      const id = window.setTimeout(() => findInputRef.current?.focus(), 20);
+      return () => window.clearTimeout(id);
+    }
+    if (findWasOpenRef.current) {
+      findWasOpenRef.current = false;
+      findToggleBtnRef.current?.focus();
+    }
+  }, [findOpen]);
+
+  useEffect(() => {
+    if (!stickersModalOpen) return;
+    stickersReturnFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const modalEl = stickersModalRef.current;
+    const focusTimer = window.setTimeout(() => {
+      const firstFocusable = modalEl?.querySelector<HTMLElement>(
+        'button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      firstFocusable?.focus();
+    }, 10);
+    const handleTrap = (e: KeyboardEvent) => {
+      if (e.key !== "Tab" || !modalEl) return;
+      const items = Array.from(
+        modalEl.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter((el) => el.offsetParent !== null);
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", handleTrap);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener("keydown", handleTrap);
+      stickersReturnFocusRef.current?.focus();
+      stickersReturnFocusRef.current = null;
+    };
+  }, [stickersModalOpen]);
 
   useEffect(() => {
     saveMobilePrefs({ penBrush });
@@ -2491,7 +2574,7 @@ export function PenNoteEditor({
           if (existingIdx >= 0 && options?.removeIfEmpty !== false) {
             pg.texts = pg.texts?.filter((t) => t.id !== active.textId);
             if (pg.texts && pg.texts.length === 0) delete pg.texts;
-            commitDocument();
+            commitDocument(undefined, { syncPagesState: true });
           }
         } else {
           const cleanItem: SketchTextItem = { ...active.item };
@@ -2501,7 +2584,7 @@ export function PenNoteEditor({
           } else {
             pg.texts.push(cleanItem);
           }
-          commitDocument();
+          commitDocument(undefined, { syncPagesState: true });
         }
         invalidatePageCache(pg.id);
       }
@@ -2564,7 +2647,7 @@ export function PenNoteEditor({
         }
         textCommitTimerRef.current = window.setTimeout(() => {
           textCommitTimerRef.current = null;
-          commitDocument();
+          commitDocument(undefined, { syncPagesState: true });
         }, 320);
       }
       setEditingText({
@@ -2592,7 +2675,7 @@ export function PenNoteEditor({
     }
     editingTextRef.current = null;
     setEditingText(null);
-    commitDocument();
+    commitDocument(undefined, { syncPagesState: true });
     redrawCommittedLayer();
   }, [commitDocument, invalidatePageCache, pushPageUndo, redrawCommittedLayer]);
 
@@ -3099,6 +3182,14 @@ export function PenNoteEditor({
         setNoteStyleModalOpen(false);
         return true;
       }
+      if (stickersModalOpen) {
+        setStickersModalOpen(false);
+        return true;
+      }
+      if (findOpen) {
+        setFindOpen(false);
+        return true;
+      }
       if (exportModalOpen) {
         setExportModalOpen(false);
         return true;
@@ -3143,6 +3234,7 @@ export function PenNoteEditor({
     colorPickerOpen,
     commitEditingText,
     exportModalOpen,
+    findOpen,
     floatingRefOpen,
     flushSave,
     noteMenuOpen,
@@ -3150,6 +3242,7 @@ export function PenNoteEditor({
     openPopover,
     pageDrawerOpen,
     redrawLiveLayer,
+    stickersModalOpen,
   ]);
 
   useEffect(() => {
@@ -3506,7 +3599,7 @@ export function PenNoteEditor({
     selectedImageRef.current = null;
     redrawCommittedLayer();
     redrawLiveLayer();
-    commitDocument();
+    commitDocument(undefined, { syncPagesState: true });
     showToast(`Cleared Page ${idx + 1}`);
   };
 
@@ -3666,7 +3759,7 @@ export function PenNoteEditor({
     pg.texts.push(fresh);
     invalidatePageCache(pg.id);
     redrawCommittedLayer();
-    commitDocument();
+    commitDocument(undefined, { syncPagesState: true });
   }, [baseWidth, commitDocument, invalidatePageCache, pushPageUndo, redrawCommittedLayer]);
 
   const handleAddStickyNote = () => {
@@ -4209,6 +4302,204 @@ export function PenNoteEditor({
     redrawCommittedLayer();
     redrawLiveLayer();
     commitDocument();
+  };
+
+  const getSelectedStrokesList = (): SketchStroke[] => {
+    const sel = selectionRef.current;
+    if (!sel) return [];
+    const page = pagesRef.current[sel.pageIndex];
+    if (!page) return [];
+    const out: SketchStroke[] = [];
+    for (const idx of sel.indices) {
+      const orig = page.strokes[idx];
+      if (orig) out.push(orig);
+    }
+    return out;
+  };
+
+  const handleCopySelection = () => {
+    const picked = getSelectedStrokesList();
+    if (picked.length === 0) return;
+    if (saveLassoClipboard(picked)) {
+      setClipboardHasData(true);
+      showToast("Copied! Tap Paste on any page or note.", 2200);
+    }
+  };
+
+  const handleCutSelection = () => {
+    const picked = getSelectedStrokesList();
+    if (picked.length === 0) return;
+    if (saveLassoClipboard(picked)) {
+      setClipboardHasData(true);
+      mutateSelectionStrokes(() => null);
+      showToast("Cut! Tap Paste on any page or note.", 2200);
+    }
+  };
+
+  const handleRotateSelection = () => {
+    const sel = selectionRef.current;
+    if (!sel) return;
+    const page = pagesRef.current[sel.pageIndex];
+    if (!page) return;
+    const bounds = getSelectionBounds(page.strokes, sel.indices);
+    if (!bounds) return;
+    const cx = (bounds.minX + bounds.maxX) / 2;
+    const cy = (bounds.minY + bounds.maxY) / 2;
+    mutateSelectionStrokes((st) => rotateStroke(st, cx, cy, Math.PI / 2));
+  };
+
+  const handleSaveSelectionAsSticker = () => {
+    if (readOnlyModeRef.current) return;
+    const picked = getSelectedStrokesList();
+    if (picked.length === 0) return;
+    const usedNums = new Set(
+      savedStickers
+        .map((s) => /^Sticker (\d+)$/.exec(s.name.trim()))
+        .filter((m): m is RegExpExecArray => m !== null)
+        .map((m) => Number(m[1]))
+    );
+    let n = 1;
+    while (usedNums.has(n)) n += 1;
+    const result = saveCustomSticker(`Sticker ${n}`, picked);
+    setSavedStickers(result.stickers);
+    showToast(
+      result.saved
+        ? "Saved to Stickers"
+        : "Could not save sticker (storage full)",
+      2200
+    );
+  };
+
+  const stampNormalizedStrokesOnActivePage = (
+    strokes: SketchStroke[],
+    boxW: number,
+    boxH: number,
+    toastLabel: string
+  ) => {
+    if (readOnlyModeRef.current) return;
+    if (strokes.length === 0) return;
+    const targetIdx = Math.max(
+      0,
+      Math.min(pagesRef.current.length - 1, activePageIndexRef.current)
+    );
+    const page = pagesRef.current[targetIdx];
+    if (!page) return;
+    const pgW = page.w ?? baseWidth;
+    const pgH = page.h;
+    const dx = Math.max(0, Math.round((pgW - boxW) / 2));
+    const dy = Math.round(Math.max(40, Math.min(Math.max(40, pgH - boxH - 40), (pgH - boxH) / 2)));
+    pushPageUndo(targetIdx);
+    const addedIndices: number[] = [];
+    for (const orig of strokes) {
+      addedIndices.push(page.strokes.length);
+      page.strokes.push(translateStroke(orig, dx, dy));
+    }
+    invalidatePageCache(page.id);
+    const nextSel = { pageIndex: targetIdx, indices: addedIndices };
+    setTool("lasso");
+    toolRef.current = "lasso";
+    setSelection(nextSel);
+    selectionRef.current = nextSel;
+    redrawCommittedLayer();
+    redrawLiveLayer();
+    commitDocument();
+    showToast(toastLabel, 1800);
+  };
+
+  const handlePasteClipboard = () => {
+    const data = loadLassoClipboard();
+    if (!data) {
+      setClipboardHasData(false);
+      return;
+    }
+    stampNormalizedStrokesOnActivePage(
+      data.strokes,
+      data.width,
+      data.height,
+      "Pasted! Drag to move."
+    );
+  };
+
+  const findMatches = useMemo(() => {
+    const q = findQuery.trim().toLowerCase();
+    if (!q) return [];
+    const results: Array<{
+      id: string;
+      pageIndex: number;
+      source: string;
+      snippet: string;
+    }> = [];
+    const makeSnippet = (text: string) => {
+      const clean = text.replace(/\s+/g, " ").trim();
+      const idx = clean.toLowerCase().indexOf(q);
+      if (idx < 0) return clean.slice(0, 64);
+      const start = Math.max(0, idx - 20);
+      const end = Math.min(clean.length, idx + q.length + 32);
+      return `${start > 0 ? "..." : ""}${clean.slice(start, end)}${end < clean.length ? "..." : ""}`;
+    };
+    pagesState.forEach((pg, pageIndex) => {
+      if (pg.bookmarkLabel && pg.bookmarkLabel.toLowerCase().includes(q)) {
+        results.push({
+          id: `bm-${pageIndex}`,
+          pageIndex,
+          source: "Bookmark",
+          snippet: makeSnippet(pg.bookmarkLabel),
+        });
+      }
+      if (pg.pdfBg?.label && pg.pdfBg.label.toLowerCase().includes(q)) {
+        results.push({
+          id: `pdf-${pageIndex}`,
+          pageIndex,
+          source: "Slide",
+          snippet: makeSnippet(pg.pdfBg.label),
+        });
+      }
+      pg.texts?.forEach((tx, tIdx) => {
+        if (tx.text && tx.text.toLowerCase().includes(q)) {
+          results.push({
+            id: `tx-${pageIndex}-${tIdx}`,
+            pageIndex,
+            source: "Text",
+            snippet: makeSnippet(tx.text),
+          });
+        }
+      });
+      pg.stickies?.forEach((sn, sIdx) => {
+        if (sn.text && sn.text.toLowerCase().includes(q)) {
+          results.push({
+            id: `sn-${pageIndex}-${sIdx}`,
+            pageIndex,
+            source: "Sticky",
+            snippet: makeSnippet(sn.text),
+          });
+        }
+      });
+    });
+    audioMemos.forEach((memo, mIdx) => {
+      if (memo.transcript && memo.transcript.toLowerCase().includes(q)) {
+        results.push({
+          id: `audio-${mIdx}`,
+          pageIndex: 0,
+          source: "Voice",
+          snippet: makeSnippet(memo.transcript),
+        });
+      }
+    });
+    return results;
+  }, [audioMemos, findQuery, pagesState]);
+
+  const safeFindIdx =
+    findMatches.length > 0 ? Math.min(activeFindIdx, findMatches.length - 1) : 0;
+
+  const jumpToFindMatch = (nextIdx: number) => {
+    if (findMatches.length === 0) return;
+    const wrapped = (nextIdx + findMatches.length) % findMatches.length;
+    setActiveFindIdx(wrapped);
+    const target = findMatches[wrapped];
+    if (target) {
+      scrollToPage(target.pageIndex);
+      setActivePageIndex(target.pageIndex);
+    }
   };
 
   const findTappedImage = (
@@ -6416,6 +6707,30 @@ export function PenNoteEditor({
         )}
 
         <button
+          ref={findToggleBtnRef}
+          type="button"
+          aria-expanded={findOpen}
+          aria-label="Find in note"
+          title="Find in note"
+          onClick={(e) => {
+            spawnClickRipple(e);
+            setOpenPopover(null);
+            setNoteMenuOpen(false);
+            setFindOpen((prev) => !prev);
+          }}
+          className="ui-press ui-ripple-host flex h-11 w-11 shrink-0 items-center justify-center rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+          style={{
+            borderColor: findOpen ? "var(--accent)" : "var(--border-subtle)",
+            backgroundColor: findOpen ? "var(--surface-selected)" : undefined,
+          }}
+        >
+          <SearchGlyph
+            size={15}
+            className={findOpen ? "text-[var(--accent)]" : "text-[var(--text-primary)]"}
+          />
+        </button>
+
+        <button
           type="button"
           aria-pressed={note.isFavorite}
           aria-label={note.isFavorite ? "Remove from Favorites" : "Add to Favorites"}
@@ -6552,6 +6867,39 @@ export function PenNoteEditor({
                       </span>
                     </button>
                   )}
+                </div>
+
+                <div
+                  className="mb-1 border-b pb-1"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  {!readOnlyMode && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setNoteMenuOpen(false);
+                        setSavedStickers(loadSavedStickers());
+                        setStickersModalOpen(true);
+                      }}
+                      className="ui-press flex min-h-[44px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                    >
+                      <PlusGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                      <span>Stickers</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setNoteMenuOpen(false);
+                      setFindOpen(true);
+                    }}
+                    className="ui-press flex min-h-[44px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                  >
+                    <SearchGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                    <span>Find in Note</span>
+                  </button>
                 </div>
 
                 <div className="px-2 py-1.5">
@@ -6787,6 +7135,103 @@ export function PenNoteEditor({
           )}
         </div>
       </header>
+
+      {/* In-Note Search Bar */}
+      {findOpen && (
+        <div
+          role="search"
+          aria-label="Find in this note"
+          className="relative z-30 flex flex-wrap items-center gap-1.5 border-b px-2.5 py-2 sm:px-3"
+          style={{
+            backgroundColor: "var(--bg-elevated)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <div className="relative flex min-w-[160px] flex-1 items-center">
+            <SearchGlyph
+              size={14}
+              className="pointer-events-none absolute left-2.5 text-[var(--text-secondary)]"
+            />
+            <input
+              ref={findInputRef}
+              type="search"
+              value={findQuery}
+              onChange={(e) => {
+                setFindQuery(e.target.value);
+                setActiveFindIdx(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setFindOpen(false);
+                } else if (e.key === "Enter") {
+                  e.preventDefault();
+                  jumpToFindMatch(safeFindIdx + (e.shiftKey ? -1 : 1));
+                }
+              }}
+              placeholder="Find in this note..."
+              aria-label="Search text, stickies, bookmarks, and voice transcripts"
+              className="min-h-[44px] w-full rounded-lg border py-1.5 pl-8 pr-3 text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+              style={{
+                backgroundColor: "var(--bg-canvas)",
+                borderColor: "var(--border-subtle)",
+              }}
+            />
+          </div>
+
+          <span
+            role="status"
+            aria-live="polite"
+            className="min-w-[84px] text-center text-[12px] font-semibold tabular-nums text-[var(--text-secondary)]"
+          >
+            {findQuery.trim()
+              ? findMatches.length > 0
+                ? `${safeFindIdx + 1} / ${findMatches.length} (P${findMatches[safeFindIdx].pageIndex + 1})`
+                : "No matches"
+              : "Type to find"}
+          </span>
+
+          <button
+            type="button"
+            disabled={findMatches.length === 0}
+            onClick={() => jumpToFindMatch(safeFindIdx - 1)}
+            aria-label="Previous match"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-40"
+            style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}
+          >
+            <ChevronLeftGlyph size={16} />
+          </button>
+          <button
+            type="button"
+            disabled={findMatches.length === 0}
+            onClick={() => jumpToFindMatch(safeFindIdx + 1)}
+            aria-label="Next match"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-40"
+            style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}
+          >
+            <ChevronRightGlyph size={16} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setFindOpen(false)}
+            aria-label="Close find bar"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <CloseGlyph size={15} />
+          </button>
+
+          {findMatches.length > 0 && findMatches[safeFindIdx] && (
+            <p className="w-full truncate px-1 text-[11.5px] text-[var(--text-secondary)]">
+              <span className="font-semibold text-[var(--accent)]">
+                {findMatches[safeFindIdx].source}:
+              </span>{" "}
+              {findMatches[safeFindIdx].snippet}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* ONE Single Straight-Line Stylus Toolbar: scrollable tools + pinned right actions */}
       <div
@@ -9002,16 +9447,20 @@ export function PenNoteEditor({
                 type="button"
                 aria-label={`Recolor selection color ${idx + 1}`}
                 onClick={() => mutateSelectionStrokes((st) => ({ ...st, c: qc }))}
-                className="h-8 w-8 rounded-full border border-black/15"
-                style={{ backgroundColor: getBrushColorCss(qc) }}
-              />
+                className="flex h-11 w-11 items-center justify-center rounded-full"
+              >
+                <span
+                  className="h-7 w-7 rounded-full border border-black/15"
+                  style={{ backgroundColor: getBrushColorCss(qc) }}
+                />
+              </button>
             ))}
 
             <button
               type="button"
               onClick={handleDuplicateSelection}
               aria-label="Duplicate selected strokes"
-              className="flex min-h-[38px] items-center gap-1 rounded-lg border px-2.5 text-xs font-medium"
+              className="flex min-h-[44px] items-center gap-1 rounded-lg border px-2.5 text-xs font-medium"
               style={{
                 borderColor: "var(--border-subtle)",
                 color: "var(--text-primary)",
@@ -9023,9 +9472,63 @@ export function PenNoteEditor({
 
             <button
               type="button"
+              onClick={handleCopySelection}
+              aria-label="Copy selected strokes across pages or notes"
+              className="flex min-h-[44px] items-center gap-1 rounded-lg border px-2.5 text-xs font-medium"
+              style={{
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <CopyGlyph size={13} />
+              <span>Copy</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCutSelection}
+              aria-label="Cut selected strokes"
+              className="flex min-h-[44px] items-center gap-1 rounded-lg border px-2.5 text-xs font-medium"
+              style={{
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <span>Cut</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleRotateSelection}
+              aria-label="Rotate selected strokes 90 degrees"
+              className="flex min-h-[44px] items-center gap-1 rounded-lg border px-2.5 text-xs font-medium"
+              style={{
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <span>Rotate</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSaveSelectionAsSticker}
+              aria-label="Save selection as reusable sticker"
+              className="flex min-h-[44px] items-center gap-1 rounded-lg border px-2.5 text-xs font-medium"
+              style={{
+                borderColor: "var(--border-subtle)",
+                color: "var(--accent)",
+              }}
+            >
+              <PlusGlyph size={12} />
+              <span>Sticker</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => mutateSelectionStrokes(() => null)}
               aria-label="Delete selected strokes"
-              className="flex min-h-[38px] items-center gap-1 rounded-lg border px-2.5 text-xs font-medium"
+              className="flex min-h-[44px] items-center gap-1 rounded-lg border px-2.5 text-xs font-medium"
               style={{
                 borderColor: "var(--border-subtle)",
                 color: "var(--danger)",
@@ -9042,13 +9545,51 @@ export function PenNoteEditor({
                 selectionRef.current = null;
                 redrawLiveLayer();
               }}
-              className="min-h-[38px] rounded-lg px-2.5 text-xs font-semibold"
+              className="min-h-[44px] rounded-lg px-3 text-xs font-semibold"
               style={{
                 backgroundColor: "var(--accent)",
-                color: "#ffffff",
+                color: "var(--accent-fg)",
               }}
             >
               Done
+            </button>
+          </div>
+        )}
+
+        {/* Cross-Page / Cross-Note Paste Pill */}
+        {clipboardHasData && !readOnlyMode && !editingText && !selection && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            className="surface-pop fixed right-4 bottom-20 z-30 flex items-center gap-1 rounded-full border pl-1 pr-1 py-1 shadow-xl"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--accent)",
+            }}
+          >
+            <button
+              type="button"
+              onClick={handlePasteClipboard}
+              aria-label="Paste copied strokes on current page"
+              className="flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold"
+              style={{
+                backgroundColor: "var(--accent)",
+                color: "var(--accent-fg)",
+              }}
+            >
+              <CopyGlyph size={13} />
+              <span>Paste</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                clearLassoClipboard();
+                setClipboardHasData(false);
+              }}
+              aria-label="Clear clipboard"
+              className="flex h-11 w-11 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+            >
+              <CloseGlyph size={13} />
             </button>
           </div>
         )}
@@ -9276,6 +9817,130 @@ export function PenNoteEditor({
                 </div>
                 <span className="text-[11px] font-semibold text-[var(--accent)]">MD</span>
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Stickers Drawer */}
+      {stickersModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ backgroundColor: "rgba(10, 12, 16, 0.56)" }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setStickersModalOpen(false);
+          }}
+        >
+          <div
+            ref={stickersModalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="stickers-modal-title"
+            className="max-h-[82dvh] w-full max-w-md overflow-y-auto rounded-2xl border p-4 shadow-2xl"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-primary)",
+            }}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h2 id="stickers-modal-title" className="text-[15.5px] font-bold">
+                Stickers
+              </h2>
+              <button
+                type="button"
+                onClick={() => setStickersModalOpen(false)}
+                aria-label="Close stickers"
+                className="flex h-11 w-11 items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+              >
+                <CloseGlyph size={16} />
+              </button>
+            </div>
+            <p className="mb-3 text-xs text-[var(--text-secondary)]">
+              Tap a sticker to stamp it onto the current page. Use Lasso then Sticker to save your own drawings.
+            </p>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              {[...savedStickers, ...BUILT_IN_STICKERS].map((stk) => {
+                const paths = stk.strokes.map((st, sIdx) => {
+                  const d = st.p
+                    .map(([x, y], pIdx) => `${pIdx === 0 ? "M" : "L"}${x} ${y}`)
+                    .join(" ");
+                  const color = isHexColor(st.c)
+                    ? st.c
+                    : (SKETCH_COLORS.find((c) => c.id === st.c)?.fallback ?? "#1c1b1a");
+                  return (
+                    <path
+                      key={sIdx}
+                      d={st.p.length === 1 ? `${d} l0.1 0.1` : d}
+                      fill="none"
+                      stroke={color}
+                      strokeWidth={Math.max(2, st.s)}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      opacity={st.t === "hl" ? 0.35 : 0.95}
+                    />
+                  );
+                });
+                return (
+                  <div
+                    key={stk.id}
+                    className="flex flex-col rounded-xl border p-2"
+                    style={{
+                      backgroundColor: "var(--bg-canvas)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <button
+                      type="button"
+                      disabled={readOnlyMode}
+                      onClick={() => {
+                        setStickersModalOpen(false);
+                        stampNormalizedStrokesOnActivePage(
+                          stk.strokes,
+                          stk.width,
+                          stk.height,
+                          `Added ${stk.name}`
+                        );
+                      }}
+                      className="flex min-h-[72px] w-full flex-col items-center justify-center rounded-lg disabled:opacity-50"
+                    >
+                      <div
+                        className="flex h-16 w-full items-center justify-center rounded-md p-1.5"
+                        style={{
+                          backgroundImage:
+                            "linear-gradient(45deg, rgba(160,160,168,0.22) 25%, transparent 25%), linear-gradient(-45deg, rgba(160,160,168,0.22) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(160,160,168,0.22) 75%), linear-gradient(-45deg, transparent 75%, rgba(160,160,168,0.22) 75%)",
+                          backgroundSize: "12px 12px",
+                          backgroundPosition: "0 0, 0 6px, 6px -6px, -6px 0",
+                          backgroundColor: "#f3f1ed",
+                        }}
+                      >
+                        <svg
+                          viewBox={`-6 -6 ${stk.width + 12} ${stk.height + 12}`}
+                          className="h-full w-full"
+                          aria-hidden="true"
+                        >
+                          {paths}
+                        </svg>
+                      </div>
+                    </button>
+                    <div className="mt-1 flex items-center justify-between gap-1">
+                      <span className="min-w-0 flex-1 truncate px-0.5 text-[11.5px] font-medium">
+                        {stk.name}
+                      </span>
+                      {!stk.builtIn && (
+                        <button
+                          type="button"
+                          onClick={() => setSavedStickers(deleteCustomSticker(stk.id))}
+                          aria-label={`Delete sticker ${stk.name}`}
+                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[var(--danger)] hover:bg-[var(--surface-hover)]"
+                        >
+                          <TrashGlyph size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

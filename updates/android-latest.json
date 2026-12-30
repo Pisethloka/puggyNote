@@ -1,13 +1,13 @@
 {
-  "version": "2.1.14",
-  "pubDate": "2026-12-30T07:27:30Z",
-  "sha256": "c3c35e9ada968af9b3a0bde6ecb673f13336c821620819188d18c64748c7ea10",
+  "version": "2.1.15",
+  "pubDate": "2026-12-30T08:53:09Z",
+  "sha256": "62151d67fc1124778277f578fb8fcdd7d5394c1431590da34060ff3f14a33358",
   "notes": [
-    "Streamlined mobile Settings into 4 icon-led tabs: Buddy, Look & Home, Pen & Page, and Focus & App.",
-    "Replaced wordy subtitles with crisp visual toolbar chips, circular page-color swatches, compact icons, and a slimmer Study Level banner.",
-    "Improved contrast, 44px touch targets, tablet spacing, keyboard tab navigation, and plain-English labels (Daily Check-In, Focus Sound, Auto-check).",
-    "Added a quiet Saved indicator, non-color goal completion checks, clearer Reset Defaults scope, and a duplicate-tap guard during APK downloads."
+    "Fixed the narrow | | | buttons on the Android floating browser bar and rebuilt it into a clean 2-row header with Back, Forward, Reload, search/URL input, and a Sites menu (Google, YouTube, ChatGPT, Wikipedia, Telegram Web, Desmos, Translate, GitHub, Zoom, Desktop Site, Opacity, and Pin).",
+    "Added smarter Lasso actions: Copy, Cut, and Paste across pages and notes, 90-degree Rotate, and Save as Sticker with a reusable Stickers drawer.",
+    "Added an In-Note Search bar to find matches across text boxes, sticky notes, bookmarks, slides, and voice transcripts.",
+    "Added Open Note Tabs with Back and Forward note history (Alt+Left and Alt+Right) plus mobile 44px touch targets and focus fixes."
   ],
-  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.14/puggyNote_2.1.14_arm64.apk",
-  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.14"
+  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.15/puggyNote_2.1.15_arm64.apk",
+  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.15"
 }

@@ -34,9 +34,12 @@ function clampFloatZoom(val: number): number {
 }
 
 const FLOATING_WEB_PRESETS = [
-  { label: "Telegram Web", url: "https://web.telegram.org/k/" },
+  { label: "Google", url: "https://www.google.com" },
   { label: "YouTube", url: "https://m.youtube.com" },
+  { label: "ChatGPT", url: "https://chatgpt.com" },
   { label: "Wikipedia", url: "https://en.wikipedia.org" },
+  { label: "Telegram", url: "https://web.telegram.org/k/" },
+  { label: "Desmos", url: "https://www.desmos.com/calculator" },
 ] as const;
 
 interface AndroidFloatBridge {
@@ -252,11 +255,39 @@ export function FloatingReferenceWindow({
   };
 
   const sanitizeWebUrl = (raw: string): string | null => {
-    const trimmed = raw.trim();
+    const trimmed = raw.replace(/[\u0000-\u001f\u007f]/g, "").trim();
     if (!trimmed) return null;
-    const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const schemeMatch = /^([a-z][a-z0-9+.-]*):/i.exec(trimmed);
+    if (schemeMatch) {
+      const scheme = schemeMatch[1].toLowerCase();
+      if (scheme !== "http" && scheme !== "https") {
+        return null;
+      }
+      try {
+        const parsed = new URL(trimmed);
+        return parsed.protocol === "http:" || parsed.protocol === "https:"
+          ? parsed.href
+          : null;
+      } catch {
+        return null;
+      }
+    }
+    const hasSpaces = /\s/.test(trimmed);
+    const lower = trimmed.toLowerCase();
+    const looksLikeUrl =
+      !hasSpaces &&
+      (trimmed.includes(".") ||
+        lower === "localhost" ||
+        lower.startsWith("localhost:") ||
+        lower.startsWith("localhost/"));
+    if (!looksLikeUrl) {
+      return `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
+    }
+    const probe = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
     try {
-      const parsed = new URL(withScheme);
+      const parsedHost = new URL(probe).hostname.toLowerCase();
+      const useHttp = parsedHost === "localhost" || parsedHost === "127.0.0.1";
+      const parsed = new URL(useHttp ? `http://${trimmed}` : `https://${trimmed}`);
       if (parsed.protocol === "http:" || parsed.protocol === "https:") {
         return parsed.href;
       }
@@ -651,6 +682,7 @@ export function FloatingReferenceWindow({
             ))}
           </div>
           <form
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
               launchWebUrl(webUrlInput);
@@ -658,11 +690,12 @@ export function FloatingReferenceWindow({
             className="flex items-center gap-1.5"
           >
             <input
-              type="url"
+              type="text"
+              inputMode="url"
               value={webUrlInput}
               onChange={(e) => setWebUrlInput(e.target.value)}
-              placeholder="https://web.telegram.org/k/"
-              aria-label="Floating web page URL"
+              placeholder="Search or enter website..."
+              aria-label="Floating web page URL or search"
               className="h-8 min-w-0 flex-1 rounded-md border px-2 text-xs outline-none"
               style={{
                 backgroundColor: "var(--bg-canvas)",

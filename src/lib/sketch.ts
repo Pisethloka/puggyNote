@@ -1952,6 +1952,58 @@ export function scaleStroke(
   };
 }
 
+export function rotateStroke(
+  stroke: SketchStroke,
+  cx: number,
+  cy: number,
+  angleRad: number
+): SketchStroke {
+  const cos = Math.cos(angleRad);
+  const sin = Math.sin(angleRad);
+  return {
+    ...stroke,
+    p: stroke.p.map(([x, y, pr]) => {
+      const dx = x - cx;
+      const dy = y - cy;
+      return [
+        round2(cx + dx * cos - dy * sin),
+        round2(cy + dx * sin + dy * cos),
+        pr,
+      ];
+    }),
+  };
+}
+
+export function normalizeStrokesToOrigin(strokes: SketchStroke[]): {
+  width: number;
+  height: number;
+  strokes: SketchStroke[];
+} {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const st of strokes) {
+    if (!st || st.p.length === 0) continue;
+    const b = getStrokeBounds(st);
+    if (b.minX < minX) minX = b.minX;
+    if (b.minY < minY) minY = b.minY;
+    if (b.maxX > maxX) maxX = b.maxX;
+    if (b.maxY > maxY) maxY = b.maxY;
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
+    return { width: 1, height: 1, strokes: [] };
+  }
+  const shifted = strokes
+    .filter((st) => st && st.p.length > 0)
+    .map((st) => translateStroke(st, -minX, -minY));
+  return {
+    width: Math.max(12, round2(maxX - minX)),
+    height: Math.max(12, round2(maxY - minY)),
+    strokes: shifted,
+  };
+}
+
 /**
  * Splits or trims a stroke around the circular area eraser at (cx, cy).
  * Returns null if the stroke was not intersected (zero allocation/mutation),

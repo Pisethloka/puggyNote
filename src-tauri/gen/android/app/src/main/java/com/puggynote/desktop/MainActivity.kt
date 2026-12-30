@@ -9,10 +9,12 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Message
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.InputType
+import android.text.TextUtils
 import android.util.Base64
 import android.util.TypedValue
 import android.view.Gravity
@@ -20,8 +22,11 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -30,6 +35,8 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
@@ -43,6 +50,8 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.security.MessageDigest
 import org.json.JSONObject
 import kotlin.math.hypot
@@ -56,9 +65,12 @@ class MainActivity : TauriActivity() {
   private var floatingPillContainer: LinearLayout? = null
   private var floatingWebView: WebView? = null
   private var floatingUrlEdit: EditText? = null
+  private var floatingTitleText: TextView? = null
+  private var floatingBackBtn: Button? = null
+  private var floatingForwardBtn: Button? = null
+  private var floatingProgressBar: ProgressBar? = null
   private var floatingPinBtn: Button? = null
-  private var floatingOpacityBtn: Button? = null
-  private var floatingZoomLabelBtn: Button? = null
+  private var floatingDesktopMode: Boolean = false
   private var floatingZoomPercent: Int = 100
   private var floatingResizeLeftHandle: View? = null
   private var floatingResizeRightHandle: View? = null
@@ -527,7 +539,7 @@ class MainActivity : TauriActivity() {
 
     @JavascriptInterface
     fun openFloatingBrowser(rawUrl: String) {
-      val safeUrl = sanitizeHttpUrl(rawUrl) ?: return
+      val safeUrl = sanitizeExplicitHttpUrl(rawUrl) ?: return
       runOnUiThread {
         openNativeFloatingBrowser(safeUrl)
       }
@@ -572,20 +584,94 @@ class MainActivity : TauriActivity() {
   }
 
   private fun dp(value: Int): Int =
-    (value * resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
+    if (value <= 0) 0 else (value * resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
 
-  private fun sanitizeHttpUrl(raw: String): String? {
-    val trimmed = raw.trim()
+  private fun sanitizeExplicitHttpUrl(raw: String): String? {
+    val trimmed = raw.replace(Regex("[\\u0000-\\u001F\\u007F]"), "").trim()
     if (trimmed.isEmpty()) return null
-    val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"
+    val lower = trimmed.lowercase()
+    if (!lower.startsWith("http://") && !lower.startsWith("https://")) return null
     return try {
-      val uri = Uri.parse(withScheme)
+      val uri = Uri.parse(trimmed)
       val scheme = uri.scheme?.lowercase()
-      if (scheme == "http" || scheme == "https") uri.toString() else null
+      val host = uri.host
+      if ((scheme == "http" || scheme == "https") && !host.isNullOrBlank()) {
+        uri.toString()
+      } else {
+        null
+      }
     } catch (_: Exception) {
       null
     }
   }
+
+  private fun resolveFloatingInput(raw: String): String? {
+    val trimmed = raw.replace(Regex("[\\u0000-\\u001F\\u007F]"), "").trim()
+    if (trimmed.isEmpty()) return null
+    val schemeMatch = Regex("^([a-zA-Z][a-zA-Z0-9+.-]*):").find(trimmed)
+    if (schemeMatch != null) {
+      val scheme = schemeMatch.groupValues[1].lowercase()
+      return if (scheme == "http" || scheme == "https") {
+        sanitizeExplicitHttpUrl(trimmed)
+      } else {
+        null
+      }
+    }
+    val hasSpaces = trimmed.any { it.isWhitespace() }
+    val lower = trimmed.lowercase()
+    val looksLikeHost =
+      !hasSpaces &&
+      (trimmed.contains('.') ||
+        lower == "localhost" ||
+        lower.startsWith("localhost:") ||
+        lower.startsWith("localhost/"))
+    return if (looksLikeHost) {
+      val probe = try {
+        Uri.parse("https://$trimmed")
+      } catch (_: Exception) {
+        null
+      }
+      val host = probe?.host?.lowercase() ?: return null
+      val scheme = if (host == "localhost" || host == "127.0.0.1") "http://" else "https://"
+      sanitizeExplicitHttpUrl("$scheme$trimmed")
+    } else {
+      val q = URLEncoder.encode(trimmed, "UTF-8")
+      "https://www.google.com/search?q=$q"
+    }
+  }
+
+  private fun updateFloatingNavState(url: String? = null) {
+    val wv = floatingWebView
+    val canBack = wv?.canGoBack() == true
+    val canFwd = wv?.canGoForward() == true
+    floatingBackBtn?.apply {
+      isEnabled = canBack
+      alpha = if (canBack) 1.0f else 0.4f
+    }
+    floatingForwardBtn?.apply {
+      isEnabled = canFwd
+      alpha = if (canFwd) 1.0f else 0.4f
+    }
+    if (!url.isNullOrBlank() && url != "about:blank") {
+      val host = try {
+        Uri.parse(url).host?.removePrefix("www.")?.takeIf { it.isNotBlank() }
+      } catch (_: Exception) {
+        null
+      }
+      val baseTitle = host ?: "Float"
+      floatingTitleText?.text = if (floatingPinLocked) "$baseTitle (Pinned)" else baseTitle
+      if (floatingUrlEdit?.hasFocus() != true) {
+        floatingUrlEdit?.setText(url)
+      }
+    }
+  }
+
+  private fun floatingUserAgent(): String =
+    if (floatingDesktopMode) {
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    } else {
+      "Mozilla/5.0 (Linux; Android 14; Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    }
 
   private fun notifyMultiWindowChanged(active: Boolean) {
     activeWebView?.post {
@@ -608,27 +694,26 @@ class MainActivity : TauriActivity() {
       text = label
       isAllCaps = false
       setTextColor(Color.parseColor(textHex))
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
       setPadding(dp(8), 0, dp(8), 0)
-      minWidth = 0
-      minimumWidth = 0
+      minWidth = dp(34)
+      minimumWidth = dp(34)
       minHeight = 0
       minimumHeight = 0
-      background = makeRoundedCard(Color.parseColor(bgHex), Color.parseColor("#4A4452"), 7)
+      maxLines = 1
+      gravity = Gravity.CENTER
+      background = makeRoundedCard(Color.parseColor(bgHex), Color.parseColor("#4A4452"), 8)
     }
 
+  private fun wrapBtnLp(endMarginDp: Int = 5): LinearLayout.LayoutParams =
+    LinearLayout.LayoutParams(
+      LinearLayout.LayoutParams.WRAP_CONTENT,
+      dp(34)
+    ).apply { marginEnd = dp(endMarginDp) }
+
   private fun updateFloatingPinUi() {
-    floatingPinBtn?.apply {
-      text = if (floatingPinLocked) "Pinned" else "Pin"
-      setTextColor(
-        Color.parseColor(if (floatingPinLocked) "#1E1D21" else "#F4EFF2")
-      )
-      background = makeRoundedCard(
-        Color.parseColor(if (floatingPinLocked) "#E18D9F" else "#302D35"),
-        Color.parseColor(if (floatingPinLocked) "#E18D9F" else "#4A4452"),
-        7
-      )
-    }
+    val curTitle = floatingTitleText?.text?.toString()?.removeSuffix(" (Pinned)")?.ifBlank { "Float" } ?: "Float"
+    floatingTitleText?.text = if (floatingPinLocked) "$curTitle (Pinned)" else curTitle
     val vis = if (floatingPinLocked) View.GONE else View.VISIBLE
     floatingResizeLeftHandle?.visibility = vis
     floatingResizeRightHandle?.visibility = vis
@@ -639,11 +724,9 @@ class MainActivity : TauriActivity() {
     val a = alphas[floatingOpacityStep % alphas.size]
     floatingOverlayContainer?.alpha = a
     floatingPillContainer?.alpha = a
-    floatingOpacityBtn?.text = "${(a * 100).roundToInt()}%"
   }
 
   private fun applyFloatingWebZoom() {
-    floatingZoomLabelBtn?.text = "${floatingZoomPercent}%"
     floatingWebView?.let { wv ->
       wv.settings.textZoom = 100
       val factor = floatingZoomPercent / 100.0
@@ -741,7 +824,7 @@ class MainActivity : TauriActivity() {
       )
     }
 
-    // Header row (draggable)
+    // Row 1: Simple draggable navigation bar
     val header = LinearLayout(this).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
@@ -753,42 +836,44 @@ class MainActivity : TauriActivity() {
       )
     }
 
-    val titleBadge = TextView(this).apply {
-      text = "Float"
-      setTextColor(Color.parseColor("#E18D9F"))
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-      setPadding(dp(2), 0, dp(6), 0)
-    }
-
-    val btnBack = makeHeaderBtn("<").apply {
+    val btnBack = makeHeaderBtn("\u2190").apply {
       contentDescription = "Floating browser back"
+      isEnabled = false
+      alpha = 0.4f
       setOnClickListener {
         floatingWebView?.let { if (it.canGoBack()) it.goBack() }
       }
     }
-    val btnReload = makeHeaderBtn("R").apply {
+    floatingBackBtn = btnBack
+
+    val btnForward = makeHeaderBtn("\u2192").apply {
+      contentDescription = "Floating browser forward"
+      isEnabled = false
+      alpha = 0.4f
+      setOnClickListener {
+        floatingWebView?.let { if (it.canGoForward()) it.goForward() }
+      }
+    }
+    floatingForwardBtn = btnForward
+
+    val btnReload = makeHeaderBtn("\u21BB").apply {
       contentDescription = "Reload floating browser"
       setOnClickListener { floatingWebView?.reload() }
     }
-    val btnPin = makeHeaderBtn("Pin").apply {
-      contentDescription = "Pin floating window position"
-      setOnClickListener {
-        floatingPinLocked = !floatingPinLocked
-        updateFloatingPinUi()
-      }
-    }
-    floatingPinBtn = btnPin
 
-    val btnOpacity = makeHeaderBtn("100%").apply {
-      contentDescription = "Cycle floating window opacity"
-      setOnClickListener {
-        floatingOpacityStep = (floatingOpacityStep + 1) % 3
-        applyFloatingOpacity()
-      }
+    val titleBadge = TextView(this).apply {
+      text = "Float"
+      setTextColor(Color.parseColor("#F4EFF2"))
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+      gravity = Gravity.CENTER
+      maxLines = 1
+      ellipsize = TextUtils.TruncateAt.END
+      setPadding(dp(8), 0, dp(8), 0)
+      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
     }
-    floatingOpacityBtn = btnOpacity
+    floatingTitleText = titleBadge
 
-    val btnMin = makeHeaderBtn("_").apply {
+    val btnMin = makeHeaderBtn("\u2013").apply {
       contentDescription = "Minimize floating browser to pill"
       setOnClickListener {
         floatingIsMinimized = true
@@ -796,26 +881,20 @@ class MainActivity : TauriActivity() {
         floatingPillContainer?.visibility = View.VISIBLE
       }
     }
-    val btnClose = makeHeaderBtn("X", "#3A272D", "#F4B8C4").apply {
+    val btnClose = makeHeaderBtn("\u00D7", "#3A272D", "#F4B8C4").apply {
       contentDescription = "Close floating browser"
       setOnClickListener { closeNativeFloatingBrowser() }
     }
 
-    val headerSpacer = View(this).apply {
-      layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
-    }
-    val gap = { LinearLayout.LayoutParams(dp(4), dp(32)).apply { marginEnd = dp(4) } }
-
+    floatingPinBtn = null
+    header.addView(btnBack, wrapBtnLp(4))
+    header.addView(btnForward, wrapBtnLp(4))
+    header.addView(btnReload, wrapBtnLp(6))
     header.addView(titleBadge)
-    header.addView(btnBack, gap())
-    header.addView(btnReload, gap())
-    header.addView(headerSpacer)
-    header.addView(btnPin, gap())
-    header.addView(btnOpacity, gap())
-    header.addView(btnMin, gap())
-    header.addView(btnClose, LinearLayout.LayoutParams(dp(34), dp(32)))
+    header.addView(btnMin, wrapBtnLp(4))
+    header.addView(btnClose, wrapBtnLp(0))
 
-    // Attach drag gesture to header spacer + title
+    // Attach drag gesture to header bar
     var dragDownRawX = 0f
     var dragDownRawY = 0f
     var dragStartLeft = 0
@@ -844,7 +923,7 @@ class MainActivity : TauriActivity() {
       }
     }
 
-    // URL + quick app bar
+    // Row 2: Clean search / address bar + Sites menu
     val urlRow = LinearLayout(this).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
@@ -852,28 +931,33 @@ class MainActivity : TauriActivity() {
       setPadding(dp(8), dp(4), dp(8), dp(4))
       layoutParams = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT,
-        dp(42)
+        dp(44)
       )
     }
 
     val urlInput = EditText(this).apply {
-      hint = "web.telegram.org or URL..."
+      hint = "Search or enter website..."
       setHintTextColor(Color.parseColor("#8E8796"))
       setTextColor(Color.parseColor("#F4EFF2"))
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
       inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
       imeOptions = EditorInfo.IME_ACTION_GO
       isSingleLine = true
-      setPadding(dp(8), dp(4), dp(8), dp(4))
-      background = makeRoundedCard(Color.parseColor("#161518"), Color.parseColor("#3E3845"), 7)
-      layoutParams = LinearLayout.LayoutParams(0, dp(32), 1f).apply { marginEnd = dp(4) }
+      setSelectAllOnFocus(true)
+      setPadding(dp(10), dp(4), dp(10), dp(4))
+      background = makeRoundedCard(Color.parseColor("#161518"), Color.parseColor("#3E3845"), 8)
+      layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(6) }
     }
     floatingUrlEdit = urlInput
 
     val loadEnteredUrl = {
-      val safe = sanitizeHttpUrl(urlInput.text?.toString().orEmpty())
-      if (safe != null) {
-        floatingWebView?.loadUrl(safe)
+      val resolved = resolveFloatingInput(urlInput.text?.toString().orEmpty())
+      if (resolved != null) {
+        urlInput.clearFocus()
+        getSystemService(InputMethodManager::class.java)
+          ?.hideSoftInputFromWindow(urlInput.windowToken, 0)
+        floatingWebView?.loadUrl(resolved)
+        updateFloatingNavState(resolved)
       }
     }
     urlInput.setOnEditorActionListener { _, actionId, _ ->
@@ -885,53 +969,104 @@ class MainActivity : TauriActivity() {
       }
     }
 
-    val btnTg = makeHeaderBtn("TG").apply {
-      setOnClickListener {
-        val url = "https://web.telegram.org/k/"
-        urlInput.setText(url)
-        floatingWebView?.loadUrl(url)
-      }
-    }
-    val btnYt = makeHeaderBtn("YT").apply {
-      setOnClickListener {
-        val url = "https://m.youtube.com"
-        urlInput.setText(url)
-        floatingWebView?.loadUrl(url)
-      }
-    }
-    val btnGo = makeHeaderBtn("Go", "#E18D9F", "#1E1D21").apply {
-      setOnClickListener { loadEnteredUrl() }
-    }
-    val btnZoomOut = makeHeaderBtn("-").apply {
-      contentDescription = "Zoom out floating browser"
-      setOnClickListener {
-        floatingZoomPercent = (floatingZoomPercent - 20).coerceAtLeast(60)
-        applyFloatingWebZoom()
-      }
-    }
-    val btnZoomLabel = makeHeaderBtn("${floatingZoomPercent}%").apply {
-      contentDescription = "Reset floating browser zoom"
-      setOnClickListener {
-        floatingZoomPercent = 100
-        applyFloatingWebZoom()
-      }
-    }
-    floatingZoomLabelBtn = btnZoomLabel
-    val btnZoomIn = makeHeaderBtn("+").apply {
-      contentDescription = "Zoom in floating browser"
-      setOnClickListener {
-        floatingZoomPercent = (floatingZoomPercent + 20).coerceAtMost(220)
-        applyFloatingWebZoom()
+    val btnSites = makeHeaderBtn("Sites").apply {
+      contentDescription = "Quick websites and floating browser options"
+      setOnClickListener { anchor ->
+        val popup = PopupMenu(this@MainActivity, anchor)
+        val sites = listOf(
+          1 to ("Google" to "https://www.google.com"),
+          2 to ("YouTube" to "https://m.youtube.com"),
+          3 to ("ChatGPT" to "https://chatgpt.com"),
+          4 to ("Wikipedia" to "https://en.wikipedia.org"),
+          5 to ("Telegram Web" to "https://web.telegram.org/k/"),
+          6 to ("Desmos" to "https://www.desmos.com/calculator"),
+          7 to ("Google Translate" to "https://translate.google.com"),
+          8 to ("GitHub" to "https://github.com")
+        )
+        for ((id, pair) in sites) {
+          popup.menu.add(0, id, id, pair.first)
+        }
+        popup.menu.add(1, 20, 20, "Zoom In (+)")
+        popup.menu.add(1, 21, 21, "Zoom Out (-)")
+        popup.menu.add(1, 22, 22, "Reset Zoom (${floatingZoomPercent}%)")
+        val desktopLabel = if (floatingDesktopMode) "Mobile Site" else "Desktop Site"
+        popup.menu.add(2, 30, 30, desktopLabel)
+        val curAlpha = floatArrayOf(1.0f, 0.85f, 0.68f)[floatingOpacityStep % 3]
+        popup.menu.add(2, 31, 31, "Opacity: ${(curAlpha * 100).roundToInt()}%")
+        popup.menu.add(2, 32, 32, if (floatingPinLocked) "Unpin Window" else "Pin Window")
+
+        popup.setOnMenuItemClickListener { item ->
+          val matchedSite = sites.firstOrNull { it.first == item.itemId }
+          if (matchedSite != null) {
+            val targetUrl = matchedSite.second.second
+            urlInput.setText(targetUrl)
+            floatingWebView?.loadUrl(targetUrl)
+            updateFloatingNavState(targetUrl)
+            true
+          } else {
+            when (item.itemId) {
+              20 -> {
+                floatingZoomPercent = (floatingZoomPercent + 20).coerceAtMost(220)
+                applyFloatingWebZoom()
+                true
+              }
+              21 -> {
+                floatingZoomPercent = (floatingZoomPercent - 20).coerceAtLeast(60)
+                applyFloatingWebZoom()
+                true
+              }
+              22 -> {
+                floatingZoomPercent = 100
+                applyFloatingWebZoom()
+                true
+              }
+              30 -> {
+                floatingDesktopMode = !floatingDesktopMode
+                floatingWebView?.settings?.userAgentString = floatingUserAgent()
+                floatingWebView?.reload()
+                true
+              }
+              31 -> {
+                floatingOpacityStep = (floatingOpacityStep + 1) % 3
+                applyFloatingOpacity()
+                true
+              }
+              32 -> {
+                floatingPinLocked = !floatingPinLocked
+                updateFloatingPinUi()
+                true
+              }
+              else -> false
+            }
+          }
+        }
+        popup.show()
       }
     }
 
-    urlRow.addView(btnTg, gap())
-    urlRow.addView(btnYt, gap())
+    val btnGo = makeHeaderBtn("Go", "#E18D9F", "#1E1D21").apply {
+      setOnClickListener { loadEnteredUrl() }
+    }
+
+    urlRow.addView(btnSites, wrapBtnLp(6))
     urlRow.addView(urlInput)
-    urlRow.addView(btnGo, gap())
-    urlRow.addView(btnZoomOut, gap())
-    urlRow.addView(btnZoomLabel, gap())
-    urlRow.addView(btnZoomIn, LinearLayout.LayoutParams(dp(30), dp(32)))
+    urlRow.addView(btnGo, wrapBtnLp(0))
+
+    // Crisp 2dp loading progress bar
+    val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+      max = 100
+      progress = 0
+      visibility = View.GONE
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        dp(2)
+      )
+      progressDrawable?.setColorFilter(
+        Color.parseColor("#E18D9F"),
+        android.graphics.PorterDuff.Mode.SRC_IN
+      )
+    }
+    floatingProgressBar = progressBar
 
     // Sandboxed hardware-accelerated WebView (NO PuggyAndroidBridge attached!)
     val fWeb = WebView(this).apply {
@@ -952,33 +1087,141 @@ class MainActivity : TauriActivity() {
       settings.useWideViewPort = true
       settings.loadWithOverviewMode = true
       settings.mediaPlaybackRequiresUserGesture = false
+      settings.javaScriptCanOpenWindowsAutomatically = false
+      settings.setSupportMultipleWindows(true)
       settings.setSupportZoom(true)
       settings.builtInZoomControls = true
       settings.displayZoomControls = false
       settings.allowFileAccess = false
       settings.allowContentAccess = false
       settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-      settings.userAgentString =
-        "Mozilla/5.0 (Linux; Android 14; Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+      settings.userAgentString = floatingUserAgent()
 
       val cookies = CookieManager.getInstance()
       cookies.setAcceptCookie(true)
       cookies.setAcceptThirdPartyCookies(this, true)
+
+      webChromeClient = object : WebChromeClient() {
+        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+          super.onProgressChanged(view, newProgress)
+          floatingProgressBar?.let { bar ->
+            if (newProgress in 1..99) {
+              bar.visibility = View.VISIBLE
+              bar.progress = newProgress
+            } else {
+              bar.visibility = View.GONE
+            }
+          }
+          updateFloatingNavState()
+        }
+
+        override fun onCreateWindow(
+          view: WebView?,
+          isDialog: Boolean,
+          isUserGesture: Boolean,
+          resultMsg: Message?
+        ): Boolean {
+          if (!isUserGesture) return false
+          val obj = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+          var cleaned = false
+          val transport = WebView(this@MainActivity)
+          val destroyOnce = {
+            if (!cleaned) {
+              cleaned = true
+              transport.post {
+                transport.stopLoading()
+                transport.destroy()
+              }
+            }
+          }
+          transport.apply {
+            settings.javaScriptEnabled = false
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            webViewClient = object : WebViewClient() {
+              override fun shouldOverrideUrlLoading(
+                v: WebView?,
+                request: WebResourceRequest?
+              ): Boolean {
+                val safe = request?.url?.toString()?.let { sanitizeExplicitHttpUrl(it) }
+                if (safe != null) {
+                  floatingWebView?.loadUrl(safe)
+                }
+                destroyOnce()
+                return true
+              }
+
+              override fun onPageFinished(v: WebView?, url: String?) {
+                destroyOnce()
+              }
+
+              override fun onReceivedError(
+                v: WebView?,
+                request: WebResourceRequest?,
+                error: android.webkit.WebResourceError?
+              ) {
+                destroyOnce()
+              }
+            }
+          }
+          transport.postDelayed({ destroyOnce() }, 5000L)
+          obj.webView = transport
+          resultMsg.sendToTarget()
+          return true
+        }
+
+        override fun onPermissionRequest(request: PermissionRequest?) {
+          if (request == null) return
+          val originScheme = request.origin?.scheme?.lowercase()
+          val allowed = if (originScheme == "https") {
+            request.resources.filter {
+              it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
+            }
+          } else {
+            emptyList()
+          }
+          if (allowed.isNotEmpty()) {
+            request.grant(allowed.toTypedArray())
+          } else {
+            request.deny()
+          }
+        }
+      }
 
       webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(
           view: WebView?,
           request: WebResourceRequest?
         ): Boolean {
-          val scheme = request?.url?.scheme?.lowercase()
-          return scheme != "http" && scheme != "https"
+          val raw = request?.url?.toString() ?: return true
+          val scheme = request.url?.scheme?.lowercase()
+          if (scheme == "http" || scheme == "https") {
+            return false
+          }
+          if (scheme == "intent") {
+            val fallback = try {
+              android.content.Intent.parseUri(raw, android.content.Intent.URI_INTENT_SCHEME)
+                .getStringExtra("browser_fallback_url")
+            } catch (_: Exception) {
+              null
+            }
+            val safe = fallback?.let { sanitizeExplicitHttpUrl(it) }
+            if (safe != null) {
+              view?.loadUrl(safe)
+            }
+            return true
+          }
+          return true
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+          super.doUpdateVisitedHistory(view, url, isReload)
+          updateFloatingNavState(url)
         }
 
         override fun onPageFinished(view: WebView?, url: String?) {
           super.onPageFinished(view, url)
-          if (!url.isNullOrBlank() && url != "about:blank") {
-            urlInput.setText(url)
-          }
+          updateFloatingNavState(url)
           applyFloatingWebZoom()
         }
       }
@@ -987,14 +1230,15 @@ class MainActivity : TauriActivity() {
 
     col.addView(header)
     col.addView(urlRow)
+    col.addView(progressBar)
     col.addView(fWeb)
     panel.addView(col)
 
-    // Bottom-left and bottom-right resize handles
+    // Subtle translucent bottom-left and bottom-right resize handles
     val makeResizeHandle = { isLeftCorner: Boolean ->
       val grip = View(this).apply {
         contentDescription = if (isLeftCorner) "Resize bottom left" else "Resize bottom right"
-        background = makeRoundedCard(Color.parseColor("#66E18D9F"), Color.parseColor("#E18D9F"), 6)
+        background = makeRoundedCard(Color.parseColor("#33E18D9F"), Color.parseColor("#88E18D9F"), 6)
       }
       var resDownX = 0f
       var resDownY = 0f
@@ -1017,7 +1261,7 @@ class MainActivity : TauriActivity() {
             val dx = (ev.rawX - resDownX).roundToInt()
             val dy = (ev.rawY - resDownY).roundToInt()
             val m = dp(8)
-            val minW = dp(260)
+            val minW = dp(280)
             val maxW = (root.width * 0.92f).roundToInt().coerceAtLeast(minW)
             val minH = dp(220)
             val maxH = (root.height * 0.84f).roundToInt().coerceAtLeast(minH)
@@ -1146,14 +1390,21 @@ class MainActivity : TauriActivity() {
     panel.visibility = View.VISIBLE
     panel.bringToFront()
     floatingUrlEdit?.setText(url)
+    floatingTitleText?.text = try {
+      Uri.parse(url).host?.removePrefix("www.")?.takeIf { it.isNotBlank() } ?: "Float"
+    } catch (_: Exception) {
+      "Float"
+    }
     floatingWebView?.onResume()
     floatingWebView?.resumeTimers()
     floatingWebView?.loadUrl(url)
+    updateFloatingNavState(url)
   }
 
   private fun closeNativeFloatingBrowser() {
     floatingIsOpen = false
     floatingIsMinimized = false
+    floatingProgressBar?.visibility = View.GONE
     floatingOverlayContainer?.visibility = View.GONE
     floatingPillContainer?.visibility = View.GONE
     floatingWebView?.loadUrl("about:blank")

@@ -138,6 +138,7 @@ import { FolderIcon } from "@/components/icons/FolderIcon";
 import { NoteIcon } from "@/components/icons/NoteIcon";
 import {
   ArrowLeftGlyph,
+  ChevronLeftGlyph,
   ChevronRightGlyph,
   CloseGlyph,
   CopyGlyph,
@@ -265,6 +266,10 @@ export function NotesWorkspace() {
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
   const [openTabIds, setOpenTabIds] = useState<string[]>([]);
+  const [noteHistory, setNoteHistory] = useState<{ stack: string[]; index: number }>({
+    stack: [],
+    index: -1,
+  });
   const [inMultiWindow, setInMultiWindow] = useState<boolean>(() =>
     typeof window !== "undefined"
       ? Boolean(
@@ -806,7 +811,7 @@ export function NotesWorkspace() {
     ? folderMap.get(currentFolder.parentId) ?? null
     : null;
 
-  const openNoteInTab = useCallback((noteId: string) => {
+  const openNoteInTab = useCallback((noteId: string, pushHistory = true) => {
     setActiveNoteId(noteId);
     setSidebarCollapsed(true);
     setMobileMenuOpen(false);
@@ -814,26 +819,17 @@ export function NotesWorkspace() {
       if (prev.includes(noteId)) return prev;
       return [...prev, noteId].slice(-6);
     });
-  }, []);
-
-  const closeNoteTab = useCallback(
-    (noteId: string) => {
-      const idx = openTabIds.indexOf(noteId);
-      const remaining = openTabIds.filter((id) => id !== noteId);
-      setOpenTabIds(remaining);
-      if (activeNoteId === noteId) {
-        const fallback =
-          remaining.length > 0
-            ? remaining[Math.min(Math.max(0, idx - 1), remaining.length - 1)]
-            : null;
-        setActiveNoteId(fallback);
-        if (fallback === null) {
-          setSidebarCollapsed(false);
-        }
+    if (!pushHistory) return;
+    setNoteHistory((prev) => {
+      if (prev.index >= 0 && prev.stack[prev.index] === noteId) return prev;
+      const nextStack = [...prev.stack.slice(0, prev.index + 1), noteId];
+      if (nextStack.length > 40) {
+        const trimmed = nextStack.slice(-40);
+        return { stack: trimmed, index: trimmed.length - 1 };
       }
-    },
-    [activeNoteId, openTabIds]
-  );
+      return { stack: nextStack, index: nextStack.length - 1 };
+    });
+  }, []);
 
   const activeNote = useMemo(
     () => (activeNoteId ? notes.find((n) => n.id === activeNoteId) ?? null : null),
@@ -842,20 +838,28 @@ export function NotesWorkspace() {
   const activeIsPenNote = Boolean(activeNote && isPenNoteContent(activeNote.content));
   const splitFocusActive = splitFocusOverride ?? inMultiWindow;
 
-  const openTabNotes = useMemo(() => {
-    const noteMap = new Map(notes.map((n) => [n.id, n]));
-    const visible: NoteItem[] = [];
-    const seen = new Set<string>();
-    const isTabUnlocked = (n: NoteItem) =>
+  const isTabUnlocked = useCallback(
+    (n: NoteItem) =>
       !(
         (n.isLocked && !unlockedNoteIds.has(n.id)) ||
         (n.inheritedLockFolderId !== null &&
           !unlockedFolderIds.has(n.inheritedLockFolderId))
-      );
+      ),
+    [unlockedFolderIds, unlockedNoteIds]
+  );
+
+  const noteById = useMemo(
+    () => new Map(notes.map((n) => [n.id, n])),
+    [notes]
+  );
+
+  const openTabNotes = useMemo(() => {
+    const visible: NoteItem[] = [];
+    const seen = new Set<string>();
 
     for (const id of openTabIds) {
       if (seen.has(id)) continue;
-      const found = noteMap.get(id);
+      const found = noteById.get(id);
       if (found && !found.deletedAt && isTabUnlocked(found)) {
         seen.add(id);
         visible.push(found);
@@ -865,7 +869,71 @@ export function NotesWorkspace() {
       visible.push(activeNote);
     }
     return visible.slice(-6);
-  }, [activeNote, notes, openTabIds, unlockedFolderIds, unlockedNoteIds]);
+  }, [activeNote, isTabUnlocked, noteById, openTabIds]);
+
+  const canGoBackNote = useMemo(() => {
+    for (let i = noteHistory.index - 1; i >= 0; i -= 1) {
+      const candidate = noteById.get(noteHistory.stack[i]);
+      if (candidate && !candidate.deletedAt && isTabUnlocked(candidate)) {
+        return true;
+      }
+    }
+    return false;
+  }, [isTabUnlocked, noteById, noteHistory]);
+
+  const canGoForwardNote = useMemo(() => {
+    for (let i = noteHistory.index + 1; i < noteHistory.stack.length; i += 1) {
+      const candidate = noteById.get(noteHistory.stack[i]);
+      if (candidate && !candidate.deletedAt && isTabUnlocked(candidate)) {
+        return true;
+      }
+    }
+    return false;
+  }, [isTabUnlocked, noteById, noteHistory]);
+
+  const goBackNote = useCallback(() => {
+    for (let i = noteHistory.index - 1; i >= 0; i -= 1) {
+      const target = noteById.get(noteHistory.stack[i]);
+      if (target && !target.deletedAt && isTabUnlocked(target)) {
+        setNoteHistory((prev) => ({ ...prev, index: i }));
+        openNoteInTab(target.id, false);
+        return;
+      }
+    }
+  }, [isTabUnlocked, noteById, noteHistory, openNoteInTab]);
+
+  const goForwardNote = useCallback(() => {
+    for (let i = noteHistory.index + 1; i < noteHistory.stack.length; i += 1) {
+      const target = noteById.get(noteHistory.stack[i]);
+      if (target && !target.deletedAt && isTabUnlocked(target)) {
+        setNoteHistory((prev) => ({ ...prev, index: i }));
+        openNoteInTab(target.id, false);
+        return;
+      }
+    }
+  }, [isTabUnlocked, noteById, noteHistory, openNoteInTab]);
+
+  const closeNoteTab = useCallback(
+    (noteId: string) => {
+      const visibleIds = openTabNotes.map((n) => n.id);
+      const idx = visibleIds.indexOf(noteId);
+      const remainingVisible = visibleIds.filter((id) => id !== noteId);
+      setOpenTabIds((prev) => prev.filter((id) => id !== noteId));
+      if (activeNoteId === noteId) {
+        const fallback =
+          remainingVisible.length > 0
+            ? remainingVisible[Math.min(Math.max(0, idx - 1), remainingVisible.length - 1)]
+            : null;
+        if (fallback) {
+          openNoteInTab(fallback, true);
+        } else {
+          setActiveNoteId(null);
+          setSidebarCollapsed(false);
+        }
+      }
+    },
+    [activeNoteId, openNoteInTab, openTabNotes]
+  );
 
   const breadcrumbs = useMemo(() => {
     const trail: FolderItem[] = [];
@@ -2413,6 +2481,30 @@ export function NotesWorkspace() {
     };
   }, [compactMoreOpen]);
 
+  useEffect(() => {
+    const handleHistoryKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (dialogState || contextTarget) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      const t = e.target as HTMLElement | null;
+      const isEditing =
+        t instanceof HTMLInputElement ||
+        t instanceof HTMLTextAreaElement ||
+        t instanceof HTMLSelectElement ||
+        Boolean(t?.isContentEditable);
+      if (isEditing) return;
+      if (e.key === "ArrowLeft" && canGoBackNote) {
+        e.preventDefault();
+        goBackNote();
+      } else if (e.key === "ArrowRight" && canGoForwardNote) {
+        e.preventDefault();
+        goForwardNote();
+      }
+    };
+    window.addEventListener("keydown", handleHistoryKey);
+    return () => window.removeEventListener("keydown", handleHistoryKey);
+  }, [canGoBackNote, canGoForwardNote, contextTarget, dialogState, goBackNote, goForwardNote]);
+
   const trashedCount = trashedFolders.length + trashedNotes.length;
   const selectedNoteIds = selectedItems
     .filter((i) => i.type === "note")
@@ -3632,23 +3724,47 @@ export function NotesWorkspace() {
         >
           {activeNote ? (
             <>
-              {openTabNotes.length > 0 && !(activeIsPenNote && splitFocusActive) && (
+              {(openTabNotes.length > 0 || canGoBackNote || canGoForwardNote) && !(activeIsPenNote && splitFocusActive) && (
                 <div
-                  role="tablist"
-                  aria-label="Open notes"
-                  className="no-scrollbar flex h-11 shrink-0 items-center gap-1.5 overflow-x-auto border-b px-2 sm:px-3"
+                  className="flex h-11 shrink-0 items-center gap-1 border-b px-2 sm:px-3"
                   style={{
                     borderColor: "var(--border-subtle)",
-                    backgroundColor: "var(--bg-sidebar)",
+                    backgroundColor: "var(--bg-chrome)",
                   }}
                 >
+                  <button
+                    type="button"
+                    disabled={!canGoBackNote}
+                    onClick={goBackNote}
+                    aria-label="Previous note"
+                    title="Previous note (Alt+Left)"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-35 sm:h-9 sm:w-9"
+                  >
+                    <ChevronLeftGlyph size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canGoForwardNote}
+                    onClick={goForwardNote}
+                    aria-label="Next note"
+                    title="Next note (Alt+Right)"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-35 sm:h-9 sm:w-9"
+                  >
+                    <ChevronRightGlyph size={15} />
+                  </button>
+                  <div
+                    role="tablist"
+                    aria-label="Open notes"
+                    className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pl-0.5"
+                  >
                   {openTabNotes.map((tabNote) => {
                     const isSelected = tabNote.id === activeNote.id;
                     const isPen = isPenNoteContent(tabNote.content);
                     return (
                       <div
                         key={tabNote.id}
-                        className="flex h-9 max-w-[176px] shrink-0 items-center gap-1 rounded-md border pl-2.5 pr-1 text-[12px] font-medium transition-colors"
+                        role="presentation"
+                        className="flex h-11 max-w-[184px] shrink-0 items-center gap-1 rounded-md border pl-2.5 pr-1 text-[12px] font-medium transition-colors sm:h-9 sm:max-w-[176px]"
                         style={{
                           borderColor: isSelected ? "var(--accent)" : "var(--border-subtle)",
                           backgroundColor: isSelected ? "var(--bg-canvas)" : "var(--bg-chrome)",
@@ -3690,14 +3806,14 @@ export function NotesWorkspace() {
                             e.stopPropagation();
                             closeNoteTab(tabNote.id);
                           }}
-                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] sm:h-7 sm:w-7"
                         >
                           <CloseGlyph size={11} />
                         </button>
                       </div>
                     );
                   })}
-
+                  </div>
                   <button
                     type="button"
                     aria-label="New note in tab"
@@ -3706,7 +3822,7 @@ export function NotesWorkspace() {
                       spawnClickRipple(e);
                       void handleCreateNote(activeNote.folderId);
                     }}
-                    className="ui-press flex h-9 w-9 shrink-0 items-center justify-center rounded-md border text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    className="ui-press flex h-11 w-11 shrink-0 items-center justify-center rounded-md border text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] sm:h-9 sm:w-9"
                     style={{
                       borderColor: "var(--border-subtle)",
                       backgroundColor: "var(--bg-chrome)",
