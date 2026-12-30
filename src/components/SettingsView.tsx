@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { SortMode, ThemeId } from "@/types/notes";
 import type { AmbientSoundId } from "@/lib/ambient-audio";
 import type {
@@ -15,11 +15,34 @@ import {
   type MobileUserPrefs,
 } from "@/lib/user-preferences";
 import {
+  AllNotesGlyph,
   ArrowLeftGlyph,
   BackupGlyph,
+  BellGlyph,
   CheckGlyph,
+  ClockGlyph,
   DownloadGlyph,
   ExternalLinkGlyph,
+  EyeGlyph,
+  FloatWindowGlyph,
+  FolderMoveGlyph,
+  GridViewGlyph,
+  HandPanGlyph,
+  ListViewGlyph,
+  MoonGlyph,
+  PagesGlyph,
+  PaletteGlyph,
+  PalmLockGlyph,
+  PawGlyph,
+  PinGlyph,
+  RainDropGlyph,
+  ResetGlyph,
+  ShapesGlyph,
+  StylusPenGlyph,
+  SunGlyph,
+  TimerGlyph,
+  TypeGlyph,
+  VolumeOffGlyph,
   WifiSyncGlyph,
 } from "@/components/icons/UiGlyphs";
 import {
@@ -46,7 +69,7 @@ import {
 import { CompanionForegroundLayer } from "@/components/CompanionSceneLayers";
 import { CompanionWardrobePanel } from "@/components/CompanionWardrobePanel";
 
-export type SettingsTab = "companion" | "quick" | "writing" | "look" | "timer";
+export type SettingsTab = "companion" | "look" | "writing" | "timer";
 
 interface SettingsViewProps {
   notesCount: number;
@@ -80,7 +103,6 @@ interface SettingsViewProps {
 const THEME_CARDS: Array<{
   id: ThemeId;
   label: string;
-  desc: string;
   bg: string;
   card: string;
   ink: string;
@@ -89,7 +111,6 @@ const THEME_CARDS: Array<{
   {
     id: "light",
     label: "Light",
-    desc: "Clean white paper for bright rooms",
     bg: "#f5f4f1",
     card: "#ffffff",
     ink: "#1c1b1a",
@@ -98,7 +119,6 @@ const THEME_CARDS: Array<{
   {
     id: "sepia",
     label: "Warm Paper",
-    desc: "Soft cream tone that eases eye strain",
     bg: "#efe8da",
     card: "#fcf9f3",
     ink: "#261f18",
@@ -107,7 +127,6 @@ const THEME_CARDS: Array<{
   {
     id: "slate",
     label: "Slate",
-    desc: "Cool blue-gray for calm evening study",
     bg: "#131922",
     card: "#212b3b",
     ink: "#edf2f7",
@@ -116,7 +135,6 @@ const THEME_CARDS: Array<{
   {
     id: "dark",
     label: "Dark",
-    desc: "Deep charcoal for night writing",
     bg: "#161618",
     card: "#252529",
     ink: "#f2f0ed",
@@ -124,14 +142,19 @@ const THEME_CARDS: Array<{
   },
 ];
 
-const PAGE_COLOR_OPTIONS: Array<{ value: string | null; label: string; swatch: string }> = [
-  { value: null, label: "Auto", swatch: "var(--bg-canvas)" },
-  { value: "#ffffff", label: "White", swatch: "#ffffff" },
-  { value: "#faf5e8", label: "Cream", swatch: "#faf5e8" },
-  { value: "#edf5ef", label: "Sage", swatch: "#edf5ef" },
-  { value: "#eef3f8", label: "Mist", swatch: "#eef3f8" },
-  { value: "#1e232c", label: "Charcoal", swatch: "#1e232c" },
-  { value: "#0f1012", label: "Black", swatch: "#0f1012" },
+const PAGE_COLOR_OPTIONS: Array<{
+  value: string | null;
+  label: string;
+  swatch: string;
+  isDark: boolean;
+}> = [
+  { value: null, label: "Auto", swatch: "var(--bg-canvas)", isDark: false },
+  { value: "#ffffff", label: "White", swatch: "#ffffff", isDark: false },
+  { value: "#faf5e8", label: "Cream", swatch: "#faf5e8", isDark: false },
+  { value: "#edf5ef", label: "Sage", swatch: "#edf5ef", isDark: false },
+  { value: "#eef3f8", label: "Mist", swatch: "#eef3f8", isDark: false },
+  { value: "#1e232c", label: "Charcoal", swatch: "#1e232c", isDark: true },
+  { value: "#0f1012", label: "Black", swatch: "#0f1012", isDark: true },
 ];
 
 const PAPER_TEMPLATE_OPTIONS: Array<{ id: SketchPaperBg; label: string }> = [
@@ -230,56 +253,117 @@ function MiniTemplatePreview({
   );
 }
 
+function ScrollFlowGlyph({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true">
+      <rect x="4" y="2.2" width="10" height="13.6" rx="1.8" stroke="currentColor" strokeWidth="1.35" />
+      <path d="M9 5.6V12.4M6.8 10.2L9 12.4L11.2 10.2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function BookSpreadGlyph({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true">
+      <path
+        d="M2.2 4.2C2.2 3.7 2.6 3.3 3.1 3.3H6.8C7.9 3.3 8.8 4 9 4.9C9.2 4 10.1 3.3 11.2 3.3H14.9C15.4 3.3 15.8 3.7 15.8 4.2V13.4C15.8 13.9 15.4 14.3 14.9 14.3H11.2C10.1 14.3 9.2 15 9 15.8C8.8 15 7.9 14.3 6.8 14.3H3.1C2.6 14.3 2.2 13.9 2.2 13.4V4.2Z"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
+      />
+      <path d="M9 4.9V15.5" stroke="currentColor" strokeWidth="1.25" />
+    </svg>
+  );
+}
+
 function SettingSwitchRow({
+  icon,
   label,
   hint,
+  ariaLabel,
   checked,
   onToggle,
 }: {
+  icon?: React.ReactNode;
   label: string;
-  hint: string;
+  hint?: string;
+  ariaLabel?: string;
   checked: boolean;
   onToggle: () => void;
 }) {
+  const hintId = useId();
   return (
     <div
-      className="flex min-h-[60px] items-center justify-between gap-4 rounded-xl border px-4 py-3"
+      className="flex min-h-[56px] items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5"
       style={{
-        backgroundColor: "var(--bg-elevated)",
+        backgroundColor: "var(--bg-canvas)",
         borderColor: "var(--border-subtle)",
       }}
     >
-      <div className="min-w-0 flex-1">
-        <span className="block text-[14px] font-semibold text-[var(--text-primary)]">
-          {label}
-        </span>
-        <span className="mt-0.5 block text-[12.5px] leading-snug text-[var(--text-secondary)]">
-          {hint}
-        </span>
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        {icon && (
+          <span
+            aria-hidden="true"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border"
+            style={{
+              backgroundColor: checked ? "var(--surface-selected)" : "var(--bg-elevated)",
+              borderColor: checked ? "var(--accent)" : "var(--border-subtle)",
+              color: checked ? "var(--accent)" : "var(--text-secondary)",
+            }}
+          >
+            {icon}
+          </span>
+        )}
+        <div className="min-w-0 flex-1">
+          <span className="block text-[13.5px] font-semibold leading-snug text-[var(--text-primary)]">
+            {label}
+          </span>
+          {hint && (
+            <span
+              id={hintId}
+              className="block text-[12px] leading-snug text-[var(--text-secondary)]"
+            >
+              {hint}
+            </span>
+          )}
+        </div>
       </div>
       <button
         type="button"
         role="switch"
         aria-checked={checked}
-        aria-label={label}
+        aria-label={ariaLabel ?? label}
+        aria-describedby={hint ? hintId : undefined}
         onClick={onToggle}
-        className="relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors"
-        style={{
-          backgroundColor: checked ? "var(--accent)" : "var(--bg-chrome)",
-          borderColor: checked ? "var(--accent)" : "var(--border-control)",
-        }}
+        className="relative inline-flex min-h-[44px] min-w-[52px] shrink-0 cursor-pointer items-center justify-end"
       >
         <span
-          className="h-5 w-5 rounded-full transition-transform"
+          aria-hidden="true"
+          className="relative inline-flex h-7 w-12 items-center rounded-full border transition-colors"
           style={{
-            backgroundColor: checked ? "var(--accent-fg)" : "var(--text-secondary)",
-            transform: checked ? "translateX(22px)" : "translateX(3px)",
+            backgroundColor: checked ? "var(--accent)" : "var(--bg-chrome)",
+            borderColor: checked ? "var(--accent)" : "var(--border-control)",
           }}
-        />
+        >
+          <span
+            className="h-5 w-5 rounded-full transition-transform"
+            style={{
+              backgroundColor: checked ? "var(--accent-fg)" : "var(--text-secondary)",
+              transform: checked ? "translateX(22px)" : "translateX(3px)",
+            }}
+          />
+        </span>
       </button>
     </div>
   );
 }
+
+const SETTINGS_TABS = [
+  { id: "companion", label: "Buddy", Icon: PawGlyph },
+  { id: "look", label: "Look & Home", Icon: PaletteGlyph },
+  { id: "writing", label: "Pen & Page", Icon: StylusPenGlyph },
+  { id: "timer", label: "Focus & App", Icon: TimerGlyph },
+] as const;
 
 export function SettingsView({
   notesCount,
@@ -315,9 +399,17 @@ export function SettingsView({
     loadCompanionProfile()
   );
   const [savedNotice, setSavedNotice] = useState<boolean>(false);
+  const [saveSeq, setSaveSeq] = useState<number>(0);
   const [confirmReset, setConfirmReset] = useState<boolean>(false);
+  const noticeTimerRef = useRef<number | null>(null);
+  const tabRefs = useRef<Record<SettingsTab, HTMLButtonElement | null>>({
+    companion: null,
+    look: null,
+    writing: null,
+    timer: null,
+  });
 
-  React.useEffect(() => {
+  useEffect(() => {
     const sync = () => setCompanionProfile(loadCompanionProfile());
     window.addEventListener(COMPANION_CHANGED_EVENT, sync);
     window.addEventListener("storage", sync);
@@ -327,9 +419,46 @@ export function SettingsView({
     };
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+      }
+    };
+  }, []);
+
   const flashSaved = () => {
     setSavedNotice(true);
-    window.setTimeout(() => setSavedNotice(false), 1100);
+    setSaveSeq((seq) => seq + 1);
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setSavedNotice(false);
+      noticeTimerRef.current = null;
+    }, 1200);
+  };
+
+  const handleTabKeyDown = (
+    e: React.KeyboardEvent<HTMLButtonElement>,
+    currentIndex: number
+  ) => {
+    const lastIndex = SETTINGS_TABS.length - 1;
+    let nextIndex: number | null = null;
+    if (e.key === "ArrowRight") {
+      nextIndex = currentIndex === lastIndex ? 0 : currentIndex + 1;
+    } else if (e.key === "ArrowLeft") {
+      nextIndex = currentIndex === 0 ? lastIndex : currentIndex - 1;
+    } else if (e.key === "Home") {
+      nextIndex = 0;
+    } else if (e.key === "End") {
+      nextIndex = lastIndex;
+    }
+    if (nextIndex === null) return;
+    e.preventDefault();
+    const target = SETTINGS_TABS[nextIndex];
+    setActiveTab(target.id);
+    tabRefs.current[target.id]?.focus();
   };
 
   const updatePrefs = (patch: Partial<MobileUserPrefs>) => {
@@ -357,10 +486,38 @@ export function SettingsView({
       nextTier,
       progressPct: Math.max(4, economy.progressPct),
       badges: [
-        { id: "notes", label: "Notes", value: notesCount, goal: 20, done: notesCount >= 20 },
-        { id: "focus", label: "Focus Min", value: weeklyFocusMinutes, goal: 120, done: weeklyFocusMinutes >= 120 },
-        { id: "folders", label: "Folders", value: foldersCount, goal: 5, done: foldersCount >= 5 },
-        { id: "tasks", label: "Tasks Done", value: completedTasksCount, goal: 10, done: completedTasksCount >= 10 },
+        {
+          id: "notes",
+          label: "Notes",
+          value: notesCount,
+          goal: 20,
+          done: notesCount >= 20,
+          Icon: AllNotesGlyph,
+        },
+        {
+          id: "focus",
+          label: "Focus",
+          value: weeklyFocusMinutes,
+          goal: 120,
+          done: weeklyFocusMinutes >= 120,
+          Icon: ClockGlyph,
+        },
+        {
+          id: "folders",
+          label: "Folders",
+          value: foldersCount,
+          goal: 5,
+          done: foldersCount >= 5,
+          Icon: FolderMoveGlyph,
+        },
+        {
+          id: "tasks",
+          label: "Tasks",
+          value: completedTasksCount,
+          goal: 10,
+          done: completedTasksCount >= 10,
+          Icon: CheckGlyph,
+        },
       ],
     };
   }, [completedTasksCount, economy, foldersCount, notesCount, weeklyFocusMinutes]);
@@ -368,10 +525,31 @@ export function SettingsView({
   const heroMood: MeadowMood =
     theme === "sepia" ? "sunset" : theme === "slate" ? "twilight" : theme === "dark" ? "night" : "day";
 
+  const toolbarShortcuts: Array<{
+    key: keyof Pick<
+      MobileUserPrefs,
+      | "showFocusBtn"
+      | "showFloatBtn"
+      | "showStraightenBtn"
+      | "showHandBtn"
+      | "showQuickColors"
+      | "showFavoritePensBar"
+    >;
+    label: string;
+    Icon: React.ComponentType<{ size?: number; className?: string }>;
+  }> = [
+    { key: "showFocusBtn", label: "Focus", Icon: EyeGlyph },
+    { key: "showFloatBtn", label: "Float", Icon: FloatWindowGlyph },
+    { key: "showStraightenBtn", label: "Shapes", Icon: ShapesGlyph },
+    { key: "showHandBtn", label: "Pan", Icon: HandPanGlyph },
+    { key: "showQuickColors", label: "Colors", Icon: PaletteGlyph },
+    { key: "showFavoritePensBar", label: "Fav Pens", Icon: PinGlyph },
+  ];
+
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-6 px-4 pt-4 pb-16 sm:px-6 sm:pt-6">
-      {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="mx-auto w-full max-w-4xl space-y-5 px-4 pt-4 pb-16 sm:px-6 sm:pt-6">
+      {/* Quiet Page Header */}
+      <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -389,41 +567,43 @@ export function SettingsView({
             <ArrowLeftGlyph size={15} />
             <span>Back</span>
           </button>
-          <div>
-            <h1 className="text-[22px] font-bold tracking-tight text-[var(--text-primary)] sm:text-[26px]">
-              Settings
-            </h1>
-            <p className="text-[13px] text-[var(--text-secondary)]">
-              Every change saves automatically.
-            </p>
-          </div>
+          <h1 className="text-[22px] font-bold tracking-tight text-[var(--text-primary)] sm:text-[25px]">
+            Settings
+          </h1>
         </div>
 
         <span
-          aria-live="polite"
-          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 text-[12px] font-semibold transition-opacity"
+          aria-hidden="true"
+          className="inline-flex min-h-[30px] items-center gap-1.5 rounded-full border px-3 text-[12px] font-semibold transition-opacity duration-200"
           style={{
-            borderColor: savedNotice ? "var(--accent)" : "var(--border-subtle)",
-            backgroundColor: savedNotice ? "var(--surface-selected)" : "var(--bg-elevated)",
-            color: savedNotice ? "var(--accent)" : "var(--text-secondary)",
+            opacity: savedNotice ? 1 : 0,
+            borderColor: "var(--accent)",
+            backgroundColor: "var(--surface-selected)",
+            color: "var(--accent)",
           }}
         >
           <CheckGlyph size={13} />
-          <span>{savedNotice ? "Saved" : "Auto-save on"}</span>
+          <span>Saved</span>
+        </span>
+        <span className="sr-only" role="status" aria-live="polite">
+          {savedNotice ? (saveSeq % 2 === 0 ? "Saved" : "Saved.") : ""}
         </span>
       </div>
 
-      {/* Gamified Study Desk Card (100% real counts) */}
+      {/* Slimmer Study Level Banner */}
       <section
-        aria-label="Study desk progress"
+        aria-label="Study level progress"
         className="overflow-hidden rounded-2xl border"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-subtle)",
         }}
       >
-        <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-[148px_1fr] sm:items-center sm:p-6">
-          <div className="relative h-28 w-full overflow-hidden rounded-xl border sm:h-32 sm:w-[148px]" style={{ borderColor: "var(--border-subtle)" }}>
+        <div className="grid grid-cols-1 gap-3.5 p-4 sm:grid-cols-[136px_1fr] sm:items-center">
+          <div
+            className="relative h-24 w-full overflow-hidden rounded-xl border sm:h-28 sm:w-[136px]"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
             <CompanionSceneBackdrop
               background={companionProfile.equippedBackground}
               meadowMood={heroMood}
@@ -441,8 +621,8 @@ export function SettingsView({
                 hat={companionProfile.equippedHat}
                 pose="sit"
                 idleTick={0}
-                width={58}
-                height={60}
+                width={54}
+                height={56}
               />
             </div>
             <CompanionForegroundLayer
@@ -456,26 +636,26 @@ export function SettingsView({
               compact={true}
             />
             <div
-              className="absolute inset-x-0 bottom-0 z-20 px-2.5 py-1 text-[11px] font-bold tracking-wide text-white"
+              className="absolute top-1.5 left-1.5 z-20 rounded-md px-2 py-0.5 text-[10.5px] font-bold tracking-wide text-white"
               style={{
-                background: "linear-gradient(to top, rgba(0,0,0,0.72), transparent)",
+                backgroundColor: "rgba(0,0,0,0.68)",
               }}
             >
               Level {xpStats.level}
             </div>
           </div>
 
-          <div className="min-w-0 space-y-3">
+          <div className="min-w-0 space-y-2.5">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div>
-                <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
-                  {companionProfile.displayName ? companionProfile.displayName : "Desk Rank"}
+                <p className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
+                  {companionProfile.displayName ? companionProfile.displayName : "Study Level"}
                 </p>
-                <h2 className="text-[20px] font-bold text-[var(--text-primary)]">
+                <h2 className="text-[19px] font-bold text-[var(--text-primary)]">
                   {xpStats.rankName}
                 </h2>
               </div>
-              <div className="flex flex-wrap items-center gap-2 text-[13px] font-semibold tabular-nums">
+              <div className="flex flex-wrap items-center gap-2 text-[12.5px] font-semibold tabular-nums">
                 <span className="text-[var(--accent)]">
                   {xpStats.xp} XP
                   {xpStats.nextTier ? (
@@ -495,7 +675,7 @@ export function SettingsView({
                     color: "var(--text-primary)",
                   }}
                 >
-                  <CoinAmount amount={xpStats.pawCoins} size={15} animated />
+                  <CoinAmount amount={xpStats.pawCoins} size={14} animated />
                 </span>
               </div>
             </div>
@@ -505,8 +685,8 @@ export function SettingsView({
               aria-valuenow={xpStats.progressPct}
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-label="Progress to next desk rank"
-              className="h-3 w-full overflow-hidden rounded-full border"
+              aria-label="Progress to next study level"
+              className="h-2.5 w-full overflow-hidden rounded-full border"
               style={{
                 backgroundColor: "var(--bg-canvas)",
                 borderColor: "var(--border-subtle)",
@@ -521,31 +701,52 @@ export function SettingsView({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-              {xpStats.badges.map((b) => (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {xpStats.badges.map(({ id, label, value, goal, done, Icon }) => (
                 <div
-                  key={b.id}
-                  className="rounded-xl border px-3 py-2"
+                  key={id}
+                  className="flex items-center gap-2 rounded-xl border px-2.5 py-1.5"
                   style={{
-                    backgroundColor: b.done ? "var(--surface-selected)" : "var(--bg-canvas)",
-                    borderColor: b.done ? "var(--accent)" : "var(--border-subtle)",
+                    backgroundColor: done ? "var(--surface-selected)" : "var(--bg-canvas)",
+                    borderColor: done ? "var(--accent)" : "var(--border-subtle)",
                   }}
                 >
-                  <span className="block text-[11px] font-medium text-[var(--text-secondary)]">
-                    {b.label}
-                  </span>
                   <span
-                    className="mt-0.5 block text-[14px] font-bold tabular-nums"
-                    style={{
-                      color: b.done ? "var(--accent)" : "var(--text-primary)",
-                    }}
+                    aria-hidden="true"
+                    className="shrink-0"
+                    style={{ color: done ? "var(--accent)" : "var(--text-secondary)" }}
                   >
-                    {b.value}
-                    <span className="text-[11px] font-normal text-[var(--text-secondary)]">
-                      {" "}
-                      / {b.goal}
-                    </span>
+                    <Icon size={13} />
                   </span>
+                  <div className="min-w-0 flex-1 leading-tight">
+                    <span className="block truncate text-[10.5px] font-medium text-[var(--text-secondary)]">
+                      {label}
+                    </span>
+                    <span
+                      className="block text-[13px] font-bold tabular-nums"
+                      style={{
+                        color: done ? "var(--accent)" : "var(--text-primary)",
+                      }}
+                    >
+                      {value}
+                      <span className="text-[10.5px] font-normal text-[var(--text-secondary)]">
+                        /{goal}
+                      </span>
+                      {done && <span className="sr-only"> (goal reached)</span>}
+                    </span>
+                  </div>
+                  {done && (
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
+                    >
+                      <CheckGlyph size={10} />
+                    </span>
+                  )}
                 </div>
               ))}
             </div>
@@ -553,41 +754,48 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* Spacious Category Tabs */}
-      <nav
+      {/* 4 Icon-Led Section Tabs */}
+      <div
+        role="tablist"
         aria-label="Settings sections"
-        className="flex gap-2 overflow-x-auto pb-1"
+        className="grid grid-cols-2 gap-2 sm:grid-cols-4"
       >
-        {(
-          [
-            { id: "companion", label: "Companion" },
-            { id: "quick", label: "Quick Access" },
-            { id: "writing", label: "Writing & Page" },
-            { id: "look", label: "Look & Feel" },
-            { id: "timer", label: "Timer & Sync" },
-          ] as const
-        ).map((tab) => {
-          const active = activeTab === tab.id;
+        {SETTINGS_TABS.map(({ id, label, Icon }, index) => {
+          const active = activeTab === id;
           return (
             <button
-              key={tab.id}
+              key={id}
+              ref={(el) => {
+                tabRefs.current[id] = el;
+              }}
+              id={`settings-tab-${id}`}
               type="button"
-              aria-pressed={active}
-              onClick={() => setActiveTab(tab.id)}
-              className="ui-press min-h-[44px] shrink-0 cursor-pointer rounded-xl border px-4 text-[13.5px] font-semibold transition-colors"
+              role="tab"
+              aria-selected={active}
+              aria-controls={`settings-panel-${id}`}
+              tabIndex={active ? 0 : -1}
+              onClick={() => setActiveTab(id)}
+              onKeyDown={(e) => handleTabKeyDown(e, index)}
+              className="ui-press flex min-h-[46px] cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 text-[13.5px] font-semibold transition-colors"
               style={{
                 backgroundColor: active ? "var(--surface-selected)" : "var(--bg-elevated)",
                 borderColor: active ? "var(--accent)" : "var(--border-subtle)",
                 color: active ? "var(--accent)" : "var(--text-primary)",
               }}
             >
-              {tab.label}
+              <Icon size={15} />
+              <span className="truncate">{label}</span>
             </button>
           );
         })}
-      </nav>
+      </div>
 
-      {/* Tab Content */}
+      <div
+        role="tabpanel"
+        id={`settings-panel-${activeTab}`}
+        aria-labelledby={`settings-tab-${activeTab}`}
+      >
+      {/* Tab 1: Buddy */}
       {activeTab === "companion" && (
         <CompanionWardrobePanel
           profile={companionProfile}
@@ -601,179 +809,261 @@ export function SettingsView({
         />
       )}
 
-      {activeTab === "quick" && (
-        <section aria-label="Quick Access customization" className="space-y-4">
-          <div>
-            <h2 className="text-[16px] font-bold text-[var(--text-primary)]">
-              Pen Toolbar Shortcuts
-            </h2>
-            <p className="text-[13px] text-[var(--text-secondary)]">
-              Hide buttons you rarely use to keep your writing bar calm.
-            </p>
-          </div>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <SettingSwitchRow
-              label="Focus Button (Eye)"
-              hint="Hides distractions and gives your page more room."
-              checked={prefs.showFocusBtn}
-              onToggle={() => updatePrefs({ showFocusBtn: !prefs.showFocusBtn })}
-            />
-            <SettingSwitchRow
-              label="Floating Window Button"
-              hint="Opens a reference note, photo, or PDF on top of your page."
-              checked={prefs.showFloatBtn}
-              onToggle={() => updatePrefs({ showFloatBtn: !prefs.showFloatBtn })}
-            />
-            <SettingSwitchRow
-              label="Straighten Shapes Button"
-              hint="Quick toggle to snap messy lines, circles, and boxes."
-              checked={prefs.showStraightenBtn}
-              onToggle={() =>
-                updatePrefs({ showStraightenBtn: !prefs.showStraightenBtn })
-              }
-            />
-            <SettingSwitchRow
-              label="Hand Scroll Button"
-              hint="Move around the page without drawing any ink."
-              checked={prefs.showHandBtn}
-              onToggle={() => updatePrefs({ showHandBtn: !prefs.showHandBtn })}
-            />
-            <SettingSwitchRow
-              label="Quick Color Circles"
-              hint="Shows your 5 favorite ink colors right on the bar."
-              checked={prefs.showQuickColors}
-              onToggle={() => updatePrefs({ showQuickColors: !prefs.showQuickColors })}
-            />
-            <SettingSwitchRow
-              label="Pinned Favorite Pens Bar"
-              hint="Keeps your saved pens floating along the side edge."
-              checked={prefs.showFavoritePensBar}
-              onToggle={() =>
-                updatePrefs({ showFavoritePensBar: !prefs.showFavoritePensBar })
-              }
-            />
-          </div>
-
+      {/* Tab 2: Look & Home */}
+      {activeTab === "look" && (
+        <section aria-label="Theme and home layout" className="space-y-4">
           <div
-            className="space-y-4 rounded-2xl border p-5"
+            className="space-y-3.5 rounded-2xl border p-4 sm:p-5"
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-subtle)",
             }}
           >
-            <div>
-              <h2 className="text-[16px] font-bold text-[var(--text-primary)]">
-                Home Screen
-              </h2>
-              <p className="text-[13px] text-[var(--text-secondary)]">
-                Choose how your notes library opens every time.
-              </p>
+            <h2 className="text-[15.5px] font-bold text-[var(--text-primary)]">
+              Theme
+            </h2>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              {THEME_CARDS.map((card) => {
+                const active = theme === card.id;
+                return (
+                  <button
+                    key={card.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      onChangeTheme(card.id);
+                      flashSaved();
+                    }}
+                    className="flex cursor-pointer flex-col gap-2.5 rounded-2xl border p-3 text-left transition-colors"
+                    style={{
+                      backgroundColor: active ? "var(--surface-selected)" : "var(--bg-canvas)",
+                      borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                    }}
+                  >
+                    <div
+                      className="flex h-16 w-full items-center gap-2 rounded-xl border border-black/10 p-2"
+                      style={{ backgroundColor: card.bg }}
+                    >
+                      <div
+                        className="flex h-full flex-1 flex-col justify-center gap-1.5 rounded-lg p-2 shadow-sm"
+                        style={{ backgroundColor: card.card }}
+                      >
+                        <span
+                          className="h-2 w-10 rounded"
+                          style={{ backgroundColor: card.ink, opacity: 0.85 }}
+                        />
+                        <span
+                          className="h-1.5 w-14 rounded"
+                          style={{ backgroundColor: card.ink, opacity: 0.35 }}
+                        />
+                      </div>
+                      <span
+                        className="h-5 w-5 shrink-0 rounded-full"
+                        style={{ backgroundColor: card.accent }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="truncate text-[13.5px] font-bold"
+                        style={{ color: active ? "var(--accent)" : "var(--text-primary)" }}
+                      >
+                        {card.label}
+                      </span>
+                      {active && (
+                        <span
+                          aria-hidden="true"
+                          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
+                          style={{
+                            backgroundColor: "var(--accent)",
+                            color: "var(--accent-fg)",
+                          }}
+                        >
+                          <CheckGlyph size={11} />
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
+          </div>
+
+          <div
+            className="space-y-4 rounded-2xl border p-4 sm:p-5"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            <h2 className="text-[15.5px] font-bold text-[var(--text-primary)]">
+              Home
+            </h2>
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <div className="space-y-2">
+                <span className="block text-[12.5px] font-semibold text-[var(--text-secondary)]">
+                  View
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { id: "grid", label: "Cards", Icon: GridViewGlyph },
+                      { id: "list", label: "List", Icon: ListViewGlyph },
+                    ] as const
+                  ).map(({ id, label, Icon }) => {
+                    const active = layoutMode === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          onChangeLayout(id);
+                          flashSaved();
+                        }}
+                        className="flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border text-[13.5px] font-semibold"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--surface-selected)"
+                            : "var(--bg-canvas)",
+                          borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                          color: active ? "var(--accent)" : "var(--text-primary)",
+                        }}
+                      >
+                        <Icon size={15} />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <span className="block text-[12.5px] font-semibold text-[var(--text-secondary)]">
+                  Sort
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={sortMode === "name"}
+                    onClick={() => {
+                      onChangeSort("name");
+                      flashSaved();
+                    }}
+                    className="flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border text-[13.5px] font-semibold"
+                    style={{
+                      backgroundColor:
+                        sortMode === "name" ? "var(--surface-selected)" : "var(--bg-canvas)",
+                      borderColor:
+                        sortMode === "name" ? "var(--accent)" : "var(--border-subtle)",
+                      color:
+                        sortMode === "name" ? "var(--accent)" : "var(--text-primary)",
+                    }}
+                  >
+                    <span className="text-[11px] font-bold opacity-80">A-Z</span>
+                    <span>Name</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={sortMode === "updated"}
+                    onClick={() => {
+                      onChangeSort("updated");
+                      flashSaved();
+                    }}
+                    className="flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border text-[13.5px] font-semibold"
+                    style={{
+                      backgroundColor:
+                        sortMode === "updated" ? "var(--surface-selected)" : "var(--bg-canvas)",
+                      borderColor:
+                        sortMode === "updated" ? "var(--accent)" : "var(--border-subtle)",
+                      color:
+                        sortMode === "updated" ? "var(--accent)" : "var(--text-primary)",
+                    }}
+                  >
+                    <ClockGlyph size={14} />
+                    <span>Recent</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <SettingSwitchRow
-              label="Show Study Timer & Pug on Home"
-              hint="Turn off for a simpler list of your folders and notes."
+              icon={<PawGlyph size={15} />}
+              label="Home Pet & Timer"
+              hint="Show buddy and timer widget"
               checked={prefs.showCompanionOnHome}
               onToggle={() =>
                 updatePrefs({ showCompanionOnHome: !prefs.showCompanionOnHome })
               }
             />
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-2">
-                <span className="block text-[13px] font-semibold text-[var(--text-primary)]">
-                  Default View
-                </span>
-                <div className="grid grid-cols-2 gap-2">
-                  {(
-                    [
-                      { id: "grid", label: "Cards" },
-                      { id: "list", label: "List" },
-                    ] as const
-                  ).map((opt) => {
-                    const active = layoutMode === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => {
-                          onChangeLayout(opt.id);
-                          flashSaved();
-                        }}
-                        className="min-h-[44px] cursor-pointer rounded-xl border text-[13.5px] font-semibold"
-                        style={{
-                          backgroundColor: active
-                            ? "var(--surface-selected)"
-                            : "var(--bg-canvas)",
-                          borderColor: active ? "var(--accent)" : "var(--border-subtle)",
-                          color: active ? "var(--accent)" : "var(--text-primary)",
-                        }}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              <div className="space-y-2">
-                <span className="block text-[13px] font-semibold text-[var(--text-primary)]">
-                  Sort Order
-                </span>
-                <div className="grid grid-cols-2 gap-2">
-                  {(
-                    [
-                      { id: "name", label: "Name" },
-                      { id: "updated", label: "Newest" },
-                    ] as const
-                  ).map((opt) => {
-                    const active = sortMode === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => {
-                          onChangeSort(opt.id);
-                          flashSaved();
-                        }}
-                        className="min-h-[44px] cursor-pointer rounded-xl border text-[13.5px] font-semibold"
-                        style={{
-                          backgroundColor: active
-                            ? "var(--surface-selected)"
-                            : "var(--bg-canvas)",
-                          borderColor: active ? "var(--accent)" : "var(--border-subtle)",
-                          color: active ? "var(--accent)" : "var(--text-primary)",
-                        }}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
           </div>
         </section>
       )}
 
+      {/* Tab 3: Pen & Page */}
       {activeTab === "writing" && (
-        <section aria-label="Writing and default page settings" className="space-y-5">
+        <section aria-label="Pen toolbar, new note defaults, and stylus" className="space-y-4">
+          {/* Toolbar Visual Icon-Chip Grid */}
           <div
-            className="space-y-4 rounded-2xl border p-5"
+            className="space-y-3 rounded-2xl border p-4 sm:p-5"
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-subtle)",
             }}
           >
-            <div>
-              <h2 className="text-[16px] font-bold text-[var(--text-primary)]">
-                Default Paper for New Notes
-              </h2>
-              <p className="text-[13px] text-[var(--text-secondary)]">
-                New notes start with these choices, and Note Style remembers them.
-              </p>
+            <h2 className="text-[15.5px] font-bold text-[var(--text-primary)]">
+              Toolbar
+            </h2>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              {toolbarShortcuts.map(({ key, label, Icon }) => {
+                const active = prefs[key];
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => updatePrefs({ [key]: !active })}
+                    className="ui-press relative flex min-h-[52px] cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 text-[13.5px] font-semibold transition-colors"
+                    style={{
+                      backgroundColor: active
+                        ? "var(--surface-selected)"
+                        : "var(--bg-canvas)",
+                      borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                      color: active ? "var(--accent)" : "var(--text-secondary)",
+                    }}
+                  >
+                    <Icon size={16} />
+                    <span>{label}</span>
+                    {active && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-1.5 right-1.5 flex h-4 w-4 items-center justify-center rounded-full"
+                        style={{
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-fg)",
+                        }}
+                      >
+                        <CheckGlyph size={10} />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
+          </div>
 
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {/* New Note Defaults */}
+          <div
+            className="space-y-4 rounded-2xl border p-4 sm:p-5"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            <h2 className="text-[15.5px] font-bold text-[var(--text-primary)]">
+              New Note
+            </h2>
+
+            <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
               {PAPER_TEMPLATE_OPTIONS.map((tpl) => {
                 const active = prefs.defaultPaperBg === tpl.id;
                 return (
@@ -797,7 +1087,7 @@ export function SettingsView({
                       />
                     </div>
                     <span
-                      className="text-[12.5px] font-semibold"
+                      className="text-[12px] font-semibold"
                       style={{
                         color: active ? "var(--accent)" : "var(--text-primary)",
                       }}
@@ -809,50 +1099,59 @@ export function SettingsView({
               })}
             </div>
 
-            <div className="space-y-2 pt-1">
-              <span className="block text-[13px] font-semibold text-[var(--text-primary)]">
-                Default Page Color
+            <div className="space-y-2">
+              <span className="block text-[12.5px] font-semibold text-[var(--text-secondary)]">
+                Color
               </span>
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 {PAGE_COLOR_OPTIONS.map((opt) => {
                   const active = prefs.defaultPaperColor === opt.value;
                   return (
                     <button
                       key={opt.label}
                       type="button"
+                      aria-label={`Page color ${opt.label}`}
                       aria-pressed={active}
+                      title={opt.label}
                       onClick={() => updatePrefs({ defaultPaperColor: opt.value })}
-                      className="flex min-h-[42px] cursor-pointer items-center gap-2 rounded-full border px-3 text-[12.5px] font-semibold"
+                      className="flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full border-2 transition-transform active:scale-95"
                       style={{
-                        backgroundColor: active
-                          ? "var(--surface-selected)"
-                          : "var(--bg-canvas)",
-                        borderColor: active ? "var(--accent)" : "var(--border-subtle)",
-                        color: active ? "var(--accent)" : "var(--text-primary)",
+                        borderColor: active ? "var(--accent)" : "transparent",
+                        backgroundColor: active ? "var(--surface-selected)" : "transparent",
                       }}
                     >
                       <span
-                        className="h-4.5 w-4.5 rounded-full border border-black/25"
-                        style={{ backgroundColor: opt.swatch }}
-                      />
-                      <span>{opt.label}</span>
+                        className="flex h-8 w-8 items-center justify-center rounded-full border"
+                        style={{
+                          backgroundColor: opt.swatch,
+                          borderColor: "var(--border-control)",
+                          color:
+                            opt.value === null
+                              ? "var(--text-primary)"
+                              : opt.isDark
+                                ? "#ffffff"
+                                : "#1c1b1a",
+                        }}
+                      >
+                        {active && <CheckGlyph size={14} />}
+                      </span>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
               <div className="space-y-2">
-                <span className="block text-[13px] font-semibold text-[var(--text-primary)]">
-                  Page Shape
+                <span className="block text-[12.5px] font-semibold text-[var(--text-secondary)]">
+                  Shape
                 </span>
                 <div className="grid grid-cols-2 gap-2">
                   {(
                     [
-                      { id: "portrait", label: "Tall" },
-                      { id: "landscape", label: "Wide" },
-                    ] as Array<{ id: PenPageOrientation; label: string }>
+                      { id: "portrait", label: "Tall", w: "w-2.5", h: "h-3.5" },
+                      { id: "landscape", label: "Wide", w: "w-3.5", h: "h-2.5" },
+                    ] as Array<{ id: PenPageOrientation; label: string; w: string; h: string }>
                   ).map((opt) => {
                     const active = prefs.defaultOrientation === opt.id;
                     return (
@@ -861,7 +1160,7 @@ export function SettingsView({
                         type="button"
                         aria-pressed={active}
                         onClick={() => updatePrefs({ defaultOrientation: opt.id })}
-                        className="min-h-[44px] cursor-pointer rounded-xl border text-[13px] font-semibold"
+                        className="flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border text-[13px] font-semibold"
                         style={{
                           backgroundColor: active
                             ? "var(--surface-selected)"
@@ -870,7 +1169,11 @@ export function SettingsView({
                           color: active ? "var(--accent)" : "var(--text-primary)",
                         }}
                       >
-                        {opt.label}
+                        <span
+                          aria-hidden="true"
+                          className={`${opt.w} ${opt.h} rounded-[2px] border-[1.5px] border-current`}
+                        />
+                        <span>{opt.label}</span>
                       </button>
                     );
                   })}
@@ -878,23 +1181,26 @@ export function SettingsView({
               </div>
 
               <div className="space-y-2">
-                <span className="block text-[13px] font-semibold text-[var(--text-primary)]">
-                  Default Text Size
+                <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--text-secondary)]">
+                  <TypeGlyph size={13} />
+                  <span>Text</span>
                 </span>
                 <div className="grid grid-cols-3 gap-2">
                   {[
-                    { size: 18, label: "Small" },
-                    { size: 22, label: "Normal" },
-                    { size: 28, label: "Large" },
+                    { size: 18, label: "S", aria: "Small text" },
+                    { size: 22, label: "M", aria: "Normal text" },
+                    { size: 28, label: "L", aria: "Large text" },
                   ].map((opt) => {
                     const active = Math.round(prefs.textFontSize) === opt.size;
                     return (
                       <button
                         key={opt.size}
                         type="button"
+                        aria-label={opt.aria}
                         aria-pressed={active}
+                        title={opt.aria}
                         onClick={() => updatePrefs({ textFontSize: opt.size })}
-                        className="min-h-[44px] cursor-pointer rounded-xl border text-[12.5px] font-semibold"
+                        className="min-h-[44px] cursor-pointer rounded-xl border text-[13.5px] font-bold"
                         style={{
                           backgroundColor: active
                             ? "var(--surface-selected)"
@@ -910,26 +1216,30 @@ export function SettingsView({
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <span className="block text-[13px] font-semibold text-[var(--text-primary)]">
-                  Reading Flow
+              <div className="space-y-2 sm:col-span-2 lg:col-span-1">
+                <span className="block text-[12.5px] font-semibold text-[var(--text-secondary)]">
+                  Layout
                 </span>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-3 gap-1.5">
                   {(
                     [
-                      { id: "vertical", label: "Scroll" },
-                      { id: "horizontal", label: "Pages" },
-                      { id: "book", label: "Book" },
-                    ] as Array<{ id: PenScrollDirection; label: string }>
-                  ).map((opt) => {
-                    const active = prefs.defaultScrollDirection === opt.id;
+                      { id: "vertical", label: "Scroll", Icon: ScrollFlowGlyph },
+                      { id: "horizontal", label: "Pages", Icon: PagesGlyph },
+                      { id: "book", label: "Book", Icon: BookSpreadGlyph },
+                    ] as Array<{
+                      id: PenScrollDirection;
+                      label: string;
+                      Icon: React.ComponentType<{ size?: number }>;
+                    }>
+                  ).map(({ id, label, Icon }) => {
+                    const active = prefs.defaultScrollDirection === id;
                     return (
                       <button
-                        key={opt.id}
+                        key={id}
                         type="button"
                         aria-pressed={active}
-                        onClick={() => updatePrefs({ defaultScrollDirection: opt.id })}
-                        className="min-h-[44px] cursor-pointer rounded-xl border text-[12.5px] font-semibold"
+                        onClick={() => updatePrefs({ defaultScrollDirection: id })}
+                        className="flex min-h-[44px] cursor-pointer items-center justify-center gap-1 rounded-xl border px-1.5 text-[12px] font-semibold"
                         style={{
                           backgroundColor: active
                             ? "var(--surface-selected)"
@@ -938,7 +1248,8 @@ export function SettingsView({
                           color: active ? "var(--accent)" : "var(--text-primary)",
                         }}
                       >
-                        {opt.label}
+                        <Icon size={13} />
+                        <span>{label}</span>
                       </button>
                     );
                   })}
@@ -947,140 +1258,73 @@ export function SettingsView({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <SettingSwitchRow
-              label="Dark Mode PDF Slides"
-              hint="Softly darkens white lecture slides so they feel easy at night."
-              checked={prefs.defaultInvertPdfDark}
-              onToggle={() =>
-                updatePrefs({ defaultInvertPdfDark: !prefs.defaultInvertPdfDark })
-              }
-            />
-            <SettingSwitchRow
-              label="Hold Pen to Straighten"
-              hint="Pause the pen tip for a moment to snap rough lines and shapes."
-              checked={prefs.holdToStraighten}
-              onToggle={() =>
-                updatePrefs({ holdToStraighten: !prefs.holdToStraighten })
-              }
-            />
-            <SettingSwitchRow
-              label="Palm Rejection Lock"
-              hint="Only the pen draws. Fingers smoothly scroll and zoom."
-              checked={prefs.penOnly}
-              onToggle={() => updatePrefs({ penOnly: !prefs.penOnly })}
-            />
-            <SettingSwitchRow
-              label="Double-Tap with Pen to Scroll"
-              hint="Double-tap gently with the pen tip to switch between writing and moving."
-              checked={prefs.penDoubleTapEnabled}
-              onToggle={() =>
-                updatePrefs({ penDoubleTapEnabled: !prefs.penDoubleTapEnabled })
-              }
-            />
-          </div>
-        </section>
-      )}
-
-      {activeTab === "look" && (
-        <section aria-label="Theme selection" className="space-y-4">
-          <div>
-            <h2 className="text-[16px] font-bold text-[var(--text-primary)]">
-              App Theme
-            </h2>
-            <p className="text-[13px] text-[var(--text-secondary)]">
-              Pick the look that feels easiest on your eyes.
-            </p>
-          </div>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {THEME_CARDS.map((card) => {
-              const active = theme === card.id;
-              return (
-                <button
-                  key={card.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => {
-                    onChangeTheme(card.id);
-                    flashSaved();
-                  }}
-                  className="flex cursor-pointer flex-col gap-3 rounded-2xl border p-4 text-left transition-colors"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: active ? "var(--accent)" : "var(--border-subtle)",
-                    boxShadow: active
-                      ? "0 0 0 1.5px var(--accent)"
-                      : undefined,
-                  }}
-                >
-                  <div
-                    className="flex h-20 w-full items-center gap-3 rounded-xl border border-black/10 p-3"
-                    style={{ backgroundColor: card.bg }}
-                  >
-                    <div
-                      className="flex h-full flex-1 flex-col justify-center gap-1.5 rounded-lg p-2.5 shadow-sm"
-                      style={{ backgroundColor: card.card }}
-                    >
-                      <span
-                        className="h-2.5 w-20 rounded"
-                        style={{ backgroundColor: card.ink, opacity: 0.85 }}
-                      />
-                      <span
-                        className="h-2 w-28 rounded"
-                        style={{ backgroundColor: card.ink, opacity: 0.35 }}
-                      />
-                    </div>
-                    <span
-                      className="h-8 w-8 shrink-0 rounded-full"
-                      style={{ backgroundColor: card.accent }}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <span className="block text-[15px] font-bold text-[var(--text-primary)]">
-                        {card.label}
-                      </span>
-                      <span className="block text-[12.5px] text-[var(--text-secondary)]">
-                        {card.desc}
-                      </span>
-                    </div>
-                    {active && (
-                      <span
-                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
-                        style={{
-                          backgroundColor: "var(--accent)",
-                          color: "var(--accent-fg)",
-                        }}
-                      >
-                        <CheckGlyph size={14} />
-                      </span>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {activeTab === "timer" && (
-        <section aria-label="Timer, sync, and reset options" className="space-y-5">
+          {/* Pen & PDF Switches */}
           <div
-            className="space-y-4 rounded-2xl border p-5"
+            className="space-y-3 rounded-2xl border p-4 sm:p-5"
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-subtle)",
             }}
           >
-            <div>
-              <h2 className="text-[16px] font-bold text-[var(--text-primary)]">
-                Timer Presets
-              </h2>
-              <p className="text-[13px] text-[var(--text-secondary)]">
-                Choose your usual focus and break length.
-              </p>
+            <h2 className="text-[15.5px] font-bold text-[var(--text-primary)]">
+              Pen &amp; PDF
+            </h2>
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+              <SettingSwitchRow
+                icon={<PalmLockGlyph size={15} />}
+                label="Pen Only"
+                hint="Fingers scroll"
+                checked={prefs.penOnly}
+                onToggle={() => updatePrefs({ penOnly: !prefs.penOnly })}
+              />
+              <SettingSwitchRow
+                icon={<StylusPenGlyph size={14} />}
+                label="Pen Double-Tap"
+                hint="Toggle pan"
+                checked={prefs.penDoubleTapEnabled}
+                onToggle={() =>
+                  updatePrefs({ penDoubleTapEnabled: !prefs.penDoubleTapEnabled })
+                }
+              />
+              <SettingSwitchRow
+                icon={<ShapesGlyph size={15} />}
+                label="Hold to Snap"
+                hint="Straighten shapes"
+                checked={prefs.holdToStraighten}
+                onToggle={() =>
+                  updatePrefs({ holdToStraighten: !prefs.holdToStraighten })
+                }
+              />
+              <SettingSwitchRow
+                icon={<MoonGlyph size={15} />}
+                label="Night PDF"
+                hint="Dim white slides"
+                checked={prefs.defaultInvertPdfDark}
+                onToggle={() =>
+                  updatePrefs({ defaultInvertPdfDark: !prefs.defaultInvertPdfDark })
+                }
+              />
             </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          </div>
+        </section>
+      )}
+
+      {/* Tab 4: Focus & App */}
+      {activeTab === "timer" && (
+        <section aria-label="Focus timer, data, and app updates" className="space-y-4">
+          {/* Focus Card */}
+          <div
+            className="space-y-4 rounded-2xl border p-4 sm:p-5"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            <h2 className="text-[15.5px] font-bold text-[var(--text-primary)]">
+              Focus
+            </h2>
+
+            <div className="grid grid-cols-3 gap-2.5">
               {[
                 { name: "Quick", focus: 15, brk: 3 },
                 { name: "Classic", focus: 25, brk: 5 },
@@ -1097,7 +1341,7 @@ export function SettingsView({
                       onUpdateTimerDurations(preset.focus, preset.brk);
                       flashSaved();
                     }}
-                    className="flex min-h-[68px] cursor-pointer flex-col items-center justify-center rounded-xl border p-3"
+                    className="flex min-h-[60px] cursor-pointer flex-col items-center justify-center rounded-xl border px-2 py-2.5"
                     style={{
                       backgroundColor: active
                         ? "var(--surface-selected)"
@@ -1106,43 +1350,43 @@ export function SettingsView({
                     }}
                   >
                     <span
-                      className="text-[15px] font-bold"
+                      className="text-[14px] font-bold"
                       style={{ color: active ? "var(--accent)" : "var(--text-primary)" }}
                     >
                       {preset.name}
                     </span>
-                    <span className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
-                      {preset.focus} min focus, {preset.brk} min break
+                    <span className="mt-0.5 text-[11.5px] tabular-nums text-[var(--text-secondary)]">
+                      {preset.focus}m / {preset.brk}m
                     </span>
                   </button>
                 );
               })}
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-end">
               <div className="space-y-2">
-                <span className="block text-[13px] font-semibold text-[var(--text-primary)]">
-                  Desk Sound
+                <span className="block text-[12.5px] font-semibold text-[var(--text-secondary)]">
+                  Focus Sound
                 </span>
                 <div className="grid grid-cols-3 gap-2">
                   {(
                     [
-                      { id: "off", label: "Off" },
-                      { id: "rain", label: "Rain" },
-                      { id: "hum", label: "Warm" },
+                      { id: "off", label: "Off", Icon: VolumeOffGlyph },
+                      { id: "rain", label: "Rain", Icon: RainDropGlyph },
+                      { id: "hum", label: "Warm", Icon: SunGlyph },
                     ] as const
-                  ).map((opt) => {
-                    const active = ambientSound === opt.id;
+                  ).map(({ id, label, Icon }) => {
+                    const active = ambientSound === id;
                     return (
                       <button
-                        key={opt.id}
+                        key={id}
                         type="button"
                         aria-pressed={active}
                         onClick={() => {
-                          onChangeAmbient(opt.id);
+                          onChangeAmbient(id);
                           flashSaved();
                         }}
-                        className="min-h-[44px] cursor-pointer rounded-xl border text-[13px] font-semibold"
+                        className="flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border text-[13px] font-semibold"
                         style={{
                           backgroundColor: active
                             ? "var(--surface-selected)"
@@ -1151,15 +1395,19 @@ export function SettingsView({
                           color: active ? "var(--accent)" : "var(--text-primary)",
                         }}
                       >
-                        {opt.label}
+                        <Icon size={14} />
+                        <span>{label}</span>
                       </button>
                     );
                   })}
                 </div>
               </div>
+
               <SettingSwitchRow
-                label="End Sound Chime"
-                hint="Play a gentle bell when a session finishes."
+                icon={<BellGlyph size={15} />}
+                label={`End Chime: ${soundEnabled ? "On" : "Off"}`}
+                ariaLabel="End Chime"
+                hint="Bell when timer ends"
                 checked={soundEnabled}
                 onToggle={() => {
                   onToggleSound();
@@ -1169,299 +1417,316 @@ export function SettingsView({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <button
-              type="button"
-              onClick={onOpenSync}
-              className="flex min-h-[68px] cursor-pointer items-center gap-3 rounded-2xl border p-4 text-left hover:bg-[var(--surface-hover)]"
-              style={{
-                backgroundColor: "var(--bg-elevated)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
-              <span
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
-                style={{
-                  backgroundColor: "var(--surface-selected)",
-                  color: "var(--accent)",
-                }}
-              >
-                <WifiSyncGlyph size={20} />
-              </span>
-              <div>
-                <span className="block text-[14.5px] font-bold text-[var(--text-primary)]">
-                  Sync Devices
-                </span>
-                <span className="block text-[12.5px] text-[var(--text-secondary)]">
-                  Wi-Fi or WebDAV auto-sync between phone, tablet, and PC
-                </span>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenBackup}
-              className="flex min-h-[68px] cursor-pointer items-center gap-3 rounded-2xl border p-4 text-left hover:bg-[var(--surface-hover)]"
-              style={{
-                backgroundColor: "var(--bg-elevated)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
-              <span
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
-                style={{
-                  backgroundColor: "var(--surface-selected)",
-                  color: "var(--accent)",
-                }}
-              >
-                <BackupGlyph size={20} />
-              </span>
-              <div>
-                <span className="block text-[14.5px] font-bold text-[var(--text-primary)]">
-                  Backup &amp; Restore
-                </span>
-                <span className="block text-[12.5px] text-[var(--text-secondary)]">
-                  Save a full copy of your notes or bring back a backup
-                </span>
-              </div>
-            </button>
-          </div>
-
+          {/* Data & App Card */}
           <div
-            className="space-y-4 rounded-2xl border p-5"
+            className="space-y-4 rounded-2xl border p-4 sm:p-5"
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-subtle)",
             }}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-[15.5px] font-bold text-[var(--text-primary)]">
-                  App Updates
-                </h3>
-                <p className="mt-0.5 text-[12.5px] text-[var(--text-secondary)]">
-                  Checks GitHub Releases once a day for new Android APKs.
-                </p>
-              </div>
-              <span
-                className="rounded-xl border px-3 py-1 text-[12px] font-semibold tabular-nums text-[var(--text-secondary)]"
+            <h2 className="text-[15.5px] font-bold text-[var(--text-primary)]">
+              Data &amp; App
+            </h2>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={onOpenSync}
+                className="flex min-h-[60px] cursor-pointer items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left hover:bg-[var(--surface-hover)]"
                 style={{
-                  borderColor: "var(--border-subtle)",
                   backgroundColor: "var(--bg-canvas)",
+                  borderColor: "var(--border-subtle)",
                 }}
               >
-                v{mobileUpdate?.currentVersion ?? MOBILE_APP_VERSION}
-              </span>
+                <span
+                  aria-hidden="true"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
+                  style={{
+                    backgroundColor: "var(--surface-selected)",
+                    color: "var(--accent)",
+                  }}
+                >
+                  <WifiSyncGlyph size={18} />
+                </span>
+                <div>
+                  <span className="block text-[14px] font-bold text-[var(--text-primary)]">
+                    Sync
+                  </span>
+                  <span className="block text-[12px] text-[var(--text-secondary)]">
+                    Across devices
+                  </span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenBackup}
+                className="flex min-h-[60px] cursor-pointer items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left hover:bg-[var(--surface-hover)]"
+                style={{
+                  backgroundColor: "var(--bg-canvas)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
+                  style={{
+                    backgroundColor: "var(--surface-selected)",
+                    color: "var(--accent)",
+                  }}
+                >
+                  <BackupGlyph size={18} />
+                </span>
+                <div>
+                  <span className="block text-[14px] font-bold text-[var(--text-primary)]">
+                    Backup
+                  </span>
+                  <span className="block text-[12px] text-[var(--text-secondary)]">
+                    Save or restore
+                  </span>
+                </div>
+              </button>
             </div>
 
-            <SettingSwitchRow
-              label="Auto-check for updates"
-              hint="Quietly checks when you open the app. Works safely offline."
-              checked={prefs.autoCheckUpdates}
-              onToggle={() => {
-                const next = saveMobilePrefs({
-                  autoCheckUpdates: !prefs.autoCheckUpdates,
-                });
-                setPrefs(next);
-                flashSaved();
-              }}
-            />
+            {/* Updates Block */}
+            <div
+              className="space-y-3 border-t pt-4"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[14.5px] font-bold text-[var(--text-primary)]">
+                  Updates
+                </h3>
+                <span
+                  className="rounded-lg border px-2.5 py-1 text-[12px] font-semibold tabular-nums text-[var(--text-secondary)]"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-canvas)",
+                  }}
+                >
+                  v{mobileUpdate?.currentVersion ?? MOBILE_APP_VERSION}
+                </span>
+              </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              {onCheckForUpdates && (
+              <SettingSwitchRow
+                icon={<DownloadGlyph size={15} />}
+                label="Auto-check"
+                hint="Check for updates automatically"
+                checked={prefs.autoCheckUpdates}
+                onToggle={() => updatePrefs({ autoCheckUpdates: !prefs.autoCheckUpdates })}
+              />
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                {onCheckForUpdates && (
+                  <button
+                    type="button"
+                    disabled={mobileUpdate?.status === "checking"}
+                    onClick={(e) => {
+                      spawnClickRipple(e);
+                      void onCheckForUpdates();
+                    }}
+                    className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border px-4 text-[13.5px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+                    style={{
+                      backgroundColor: "var(--bg-canvas)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <DownloadGlyph size={15} />
+                    <span>
+                      {mobileUpdate?.status === "checking" ? "Checking..." : "Check"}
+                    </span>
+                  </button>
+                )}
+
                 <button
                   type="button"
-                  disabled={mobileUpdate?.status === "checking"}
-                  onClick={(e) => {
-                    spawnClickRipple(e);
-                    void onCheckForUpdates();
+                  onClick={() => {
+                    const target = mobileUpdate?.releaseUrl || MOBILE_RELEASES_URL;
+                    void openExternalUrl(target);
                   }}
-                  className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border px-4 text-[13.5px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+                  className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border px-4 text-[13.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
                   style={{
                     backgroundColor: "var(--bg-canvas)",
                     borderColor: "var(--border-subtle)",
                   }}
                 >
-                  <DownloadGlyph size={16} />
-                  <span>
-                    {mobileUpdate?.status === "checking"
-                      ? "Checking..."
-                      : "Check for Updates"}
-                  </span>
+                  <ExternalLinkGlyph size={14} />
+                  <span>Releases</span>
                 </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  const target = mobileUpdate?.releaseUrl || MOBILE_RELEASES_URL;
-                  void openExternalUrl(target);
-                }}
-                className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border px-4 text-[13.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
-                style={{
-                  backgroundColor: "var(--bg-canvas)",
-                  borderColor: "var(--border-subtle)",
-                }}
-              >
-                <ExternalLinkGlyph size={15} />
-                <span>Release Page</span>
-              </button>
-            </div>
-
-            {mobileUpdate?.status === "up-to-date" && (
-              <div
-                role="status"
-                aria-live="polite"
-                className="flex items-center gap-2 rounded-xl border px-3.5 py-3 text-[13px] font-medium text-[var(--text-primary)]"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  backgroundColor: "var(--bg-canvas)",
-                }}
-              >
-                <CheckGlyph size={16} className="shrink-0 text-[var(--accent)]" />
-                <span>
-                  You are on the latest version (v{mobileUpdate.currentVersion}).
-                </span>
               </div>
-            )}
 
-            {mobileUpdate?.status === "available" &&
-              mobileUpdate.availableVersion && (
+              {mobileUpdate?.status === "up-to-date" && (
                 <div
                   role="status"
                   aria-live="polite"
-                  className="space-y-3 rounded-xl border p-4"
+                  className="flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-[13px] font-medium text-[var(--text-primary)]"
                   style={{
-                    borderColor: "var(--accent)",
-                    backgroundColor: "var(--surface-selected)",
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-canvas)",
                   }}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[14.5px] font-bold text-[var(--text-primary)]">
-                      Version v{mobileUpdate.availableVersion} is ready
-                    </span>
-                    {mobileUpdate.downloadUrl && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (onDownloadUpdate) {
-                            onDownloadUpdate(mobileUpdate.downloadUrl!);
-                          } else {
-                            void openExternalUrl(mobileUpdate.downloadUrl!);
-                          }
-                        }}
-                        className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl px-4 text-[13.5px] font-semibold"
-                        style={{
-                          backgroundColor: "var(--accent)",
-                          color: "var(--accent-fg)",
-                        }}
-                      >
-                        <DownloadGlyph size={16} />
-                        <span>
-                          {mobileUpdateProgress?.state === "downloading"
-                            ? `Downloading ${mobileUpdateProgress.progressPercent}%`
-                            : mobileUpdateProgress?.state === "verifying"
-                              ? "Verifying..."
-                              : "Update now"}
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                  {mobileUpdate.notes.length > 0 && (
-                    <ul className="list-disc space-y-1 pl-5 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-                      {mobileUpdate.notes.map((line, i) => (
-                        <li key={i}>{line}</li>
-                      ))}
-                    </ul>
-                  )}
+                  <CheckGlyph size={15} className="shrink-0 text-[var(--accent)]" />
+                  <span>Up to date (v{mobileUpdate.currentVersion}).</span>
                 </div>
               )}
 
-            {mobileUpdate?.status === "error" && (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3.5 py-3 text-[12.5px]"
-                style={{
-                  borderColor: "var(--danger)",
-                  backgroundColor: "var(--danger-hover-bg)",
-                  color: "var(--text-primary)",
-                }}
-              >
-                <span>
-                  {mobileUpdate.error || "Could not check for updates right now."}
+              {mobileUpdate?.status === "available" &&
+                mobileUpdate.availableVersion && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="space-y-2.5 rounded-xl border p-3.5"
+                    style={{
+                      borderColor: "var(--accent)",
+                      backgroundColor: "var(--surface-selected)",
+                    }}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[14px] font-bold text-[var(--text-primary)]">
+                        v{mobileUpdate.availableVersion} available
+                      </span>
+                      {mobileUpdate.downloadUrl && (
+                        <button
+                          type="button"
+                          disabled={
+                            mobileUpdateProgress?.state === "downloading" ||
+                            mobileUpdateProgress?.state === "verifying"
+                          }
+                          onClick={() => {
+                            if (onDownloadUpdate) {
+                              onDownloadUpdate(mobileUpdate.downloadUrl!);
+                            } else {
+                              void openExternalUrl(mobileUpdate.downloadUrl!);
+                            }
+                          }}
+                          className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl px-4 text-[13.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-75"
+                          style={{
+                            backgroundColor: "var(--accent)",
+                            color: "var(--accent-fg)",
+                          }}
+                        >
+                          <DownloadGlyph size={15} />
+                          <span>
+                            {mobileUpdateProgress?.state === "downloading"
+                              ? `Downloading ${mobileUpdateProgress.progressPercent}%`
+                              : mobileUpdateProgress?.state === "verifying"
+                                ? "Verifying..."
+                                : "Update now"}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                    {mobileUpdate.notes.length > 0 && (
+                      <ul className="list-disc space-y-1 pl-5 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
+                        {mobileUpdate.notes.map((line, i) => (
+                          <li key={`${mobileUpdate.availableVersion}-${i}-${line}`}>{line}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+
+              {mobileUpdate?.status === "error" && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-[12.5px]"
+                  style={{
+                    borderColor: "var(--danger)",
+                    backgroundColor: "var(--danger-hover-bg)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  <span>{mobileUpdate.error || "Could not check for updates."}</span>
+                  {onCheckForUpdates && (
+                    <button
+                      type="button"
+                      onClick={() => void onCheckForUpdates()}
+                      className="min-h-[44px] cursor-pointer rounded-xl border px-3.5 text-[13px] font-semibold text-[var(--text-primary)]"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        backgroundColor: "var(--bg-canvas)",
+                      }}
+                    >
+                      Retry
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Reset Defaults Row */}
+            <div
+              className="flex flex-wrap items-center justify-between gap-3 border-t pt-4"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <div className="flex items-center gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-canvas)",
+                    color: "var(--danger)",
+                  }}
+                >
+                  <ResetGlyph size={14} />
                 </span>
-                {onCheckForUpdates && (
+                <span className="text-[13px] font-medium text-[var(--text-secondary)]">
+                  {confirmReset
+                    ? "Reset those prefs? Notes and themes stay safe."
+                    : "Reset toolbar, paper, pen, and update prefs."}
+                </span>
+              </div>
+              {confirmReset ? (
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => void onCheckForUpdates()}
+                    onClick={() => setConfirmReset(false)}
                     className="min-h-[44px] cursor-pointer rounded-xl border px-3.5 text-[13px] font-semibold text-[var(--text-primary)]"
                     style={{
                       borderColor: "var(--border-subtle)",
                       backgroundColor: "var(--bg-canvas)",
                     }}
                   >
-                    Retry
+                    Cancel
                   </button>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div
-            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-5"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
-            <div>
-              <span className="block text-[14px] font-bold text-[var(--text-primary)]">
-                Reset Settings
-              </span>
-              <span className="block text-[12.5px] text-[var(--text-secondary)]">
-                Restore default toolbar buttons and paper choices. Your notes stay safe.
-              </span>
-            </div>
-            {confirmReset ? (
-              <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = resetMobilePrefs();
+                      setPrefs(next);
+                      setConfirmReset(false);
+                      flashSaved();
+                    }}
+                    className="min-h-[44px] cursor-pointer rounded-xl px-4 text-[13px] font-semibold"
+                    style={{
+                      backgroundColor: "var(--danger)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    Confirm Reset
+                  </button>
+                </div>
+              ) : (
                 <button
                   type="button"
-                  onClick={() => setConfirmReset(false)}
-                  className="min-h-[42px] cursor-pointer rounded-xl border px-3.5 text-[13px] font-semibold text-[var(--text-primary)]"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = resetMobilePrefs();
-                    setPrefs(next);
-                    setConfirmReset(false);
-                    flashSaved();
+                  onClick={() => setConfirmReset(true)}
+                  className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl border px-4 text-[13px] font-semibold hover:bg-[var(--surface-hover)]"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--danger)",
                   }}
-                  className="min-h-[42px] cursor-pointer rounded-xl px-4 text-[13px] font-semibold text-white"
-                  style={{ backgroundColor: "var(--danger)" }}
                 >
-                  Confirm Reset
+                  <ResetGlyph size={14} />
+                  <span>Reset Defaults</span>
                 </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmReset(true)}
-                className="min-h-[42px] cursor-pointer rounded-xl border px-4 text-[13px] font-semibold hover:bg-[var(--surface-hover)]"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--danger)",
-                }}
-              >
-                Reset Defaults
-              </button>
-            )}
+              )}
+            </div>
           </div>
         </section>
       )}
+      </div>
     </div>
   );
 }

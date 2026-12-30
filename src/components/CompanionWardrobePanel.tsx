@@ -28,10 +28,21 @@ import {
   CompanionForegroundLayer,
   CompanionMiddleGroundProps,
 } from "@/components/CompanionSceneLayers";
-import { CheckGlyph } from "@/components/icons/UiGlyphs";
+import {
+  CheckGlyph,
+  CrownGlyph,
+  ImageGlyph,
+  PawGlyph,
+} from "@/components/icons/UiGlyphs";
 import { spawnClickRipple } from "@/lib/motion";
 
 type ShopCategory = "animals" | "hats" | "backgrounds";
+
+const WARDROBE_TABS = [
+  { id: "animals", label: "Pets", Icon: PawGlyph },
+  { id: "hats", label: "Hats", Icon: CrownGlyph },
+  { id: "backgrounds", label: "Scenes", Icon: ImageGlyph },
+] as const;
 
 function themeToMood(theme: ThemeId): MeadowMood {
   switch (theme) {
@@ -60,6 +71,11 @@ export function CompanionWardrobePanel({
   onClaimedBonus?: (rewardXp: number, streakDays: number) => void;
 }) {
   const [category, setCategory] = useState<ShopCategory>("animals");
+  const tabRefs = useRef<Record<ShopCategory, HTMLButtonElement | null>>({
+    animals: null,
+    hats: null,
+    backgrounds: null,
+  });
   const [previewWeather, setPreviewWeather] = useState<MeadowWeather>("clear");
   const [nameDraft, setNameDraft] = useState(profile.displayName);
   const [shopError, setShopError] = useState<{
@@ -216,12 +232,12 @@ export function CompanionWardrobePanel({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-[16px] font-bold text-[var(--text-primary)]">
-              Daily Login &amp; Profile
+              Daily Check-In
             </h2>
             <p className="text-[12.5px] text-[var(--text-secondary)]">
-              Saved on this device. Claim once a day to earn XP and{" "}
+              Earn daily XP and{" "}
               <PixelCoinIcon size={14} className="-translate-y-[1px]" />
-              <span className="sr-only">coins</span>.
+              <span className="sr-only">coins</span>
             </p>
           </div>
           <span
@@ -437,39 +453,59 @@ export function CompanionWardrobePanel({
       {/* Wardrobe & Shop Filter Pills */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div role="tablist" aria-label="Companion wardrobe categories" className="flex gap-2">
-            {(
-              [
-                { id: "animals", label: "Animals" },
-                { id: "hats", label: "Hats" },
-                { id: "backgrounds", label: "Backgrounds" },
-              ] as const
-            ).map((tab) => {
-              const active = category === tab.id;
+          <div role="tablist" aria-label="Companion wardrobe categories" className="flex flex-wrap gap-2">
+            {WARDROBE_TABS.map(({ id, label, Icon }, index) => {
+              const active = category === id;
               return (
                 <button
-                  key={tab.id}
+                  key={id}
+                  ref={(el) => {
+                    tabRefs.current[id] = el;
+                  }}
+                  id={`wardrobe-tab-${id}`}
                   type="button"
                   role="tab"
                   aria-selected={active}
+                  aria-controls={`wardrobe-panel-${id}`}
+                  tabIndex={active ? 0 : -1}
                   onClick={() => {
-                    setCategory(tab.id);
+                    setCategory(id);
                     setShopError(null);
                   }}
-                  className="ui-press min-h-[42px] cursor-pointer rounded-xl border px-4 text-[13.5px] font-semibold transition-colors"
+                  onKeyDown={(e) => {
+                    const last = WARDROBE_TABS.length - 1;
+                    let nextIdx: number | null = null;
+                    if (e.key === "ArrowRight") nextIdx = index === last ? 0 : index + 1;
+                    else if (e.key === "ArrowLeft") nextIdx = index === 0 ? last : index - 1;
+                    else if (e.key === "Home") nextIdx = 0;
+                    else if (e.key === "End") nextIdx = last;
+                    if (nextIdx === null) return;
+                    e.preventDefault();
+                    const nextTab = WARDROBE_TABS[nextIdx];
+                    setCategory(nextTab.id);
+                    setShopError(null);
+                    tabRefs.current[nextTab.id]?.focus();
+                  }}
+                  className="ui-press inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border px-4 text-[13.5px] font-semibold transition-colors"
                   style={{
                     borderColor: active ? "var(--accent)" : "var(--border-subtle)",
                     backgroundColor: active ? "var(--surface-selected)" : "var(--bg-elevated)",
                     color: active ? "var(--accent)" : "var(--text-primary)",
                   }}
                 >
-                  {tab.label}
+                  <Icon size={15} />
+                  <span>{label}</span>
                 </button>
               );
             })}
           </div>
         </div>
 
+        <div
+          role="tabpanel"
+          id={`wardrobe-panel-${category}`}
+          aria-labelledby={`wardrobe-tab-${category}`}
+        >
         {category === "animals" && (
           <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {COMPANION_ANIMALS.map((item) => {
@@ -729,6 +765,7 @@ export function CompanionWardrobePanel({
             })}
           </div>
         )}
+        </div>
       </div>
     </section>
   );

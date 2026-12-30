@@ -1000,3 +1000,107 @@ export function FloatWindowGlyph({ size = 15, className = "" }: GlyphProps) {
     </svg>
   );
 }
+
+export function RainDropGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M9 2.6C9 2.6 4.2 7.8 4.2 11.1C4.2 13.7 6.35 15.8 9 15.8C11.65 15.8 13.8 13.7 13.8 11.1C13.8 7.8 9 2.6 9 2.6Z"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M7 11.2C7 12.4 7.85 13.3 8.9 13.45"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function VolumeOffGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M3.2 7.1H5.8L9.6 4V14L5.8 10.9H3.2C2.75 10.9 2.4 10.55 2.4 10.1V7.9C2.4 7.45 2.75 7.1 3.2 7.1Z"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M12.2 6.8L15.6 10.2M15.6 6.8L12.2 10.2"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function BellGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M13.5 11.4V7.6C13.5 5.1 11.5 3.1 9 3.1C6.5 3.1 4.5 5.1 4.5 7.6V11.4L3 13.2H15L13.5 11.4Z"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M7.3 13.6C7.55 14.7 8.2 15.3 9 15.3C9.8 15.3 10.45 14.7 10.7 13.6"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function PawGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <ellipse cx="5" cy="6.8" rx="1.4" ry="1.8" stroke="currentColor" strokeWidth="1.3" />
+      <ellipse cx="7.7" cy="4.4" rx="1.35" ry="1.75" stroke="currentColor" strokeWidth="1.3" />
+      <ellipse cx="10.8" cy="4.4" rx="1.35" ry="1.75" stroke="currentColor" strokeWidth="1.3" />
+      <ellipse cx="13.3" cy="6.8" rx="1.4" ry="1.8" stroke="currentColor" strokeWidth="1.3" />
+      <path
+        d="M5.5 12.1C5.5 10.1 7.1 8.8 9 8.8C10.9 8.8 12.5 10.1 12.5 12.1C12.5 13.6 11.4 14.6 10.2 14.6C9.6 14.6 9.35 14.2 9 14.2C8.65 14.2 8.4 14.6 7.8 14.6C6.6 14.6 5.5 13.6 5.5 12.1Z"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function CrownGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M2.6 13.4L3.8 5.8L7 8.9L9 4.2L11 8.9L14.2 5.8L15.4 13.4H2.6Z"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
+      />
+      <path d="M3.4 15.2H14.6" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function ShapesGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <circle cx="6" cy="6.2" r="3" stroke="currentColor" strokeWidth="1.35" />
+      <rect x="9.6" y="9.6" width="5.6" height="5.6" rx="1.1" stroke="currentColor" strokeWidth="1.35" />
+      <path
+        d="M12.4 2.8L15.4 7.4H9.4L12.4 2.8Z"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinejoin="round"
+      />
+      <path d="M3.2 14.6L7.4 10.6" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+    </svg>
+  );
+}

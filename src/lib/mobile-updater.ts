@@ -1,6 +1,6 @@
 "use client";
 
-export const MOBILE_APP_VERSION = "2.1.13";
+export const MOBILE_APP_VERSION = "2.1.14";
 export const MOBILE_UPDATE_MANIFEST_URL =
   "https://raw.githubusercontent.com/Pisethloka/puggyNote/mobile/updates/android-latest.json";
 export const MOBILE_RELEASES_URL =

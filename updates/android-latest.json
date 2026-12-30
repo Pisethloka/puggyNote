@@ -1,12 +1,13 @@
 {
-  "version": "2.1.13",
-  "pubDate": "2026-12-29T13:19:23Z",
-  "sha256": "8006f2e4ab0e5556d9ca64744202e9dd82fbf14db8ecac3f59e775aae805aab0",
+  "version": "2.1.14",
+  "pubDate": "2026-12-30T07:27:30Z",
+  "sha256": "c3c35e9ada968af9b3a0bde6ecb673f13336c821620819188d18c64748c7ea10",
   "notes": [
-    "Added a cozy 3-layer parallax environment across all 6 backgrounds (Sunny Meadow, Sakura Park, Cozy Study Desk, Starry Night Camp, Snowy Pine Cabin, and Ocean Boardwalk).",
-    "Foreground adds swaying tall grass, wildflowers, rocks, fallen petals, snowdrifts, seashells, and corner branches in front of your pet.",
-    "Middle ground adds 3 interactive clickable objects per scene (toggleable lanterns, desk lamp, campfire, mailbox, bouncy mushroom, harbor bell, and more) that trigger animations, bursts, and pet reactions."
+    "Streamlined mobile Settings into 4 icon-led tabs: Buddy, Look & Home, Pen & Page, and Focus & App.",
+    "Replaced wordy subtitles with crisp visual toolbar chips, circular page-color swatches, compact icons, and a slimmer Study Level banner.",
+    "Improved contrast, 44px touch targets, tablet spacing, keyboard tab navigation, and plain-English labels (Daily Check-In, Focus Sound, Auto-check).",
+    "Added a quiet Saved indicator, non-color goal completion checks, clearer Reset Defaults scope, and a duplicate-tap guard during APK downloads."
   ],
-  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.13/puggyNote_2.1.13_arm64.apk",
-  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.13"
+  "downloadUrl": "https://github.com/Pisethloka/puggyNote/releases/download/mobile-v2.1.14/puggyNote_2.1.14_arm64.apk",
+  "releaseUrl": "https://github.com/Pisethloka/puggyNote/releases/tag/mobile-v2.1.14"
 }
