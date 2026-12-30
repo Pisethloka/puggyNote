@@ -66,7 +66,7 @@ export async function POST(request: NextRequest) {
 
     if (!apiKey) {
       return NextResponse.json(
-        { error: "Save your Gemini API key in Settings > AI Study first." },
+        { error: "Save your Gemini API key in Settings > AI first." },
         { status: 400 }
       );
     }

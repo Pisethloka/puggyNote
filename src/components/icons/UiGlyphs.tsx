@@ -788,3 +788,84 @@ export function SettingsGlyph({ size = 16, className = "" }: GlyphProps) {
     </svg>
   );
 }
+
+export function RainDropGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M9 2.6C9 2.6 4.2 8 4.2 11.2a4.8 4.8 0 0 0 9.6 0C13.8 8 9 2.6 9 2.6Z"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M7 11.4c0 1 .7 1.9 1.7 2.1"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+        opacity="0.7"
+      />
+    </svg>
+  );
+}
+
+export function VolumeOffGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M3.2 7.2h2.6l3.4-3v9.6l-3.4-3H3.2a.8.8 0 0 1-.8-.8V8a.8.8 0 0 1 .8-.8Z"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M12.2 7.2l3.4 3.6M15.6 7.2l-3.4 3.6"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function BellGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M13.6 11.8c-.7-.7-1.1-1.7-1.1-2.8V7.6a3.5 3.5 0 1 0-7 0V9c0 1.1-.4 2.1-1.1 2.8l-.6.6h10.4l-.6-.6Z"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinejoin="round"
+      />
+      <path d="M7.6 14.3a1.5 1.5 0 0 0 2.8 0" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function PawGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <ellipse cx="9" cy="11.8" rx="3.4" ry="2.6" stroke="currentColor" strokeWidth="1.45" />
+      <circle cx="4.6" cy="7.9" r="1.2" stroke="currentColor" strokeWidth="1.35" />
+      <circle cx="7.4" cy="5.3" r="1.2" stroke="currentColor" strokeWidth="1.35" />
+      <circle cx="10.6" cy="5.3" r="1.2" stroke="currentColor" strokeWidth="1.35" />
+      <circle cx="13.4" cy="7.9" r="1.2" stroke="currentColor" strokeWidth="1.35" />
+    </svg>
+  );
+}
+
+export function ChipGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <rect x="5" y="5" width="8" height="8" rx="1.6" stroke="currentColor" strokeWidth="1.45" />
+      <rect x="7.4" y="7.4" width="3.2" height="3.2" rx="0.6" stroke="currentColor" strokeWidth="1.25" opacity="0.7" />
+      <path
+        d="M7.4 2.5V5M10.6 2.5V5M7.4 13v2.5M10.6 13v2.5M2.5 7.4H5M2.5 10.6H5M13 7.4h2.5M13 10.6h2.5"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}

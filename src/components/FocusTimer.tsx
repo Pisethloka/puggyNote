@@ -277,7 +277,7 @@ export function FocusTimer({
               <span
                 data-ambience-live="true"
                 aria-hidden="true"
-                title={`Desk Ambience: ${ambientSound === "rain" ? "Rain" : "Warm"}`}
+                title={`Focus Sound: ${ambientSound === "rain" ? "Rain" : "Warm"}`}
                 className="inline-flex h-3 items-end gap-[2px] pl-0.5"
               >
                 <span
@@ -603,7 +603,7 @@ export function FocusTimer({
                 </div>
               </div>
 
-              {/* Desk Ambience segmented picker + tactile volume slider */}
+              {/* Focus Sound segmented picker + tactile volume slider */}
               {onChangeAmbientSound && (
                 <div
                   className="space-y-1.5 border-t pt-2"
@@ -611,7 +611,7 @@ export function FocusTimer({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10.5px] font-medium text-[var(--text-secondary)]">
-                      Desk Ambience
+                      Focus Sound
                     </span>
                   </div>
                   <div

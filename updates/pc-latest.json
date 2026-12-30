@@ -1,11 +1,11 @@
 {
-  "version": "2.1.5",
-  "notes": "Upgraded the desktop meadow into a 3-layer parallax environment with swaying foreground grass, wildflowers, and rocks in front of the pug plus clickable middle-ground props (wildflowers, bouncy mushroom, and toggleable lantern).",
-  "pub_date": "2026-12-29T13:27:53Z",
+  "version": "2.1.6",
+  "notes": "Streamlined PC Settings into 4 icon-led tabs (Appearance, Editor, AI, Focus & Data) with clearer labels, visual pickers, compact toolbar chips, a slimmer Study Level banner, a collapsed Advanced AI drawer, and unified Focus Sound naming.",
+  "pub_date": "2026-12-30T07:15:56Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdVJLWFVkZlZFcG4zcWl1QjZGcVZmVnJ5Rmt1VUQ0bUE3REJ1S2liU3RVUGtpTjJsL05ob1FYMkIrNjZPR1RZaUlPMjZXclZZbXpkZVFMcW5LVWNjTkp2QTlJZHErSVEwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTUwODU3CWZpbGU6cHVnZ3lOb3RlXzIuMS41X3g2NC1zZXR1cC5leGUJdmVyc2lvbjoyLjEuNQpadnlNeWttdktMN0cvTzB5dStPRVRjdG5tczlnTVdnOG9aZGV4QnpyWnVFYkNRN1NmLzcxNVhLa1JPQVBBeHZSNXB1cDVETGR1Wk1hVVFrODJCVmlBdz09Cg==",
-      "url": "https://github.com/Pisethloka/puggyNote/releases/download/v2.1.5/puggyNote_2.1.5_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdVJLWFVkZlZFcHBCc04vR0NyWUZ4WVBGekV1dDNKTVN2OVJXNXl0OFAxb1c4R0dCTjFBMjdCelViSWJrK1BZajgxbnlmQnlXTGlLTWlvVjc0bHg3dWZKcHgyQ3ErbkFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NjE0OTQyCWZpbGU6cHVnZ3lOb3RlXzIuMS42X3g2NC1zZXR1cC5leGUJdmVyc2lvbjoyLjEuNgp3MFNKeWlJUVhoSiswSkk0UmRrLzhMbGdQYUtsczVOUWUrbFhlbzMzMjY2OXlKdmljeUx5OHUvdnhGQWh4Ti9uc2tXUjRPRDlvY1ZIVzBvdDhudGNBZz09Cg==",
+      "url": "https://github.com/Pisethloka/puggyNote/releases/download/v2.1.6/puggyNote_2.1.6_x64-setup.exe"
     }
   }
 }

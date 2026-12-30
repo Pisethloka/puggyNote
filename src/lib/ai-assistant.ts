@@ -271,7 +271,7 @@ export async function runAiStudyAction(params: {
       : prefs.aiModel.trim();
   if (!model) {
     throw new Error(
-      "Choose a model in Settings > AI Study first (click Detect Models to find installed models)."
+      "Choose a model in Settings > AI first (click Detect Models to find installed models)."
     );
   }
 
@@ -328,7 +328,7 @@ export async function runAiRefineAction(params: {
       : prefs.aiModel.trim();
   if (!model) {
     throw new Error(
-      "Choose a model in Settings > AI Study first (click Detect Models to find installed models)."
+      "Choose a model in Settings > AI first (click Detect Models to find installed models)."
     );
   }
 

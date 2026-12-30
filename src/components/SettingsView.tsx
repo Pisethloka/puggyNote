@@ -39,17 +39,36 @@ import {
 import { openExternalUrl } from "@/lib/external-links";
 import { spawnClickRipple } from "@/lib/motion";
 import {
+  AllNotesGlyph,
   ArrowLeftGlyph,
   BackupGlyph,
+  BellGlyph,
   CheckGlyph,
+  ChevronDownGlyph,
+  ChipGlyph,
+  ClockGlyph,
   DownloadGlyph,
   ExternalLinkGlyph,
+  FlashcardsGlyph,
+  FolderMoveGlyph,
+  GridViewGlyph,
+  ListViewGlyph,
+  LockGlyph,
+  OutlineGlyph,
+  PaletteGlyph,
+  PawGlyph,
+  PencilGlyph,
+  RainDropGlyph,
   ResetGlyph,
+  SplitPaneGlyph,
   SunGlyph,
   SyncGlyph,
+  TimerGlyph,
+  TypeGlyph,
+  VolumeOffGlyph,
 } from "@/components/icons/UiGlyphs";
 
-type SettingsTabId = "quick" | "writing" | "ai" | "look" | "timer";
+type SettingsTabId = "appearance" | "editor" | "ai" | "focus";
 
 interface SettingsViewProps {
   notesCount: number;
@@ -80,48 +99,50 @@ interface SettingsViewProps {
   onInstallUpdate?: () => Promise<void>;
 }
 
-const TABS: Array<{ id: SettingsTabId; label: string }> = [
-  { id: "quick", label: "Quick Access" },
-  { id: "writing", label: "Writing & Page" },
-  { id: "ai", label: "AI Study" },
-  { id: "look", label: "Look & Feel" },
-  { id: "timer", label: "Timer & Backup" },
+const TABS: Array<{
+  id: SettingsTabId;
+  label: string;
+  renderIcon: () => React.ReactNode;
+}> = [
+  { id: "appearance", label: "Appearance", renderIcon: () => <PaletteGlyph size={15} /> },
+  { id: "editor", label: "Editor", renderIcon: () => <PencilGlyph size={15} /> },
+  { id: "ai", label: "AI", renderIcon: () => <ChipGlyph size={15} /> },
+  { id: "focus", label: "Focus & Data", renderIcon: () => <TimerGlyph size={15} /> },
 ];
 
 const THEME_SWATCHES: Array<{
   id: ThemeId;
   label: string;
-  desc: string;
   bg: string;
   accent: string;
 }> = [
-  { id: "light", label: "Light", desc: "Crisp white paper", bg: "#ffffff", accent: "#833f4d" },
-  { id: "sepia", label: "Warm Paper", desc: "Soft cream tone", bg: "#f7f3ea", accent: "#7d3947" },
-  { id: "slate", label: "Slate", desc: "Cool night desk", bg: "#131922", accent: "#e29aa8" },
-  { id: "dark", label: "Dark", desc: "Low glare charcoal", bg: "#161618", accent: "#d48a98" },
+  { id: "light", label: "Light", bg: "#ffffff", accent: "#833f4d" },
+  { id: "sepia", label: "Warm Paper", bg: "#f7f3ea", accent: "#7d3947" },
+  { id: "slate", label: "Slate", bg: "#131922", accent: "#e29aa8" },
+  { id: "dark", label: "Dark", bg: "#161618", accent: "#d48a98" },
 ];
 
-const TIMER_PRESETS: Array<{ id: string; title: string; focus: number; brk: number; hint: string }> = [
-  { id: "quick", title: "Quick", focus: 15, brk: 3, hint: "15m focus, 3m break" },
-  { id: "classic", title: "Classic", focus: 25, brk: 5, hint: "25m focus, 5m break" },
-  { id: "deep", title: "Deep", focus: 50, brk: 10, hint: "50m focus, 10m break" },
+const TIMER_PRESETS: Array<{ id: string; title: string; focus: number; brk: number }> = [
+  { id: "quick", title: "Quick", focus: 15, brk: 3 },
+  { id: "classic", title: "Classic", focus: 25, brk: 5 },
+  { id: "deep", title: "Deep", focus: 50, brk: 10 },
 ];
 
-const FONT_OPTIONS: Array<{ id: EditorFontFamily; label: string; sample: string }> = [
-  { id: "sans", label: "Sans", sample: "Clean everyday reading" },
-  { id: "serif", label: "Serif", sample: "Book-style essays" },
-  { id: "mono", label: "Mono", sample: "Code and structured notes" },
+const FONT_OPTIONS: Array<{ id: EditorFontFamily; label: string; family: string }> = [
+  { id: "sans", label: "Sans", family: "var(--font-plex-sans), system-ui, sans-serif" },
+  { id: "serif", label: "Serif", family: "Georgia, 'Times New Roman', serif" },
+  { id: "mono", label: "Mono", family: "var(--font-plex-mono), ui-monospace, monospace" },
 ];
 
-const WIDTH_OPTIONS: Array<{ id: EditorWidthMode; label: string; hint: string }> = [
-  { id: "page", label: "Page", hint: "Comfortable book width" },
-  { id: "normal", label: "Normal", hint: "Balanced desk width" },
-  { id: "wide", label: "Wide", hint: "Room for big tables" },
+const WIDTH_OPTIONS: Array<{ id: EditorWidthMode; label: string; barPct: string }> = [
+  { id: "page", label: "Page", barPct: "44%" },
+  { id: "normal", label: "Normal", barPct: "68%" },
+  { id: "wide", label: "Wide", barPct: "94%" },
 ];
 
-const PAPER_OPTIONS: Array<{ id: EditorPaperStyle; label: string; hint: string }> = [
-  { id: "plain", label: "Plain", hint: "Open blank sheet" },
-  { id: "ruled", label: "Ruled", hint: "Soft notebook lines" },
+const PAPER_OPTIONS: Array<{ id: EditorPaperStyle; label: string }> = [
+  { id: "plain", label: "Blank" },
+  { id: "ruled", label: "Ruled" },
 ];
 
 const ZOOM_STEPS = [85, 95, 100, 110, 120, 130];
@@ -130,12 +151,11 @@ interface RankInfo {
   level: number;
   title: string;
   xp: number;
-  currentMin: number;
   nextAt: number | null;
   progressPct: number;
 }
 
-function computeDeskRank(
+function computeStudyLevel(
   notesCount: number,
   foldersCount: number,
   weekMinutes: number,
@@ -165,20 +185,23 @@ function computeDeskRank(
     level: current.level,
     title: current.title,
     xp,
-    currentMin: current.min,
     nextAt: next ? next.min : null,
     progressPct,
   };
 }
 
-function ToggleRow({
+function SwitchRow({
+  icon,
   label,
-  description,
+  hint,
+  badge,
   checked,
   onToggle,
 }: {
+  icon?: React.ReactNode;
   label: string;
-  description: string;
+  hint?: string;
+  badge?: React.ReactNode;
   checked: boolean;
   onToggle: () => void;
 }) {
@@ -191,17 +214,39 @@ function ToggleRow({
         spawnClickRipple(e);
         onToggle();
       }}
-      className="ui-press ui-ripple-host flex w-full cursor-pointer items-center justify-between gap-4 rounded-lg border px-4 py-3.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
+      className="ui-press ui-ripple-host flex min-h-[48px] w-full cursor-pointer items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
       style={{
         borderColor: checked ? "var(--accent)" : "var(--border-subtle)",
         backgroundColor: "var(--bg-canvas)",
       }}
     >
-      <div className="min-w-0">
-        <p className="text-[14px] font-semibold text-[var(--text-primary)]">{label}</p>
-        <p className="mt-0.5 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-          {description}
-        </p>
+      <div className="flex min-w-0 items-center gap-3">
+        {icon && (
+          <span
+            aria-hidden="true"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border"
+            style={{
+              borderColor: checked ? "var(--accent)" : "var(--border-subtle)",
+              backgroundColor: checked ? "var(--surface-selected)" : "var(--bg-elevated)",
+              color: checked ? "var(--accent)" : "var(--text-secondary)",
+            }}
+          >
+            {icon}
+          </span>
+        )}
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+              {label}
+            </span>
+            {badge}
+          </div>
+          {hint && (
+            <span className="block text-[12px] text-[var(--text-secondary)]">
+              {hint}
+            </span>
+          )}
+        </div>
       </div>
       <span
         aria-hidden="true"
@@ -220,6 +265,70 @@ function ToggleRow({
         />
       </span>
     </button>
+  );
+}
+
+function IconToggleChip({
+  icon,
+  label,
+  checked,
+  onToggle,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  checked: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={checked}
+      onClick={(e) => {
+        spawnClickRipple(e);
+        onToggle();
+      }}
+      className="ui-press ui-ripple-host flex min-h-[46px] cursor-pointer items-center justify-between gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors hover:bg-[var(--surface-hover)]"
+      style={{
+        borderColor: checked ? "var(--accent)" : "var(--border-subtle)",
+        backgroundColor: checked ? "var(--surface-selected)" : "var(--bg-canvas)",
+        color: checked ? "var(--accent)" : "var(--text-primary)",
+      }}
+    >
+      <span className="flex min-w-0 items-center gap-2">
+        <span className="shrink-0" aria-hidden="true">
+          {icon}
+        </span>
+        <span className="truncate text-[13px] font-semibold">{label}</span>
+      </span>
+      <span
+        aria-hidden="true"
+        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border"
+        style={{
+          borderColor: checked ? "var(--accent)" : "var(--border-control)",
+          backgroundColor: checked ? "var(--accent)" : "transparent",
+          color: "var(--accent-fg)",
+        }}
+      >
+        {checked && <CheckGlyph size={11} />}
+      </span>
+    </button>
+  );
+}
+
+function SectionHeading({
+  icon,
+  title,
+}: {
+  icon: React.ReactNode;
+  title: string;
+}) {
+  return (
+    <h3 className="flex items-center gap-2 text-[14.5px] font-bold text-[var(--text-primary)]">
+      <span aria-hidden="true" className="text-[var(--text-secondary)]">
+        {icon}
+      </span>
+      <span>{title}</span>
+    </h3>
   );
 }
 
@@ -251,13 +360,14 @@ export function SettingsView({
   onCheckForUpdates,
   onInstallUpdate,
 }: SettingsViewProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTabId>("quick");
+  const [activeTab, setActiveTab] = useState<SettingsTabId>("appearance");
   const [prefs, setPrefs] = useState<DesktopUserPreferences>(() => loadDesktopPrefs());
   const [savedNotice, setSavedNotice] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
   const [aiModels, setAiModels] = useState<string[]>([]);
   const [aiModelsLoading, setAiModelsLoading] = useState(false);
   const [aiTestBusy, setAiTestBusy] = useState(false);
+  const [aiAdvancedOpen, setAiAdvancedOpen] = useState(false);
   const [aiStatusMsg, setAiStatusMsg] = useState<{
     kind: "ok" | "error";
     text: string;
@@ -270,7 +380,6 @@ export function SettingsView({
     loadDesktopPrefs().aiModel
   );
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
-  const geminiCancelRef = useRef(false);
   const noticeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -304,132 +413,6 @@ export function SettingsView({
     };
   }, [activeTab]);
 
-  const handleSaveGeminiKey = async (rawValue?: string): Promise<boolean> => {
-    const candidate = (rawValue ?? geminiKeyDraft).trim();
-    if (!candidate) {
-      setAiStatusMsg({
-        kind: "error",
-        text: "Paste a Gemini API key before saving.",
-      });
-      return false;
-    }
-    setGeminiSecretBusy(true);
-    setAiStatusMsg(null);
-    try {
-      const next = await saveGeminiKey(candidate);
-      setGeminiSecret(next);
-      setGeminiKeyDraft("");
-      setEditingGeminiKey(false);
-      flashSaved();
-      setAiStatusMsg({
-        kind: "ok",
-        text:
-          next.storage === "windows-dpapi"
-            ? "Gemini API key saved with Windows DPAPI encryption."
-            : "Gemini API key saved encrypted on this device.",
-      });
-      return true;
-    } catch (err) {
-      setAiStatusMsg({
-        kind: "error",
-        text: err instanceof Error ? err.message : "Could not save Gemini API key.",
-      });
-      return false;
-    } finally {
-      setGeminiSecretBusy(false);
-    }
-  };
-
-  const handleDeleteGeminiKey = async () => {
-    setGeminiSecretBusy(true);
-    setAiStatusMsg(null);
-    try {
-      const next = await deleteGeminiKey();
-      setGeminiSecret(next);
-      setGeminiKeyDraft("");
-      setEditingGeminiKey(false);
-      flashSaved();
-      setAiStatusMsg({
-        kind: "ok",
-        text: "Saved Gemini API key removed from this device.",
-      });
-    } catch (err) {
-      setAiStatusMsg({
-        kind: "error",
-        text: err instanceof Error ? err.message : "Could not remove Gemini API key.",
-      });
-    } finally {
-      setGeminiSecretBusy(false);
-    }
-  };
-
-  const handleDetectAiModels = async () => {
-    setAiModelsLoading(true);
-    setAiStatusMsg(null);
-    try {
-      const list = await fetchInstalledAiModels(prefs);
-      setAiModels(list);
-      if (list.length === 0) {
-        setAiStatusMsg({
-          kind: "error",
-          text: "Server responded, but no models were found. Pull or load a model first.",
-        });
-      } else {
-        if (!prefs.aiModel || !list.includes(prefs.aiModel)) {
-          updatePrefs({ aiModel: list[0] });
-        }
-        setAiStatusMsg({
-          kind: "ok",
-          text: `Found ${list.length} installed model${list.length === 1 ? "" : "s"}.`,
-        });
-      }
-    } catch (err) {
-      setAiStatusMsg({
-        kind: "error",
-        text:
-          err instanceof Error
-            ? err.message
-            : "Could not reach your local AI server. Start Ollama or LM Studio and click Detect Models.",
-      });
-    } finally {
-      setAiModelsLoading(false);
-    }
-  };
-
-  const handleTestAiConnection = async () => {
-    setAiTestBusy(true);
-    setAiStatusMsg(null);
-    try {
-      if (prefs.aiProvider === "gemini" && geminiKeyDraft.trim()) {
-        const saved = await handleSaveGeminiKey(geminiKeyDraft);
-        if (!saved) return;
-      }
-      const reply = await runRawAiPrompt({
-        prefs,
-        systemPrompt: "Reply with exactly: OK",
-        userPrompt: "Connection check. Reply OK.",
-      });
-      setAiStatusMsg({
-        kind: "ok",
-        text: `Connected (${
-          prefs.aiProvider === "gemini"
-            ? normalizeGeminiModel(prefs.aiModel)
-            : prefs.aiModel
-        }): ${reply.slice(0, 60)}`,
-      });
-    } catch (err) {
-      setAiStatusMsg({
-        kind: "error",
-        text:
-          err instanceof Error
-            ? err.message
-            : "Connection test failed. Check your server URL and model name.",
-      });
-    } finally {
-      setAiTestBusy(false);
-    }
-  };
-
   useEffect(() => {
     return () => {
       if (noticeTimerRef.current !== null) {
@@ -461,9 +444,134 @@ export function SettingsView({
     flashSaved();
   };
 
+  const handleSaveGeminiKey = async (rawValue?: string): Promise<boolean> => {
+    const candidate = (rawValue ?? geminiKeyDraft).trim();
+    if (!candidate) {
+      setAiStatusMsg({
+        kind: "error",
+        text: "Paste a Gemini API key first.",
+      });
+      return false;
+    }
+    setGeminiSecretBusy(true);
+    setAiStatusMsg(null);
+    try {
+      const next = await saveGeminiKey(candidate);
+      setGeminiSecret(next);
+      setGeminiKeyDraft("");
+      setEditingGeminiKey(false);
+      flashSaved();
+      setAiStatusMsg({
+        kind: "ok",
+        text:
+          next.storage === "windows-dpapi"
+            ? "Saved privately with Windows DPAPI (not in backups)."
+            : "Saved privately on this PC (not in backups).",
+      });
+      return true;
+    } catch (err) {
+      setAiStatusMsg({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Could not save API key.",
+      });
+      return false;
+    } finally {
+      setGeminiSecretBusy(false);
+    }
+  };
+
+  const handleDeleteGeminiKey = async () => {
+    setGeminiSecretBusy(true);
+    setAiStatusMsg(null);
+    try {
+      const next = await deleteGeminiKey();
+      setGeminiSecret(next);
+      setGeminiKeyDraft("");
+      setEditingGeminiKey(false);
+      flashSaved();
+      setAiStatusMsg({
+        kind: "ok",
+        text: "API key removed.",
+      });
+    } catch (err) {
+      setAiStatusMsg({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Could not remove API key.",
+      });
+    } finally {
+      setGeminiSecretBusy(false);
+    }
+  };
+
+  const handleDetectAiModels = async () => {
+    setAiModelsLoading(true);
+    setAiStatusMsg(null);
+    try {
+      const list = await fetchInstalledAiModels(prefs);
+      setAiModels(list);
+      if (list.length === 0) {
+        setAiStatusMsg({
+          kind: "error",
+          text: "No models found yet. Load a model first.",
+        });
+      } else {
+        if (!prefs.aiModel || !list.includes(prefs.aiModel)) {
+          updatePrefs({ aiModel: list[0] });
+        }
+        setAiStatusMsg({
+          kind: "ok",
+          text: `Found ${list.length} model${list.length === 1 ? "" : "s"}.`,
+        });
+      }
+    } catch (err) {
+      setAiStatusMsg({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Could not reach local AI. Start Ollama or LM Studio and try again.",
+      });
+    } finally {
+      setAiModelsLoading(false);
+    }
+  };
+
+  const handleTestAiConnection = async () => {
+    setAiTestBusy(true);
+    setAiStatusMsg(null);
+    try {
+      const keyInputVisible =
+        geminiSecret !== null && (!geminiSecret.hasGeminiKey || editingGeminiKey);
+      if (prefs.aiProvider === "gemini" && keyInputVisible && geminiKeyDraft.trim()) {
+        const saved = await handleSaveGeminiKey(geminiKeyDraft);
+        if (!saved) return;
+      }
+      const reply = await runRawAiPrompt({
+        prefs,
+        systemPrompt: "Reply with exactly: OK",
+        userPrompt: "Connection check. Reply OK.",
+      });
+      setAiStatusMsg({
+        kind: "ok",
+        text: `Connected (${
+          prefs.aiProvider === "gemini"
+            ? normalizeGeminiModel(prefs.aiModel)
+            : prefs.aiModel
+        }): ${reply.slice(0, 60)}`,
+      });
+    } catch (err) {
+      setAiStatusMsg({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Connection test failed.",
+      });
+    } finally {
+      setAiTestBusy(false);
+    }
+  };
+
   const rank = useMemo(
     () =>
-      computeDeskRank(
+      computeStudyLevel(
         notesCount,
         foldersCount,
         focusStats.weekMinutes,
@@ -474,20 +582,21 @@ export function SettingsView({
 
   const milestones = useMemo(
     () => [
-      { id: "notes", label: "Notes", value: notesCount, goal: 20 },
-      { id: "focus", label: "Focus Min", value: focusStats.weekMinutes, goal: 120 },
-      { id: "folders", label: "Folders", value: foldersCount, goal: 5 },
-      { id: "tasks", label: "Tasks Done", value: completedTasksCount, goal: 10 },
+      { id: "notes", label: "Notes", value: notesCount, goal: 20, icon: <AllNotesGlyph size={13} /> },
+      { id: "focus", label: "Focus", value: focusStats.weekMinutes, goal: 120, suffix: "m", icon: <TimerGlyph size={13} /> },
+      { id: "folders", label: "Folders", value: foldersCount, goal: 5, icon: <FolderMoveGlyph size={13} /> },
+      { id: "tasks", label: "Tasks", value: completedTasksCount, goal: 10, icon: <CheckGlyph size={13} /> },
     ],
     [completedTasksCount, focusStats.weekMinutes, foldersCount, notesCount]
   );
 
   const sliderFillPct = Math.round(((ambientVolume - 0.1) / 0.9) * 100);
+  const aiActionBusy = geminiSecretBusy || aiTestBusy;
 
   return (
-    <div className="view-enter mx-auto w-full max-w-4xl flex-1 px-4 py-5 sm:px-8 sm:py-7">
-      {/* Header */}
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+    <div className="view-enter mx-auto w-full max-w-4xl flex-1 px-4 py-4 sm:px-7 sm:py-6">
+      {/* Quiet Header */}
+      <div className="mb-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -495,7 +604,7 @@ export function SettingsView({
               spawnClickRipple(e);
               onBack();
             }}
-            className="ui-press ui-ripple-host flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-md border px-3 text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+            className="ui-press ui-ripple-host flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-[13px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
             style={{
               borderColor: "var(--border-subtle)",
               backgroundColor: "var(--bg-elevated)",
@@ -504,42 +613,39 @@ export function SettingsView({
             <ArrowLeftGlyph size={15} />
             <span>Back</span>
           </button>
-          <div>
-            <h1 className="theme-heading text-[22px] font-bold tracking-tight text-[var(--text-primary)]">
-              Settings
-            </h1>
-            <p className="text-[13px] text-[var(--text-secondary)]">
-              Every change saves automatically.
-            </p>
-          </div>
+          <h1 className="theme-heading text-[21px] font-bold tracking-tight text-[var(--text-primary)]">
+            Settings
+          </h1>
         </div>
 
         <span
           aria-live="polite"
-          className="inline-flex min-h-[32px] items-center gap-1.5 rounded-full border px-3 text-[12px] font-semibold"
+          className={`inline-flex min-h-[30px] items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-semibold transition-opacity duration-200 ${
+            savedNotice ? "opacity-100" : "opacity-0"
+          }`}
           style={{
-            borderColor: savedNotice ? "var(--accent)" : "var(--border-subtle)",
-            backgroundColor: savedNotice ? "var(--surface-selected)" : "var(--bg-chrome)",
-            color: savedNotice ? "var(--accent)" : "var(--text-secondary)",
+            borderColor: "var(--accent)",
+            backgroundColor: "var(--surface-selected)",
+            color: "var(--accent)",
           }}
         >
-          <CheckGlyph size={13} />
-          <span>{savedNotice ? "Saved" : "Auto-save on"}</span>
+          <CheckGlyph size={12} />
+          <span>{savedNotice ? "Saved" : ""}</span>
         </span>
       </div>
 
-      {/* Gamified Desk Rank card using real workspace numbers */}
+      {/* Slimmer Study Level Card */}
       <section
-        aria-label="Desk rank progress"
-        className="mb-6 overflow-hidden rounded-xl border p-4 sm:p-5"
+        aria-label="Study level progress"
+        className="mb-4 overflow-hidden rounded-xl border p-3.5 sm:p-4"
         style={{
           borderColor: "var(--border-subtle)",
           backgroundColor: "var(--bg-elevated)",
         }}
       >
-        <div className="grid gap-4 md:grid-cols-[200px_1fr] md:items-center">
+        <div className="grid gap-3.5 md:grid-cols-[164px_1fr] md:items-center">
           <div
-            className="relative h-28 overflow-hidden rounded-lg border md:h-32"
+            className="relative h-20 overflow-hidden rounded-lg border md:h-24"
             style={{
               borderColor: "var(--border-subtle)",
               backgroundColor: "#2f5d48",
@@ -553,37 +659,37 @@ export function SettingsView({
               style={{ imageRendering: "pixelated" }}
             />
             <span
-              className="absolute bottom-2 left-2 rounded px-2 py-0.5 text-[11px] font-bold"
+              className="absolute bottom-1.5 left-1.5 rounded px-2 py-0.5 text-[11px] font-bold"
               style={{
                 backgroundColor: "rgba(22, 22, 24, 0.78)",
                 color: "#ffffff",
               }}
             >
-              Level {rank.level}
+              Lv {rank.level}
             </span>
           </div>
 
-          <div className="min-w-0 space-y-3">
+          <div className="min-w-0 space-y-2.5">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-secondary)]">
-                  Desk Rank
-                </p>
-                <h2 className="text-[20px] font-bold tracking-tight text-[var(--text-primary)]">
+              <div className="flex items-baseline gap-2">
+                <h2 className="text-[18px] font-bold tracking-tight text-[var(--text-primary)]">
                   {rank.title}
                 </h2>
+                <span className="text-[11.5px] font-medium text-[var(--text-secondary)]">
+                  Study Level
+                </span>
               </div>
-              <p className="text-[13px] font-semibold tabular-nums">
+              <p className="text-[12.5px] font-semibold tabular-nums">
                 <span style={{ color: "var(--accent)" }}>{rank.xp} XP</span>{" "}
                 <span className="font-medium text-[var(--text-secondary)]">
-                  {rank.nextAt !== null ? `of ${rank.nextAt}` : "(Top rank)"}
+                  {rank.nextAt !== null ? `/ ${rank.nextAt}` : "(Max)"}
                 </span>
               </p>
             </div>
 
             <div
               aria-hidden="true"
-              className="h-2.5 w-full overflow-hidden rounded-full"
+              className="h-2 w-full overflow-hidden rounded-full"
               style={{ backgroundColor: "var(--bg-chrome)" }}
             >
               <div
@@ -595,27 +701,39 @@ export function SettingsView({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {milestones.map((m) => {
                 const done = m.value >= m.goal;
                 return (
                   <div
                     key={m.id}
-                    className="rounded-lg border px-3 py-2"
+                    className="flex items-center gap-2 rounded-lg border px-2.5 py-1.5"
                     style={{
                       borderColor: done ? "var(--accent)" : "var(--border-subtle)",
                       backgroundColor: done ? "var(--surface-selected)" : "var(--bg-canvas)",
                     }}
                   >
-                    <p className="text-[11.5px] font-medium text-[var(--text-secondary)]">
-                      {m.label}
-                    </p>
-                    <p className="mt-0.5 text-[14px] font-bold tabular-nums text-[var(--text-primary)]">
-                      <span style={{ color: done ? "var(--accent)" : undefined }}>{m.value}</span>{" "}
-                      <span className="text-[12px] font-medium text-[var(--text-secondary)]">
-                        / {m.goal}
-                      </span>
-                    </p>
+                    <span
+                      aria-hidden="true"
+                      style={{ color: done ? "var(--accent)" : "var(--text-secondary)" }}
+                    >
+                      {m.icon}
+                    </span>
+                    <div className="min-w-0 leading-tight">
+                      <p className="text-[11px] font-medium text-[var(--text-secondary)]">
+                        {m.label}
+                      </p>
+                      <p className="text-[12.5px] font-bold tabular-nums text-[var(--text-primary)]">
+                        <span style={{ color: done ? "var(--accent)" : undefined }}>
+                          {m.value}
+                          {m.suffix ?? ""}
+                        </span>
+                        <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                          {" "}/ {m.goal}
+                          {m.suffix ?? ""}
+                        </span>
+                      </p>
+                    </div>
                   </div>
                 );
               })}
@@ -624,11 +742,11 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* Spacious Tab Bar */}
+      {/* 4 Icon-Led Tabs */}
       <div
         role="tablist"
         aria-label="Settings categories"
-        className="mb-5 flex gap-2 overflow-x-auto pb-1"
+        className="mb-4 flex gap-2 overflow-x-auto pb-1"
       >
         {TABS.map((tab, tabIdx) => {
           const active = activeTab === tab.id;
@@ -663,14 +781,15 @@ export function SettingsView({
                   document.getElementById(`settings-tab-${last.id}`)?.focus();
                 }
               }}
-              className="ui-press ui-ripple-host min-h-[42px] shrink-0 cursor-pointer rounded-lg border px-4 text-[13.5px] font-semibold transition-colors hover:bg-[var(--surface-hover)]"
+              className="ui-press ui-ripple-host flex min-h-[42px] shrink-0 cursor-pointer items-center gap-2 rounded-lg border px-4 text-[13.5px] font-semibold transition-colors hover:bg-[var(--surface-hover)]"
               style={{
                 borderColor: active ? "var(--accent)" : "var(--border-control)",
                 backgroundColor: active ? "var(--surface-selected)" : "var(--bg-elevated)",
                 color: active ? "var(--accent)" : "var(--text-primary)",
               }}
             >
-              {tab.label}
+              <span aria-hidden="true">{tab.renderIcon()}</span>
+              <span>{tab.label}</span>
             </button>
           );
         })}
@@ -681,227 +800,104 @@ export function SettingsView({
         id={`settings-panel-${activeTab}`}
         role="tabpanel"
         aria-labelledby={`settings-tab-${activeTab}`}
-        className="space-y-6 rounded-xl border p-5 sm:p-6"
+        className="space-y-5 rounded-xl border p-5"
         style={{
           borderColor: "var(--border-subtle)",
           backgroundColor: "var(--bg-elevated)",
         }}
       >
-        {activeTab === "quick" && (
-          <div className="space-y-5">
-            <div>
-              <h3 className="text-[16px] font-bold text-[var(--text-primary)]">
-                Sidebar Shortcuts
-              </h3>
-              <p className="mt-0.5 text-[13px] text-[var(--text-secondary)]">
-                Keep your sidebar calm by hiding panels you do not use every day.
-              </p>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <ToggleRow
-                label="Focus Timer"
-                description="Shows the countdown study timer in the sidebar."
-                checked={prefs.showFocusTimer}
-                onToggle={() => updatePrefs({ showFocusTimer: !prefs.showFocusTimer })}
-              />
-              <ToggleRow
-                label="Pug Meadow"
-                description="Shows your pixel pug companion below the timer."
-                checked={prefs.showPugMeadow}
-                onToggle={() => updatePrefs({ showPugMeadow: !prefs.showPugMeadow })}
-              />
-            </div>
-
-            <div
-              className="border-t pt-5"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              <h3 className="text-[16px] font-bold text-[var(--text-primary)]">
-                Editor Toolbar Shortcuts
-              </h3>
-              <p className="mt-0.5 text-[13px] text-[var(--text-secondary)]">
-                Choose which quick buttons appear inside your note editor.
-              </p>
-              <div className="mt-3.5 grid gap-3 sm:grid-cols-2">
-                <ToggleRow
-                  label="Document Outline"
-                  description="Shows the quick heading list button in the toolbar."
-                  checked={prefs.showOutlineBtn}
-                  onToggle={() => updatePrefs({ showOutlineBtn: !prefs.showOutlineBtn })}
-                />
-                <ToggleRow
-                  label="Split Note Button"
-                  description="Opens a second note side by side for reference."
-                  checked={prefs.showSplitNoteBtn}
-                  onToggle={() => updatePrefs({ showSplitNoteBtn: !prefs.showSplitNoteBtn })}
-                />
-                <ToggleRow
-                  label="Study Flashcards"
-                  description="Shows the flashcards button when a note has Q/A cards."
-                  checked={prefs.showFlashcardsBtn}
-                  onToggle={() => updatePrefs({ showFlashcardsBtn: !prefs.showFlashcardsBtn })}
-                />
-                <ToggleRow
-                  label="Word Count Bar"
-                  description="Shows words, characters, reading time, and zoom at the bottom."
-                  checked={prefs.showWordCountBar}
-                  onToggle={() => updatePrefs({ showWordCountBar: !prefs.showWordCountBar })}
-                />
-              </div>
-            </div>
-          </div>
-        )}
-
-        {activeTab === "writing" && (
+        {activeTab === "appearance" && (
           <div className="space-y-6">
-            <div>
-              <h3 className="text-[16px] font-bold text-[var(--text-primary)]">
-                Default Font
-              </h3>
-              <p className="mt-0.5 text-[13px] text-[var(--text-secondary)]">
-                Your preferred reading font applies whenever you open a note.
-              </p>
-              <div className="mt-3 grid gap-3 sm:grid-cols-3">
-                {FONT_OPTIONS.map((opt) => {
-                  const active = prefs.editorFont === opt.id;
+            <div className="space-y-3">
+              <SectionHeading icon={<PaletteGlyph size={15} />} title="Theme" />
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                {THEME_SWATCHES.map((t) => {
+                  const active = theme === t.id;
                   return (
                     <button
-                      key={opt.id}
+                      key={t.id}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => updatePrefs({ editorFont: opt.id })}
-                      className="ui-press cursor-pointer rounded-lg border px-4 py-3 text-left transition-colors hover:bg-[var(--surface-hover)]"
+                      onClick={(e) => {
+                        spawnClickRipple(e);
+                        onApplyTheme(t.id);
+                        flashSaved();
+                      }}
+                      className="ui-press ui-ripple-host flex min-h-[56px] cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
                       style={{
                         borderColor: active ? "var(--accent)" : "var(--border-subtle)",
                         backgroundColor: active ? "var(--surface-selected)" : "var(--bg-canvas)",
                       }}
                     >
-                      <p
-                        className="text-[15px] font-semibold"
-                        style={{ color: active ? "var(--accent)" : "var(--text-primary)" }}
+                      <span
+                        aria-hidden="true"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border"
+                        style={{ backgroundColor: t.bg, borderColor: "var(--border-control)" }}
                       >
-                        {opt.label}
-                      </p>
-                      <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
-                        {opt.sample}
-                      </p>
+                        <span
+                          className="h-3.5 w-3.5 rounded-full"
+                          style={{ backgroundColor: t.accent }}
+                        />
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-[13.5px] font-semibold text-[var(--text-primary)]">
+                        {t.label}
+                      </span>
+                      {active && (
+                        <span className="shrink-0" style={{ color: "var(--accent)" }}>
+                          <CheckGlyph size={14} />
+                        </span>
+                      )}
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            <div
-              className="border-t pt-5"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              <h3 className="text-[16px] font-bold text-[var(--text-primary)]">
-                Page Width & Paper Style
-              </h3>
-              <div className="mt-3 grid gap-4 sm:grid-cols-2">
+            <div className="space-y-4 border-t pt-5" style={{ borderColor: "var(--border-subtle)" }}>
+              <SectionHeading icon={<GridViewGlyph size={15} />} title="Workspace" />
+              <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
-                  <p className="text-[12.5px] font-semibold text-[var(--text-secondary)]">
-                    Page Width
-                  </p>
-                  <div className="grid grid-cols-3 gap-2">
-                    {WIDTH_OPTIONS.map((opt) => {
-                      const active = prefs.editorWidth === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => updatePrefs({ editorWidth: opt.id })}
-                          className="ui-press cursor-pointer rounded-lg border px-2 py-2.5 text-center text-[13px] font-semibold transition-colors hover:bg-[var(--surface-hover)]"
-                          style={{
-                            borderColor: active ? "var(--accent)" : "var(--border-subtle)",
-                            backgroundColor: active ? "var(--surface-selected)" : "var(--bg-canvas)",
-                            color: active ? "var(--accent)" : "var(--text-primary)",
-                          }}
-                          title={opt.hint}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <p className="text-[12.5px] font-semibold text-[var(--text-secondary)]">
-                    Paper Style
-                  </p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {PAPER_OPTIONS.map((opt) => {
-                      const active = prefs.editorPaper === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => updatePrefs({ editorPaper: opt.id })}
-                          className="ui-press cursor-pointer rounded-lg border px-2 py-2.5 text-center text-[13px] font-semibold transition-colors hover:bg-[var(--surface-hover)]"
-                          style={{
-                            borderColor: active ? "var(--accent)" : "var(--border-subtle)",
-                            backgroundColor: active ? "var(--surface-selected)" : "var(--bg-canvas)",
-                            color: active ? "var(--accent)" : "var(--text-primary)",
-                          }}
-                          title={opt.hint}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div
-              className="border-t pt-5"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              <h3 className="text-[16px] font-bold text-[var(--text-primary)]">
-                Default Zoom & Sort Order
-              </h3>
-              <div className="mt-3 grid gap-5 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <p className="text-[12.5px] font-semibold text-[var(--text-secondary)]">
-                    Text Zoom
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {ZOOM_STEPS.map((z) => {
-                      const active = prefs.editorZoom === z;
-                      return (
-                        <button
-                          key={z}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => updatePrefs({ editorZoom: z })}
-                          className="ui-press cursor-pointer rounded-lg border px-3 py-2 text-[12.5px] font-semibold tabular-nums transition-colors hover:bg-[var(--surface-hover)]"
-                          style={{
-                            borderColor: active ? "var(--accent)" : "var(--border-subtle)",
-                            backgroundColor: active ? "var(--surface-selected)" : "var(--bg-canvas)",
-                            color: active ? "var(--accent)" : "var(--text-primary)",
-                          }}
-                        >
-                          {z}%
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <p className="text-[12.5px] font-semibold text-[var(--text-secondary)]">
-                    Note Sort Order
-                  </p>
+                  <p className="text-[12px] font-semibold text-[var(--text-secondary)]">View</p>
                   <div className="grid grid-cols-2 gap-2">
                     {(
                       [
-                        { id: "name", label: "Name (A to Z)" },
-                        { id: "updated", label: "Recently Updated" },
-                      ] as Array<{ id: SortMode; label: string }>
+                        { id: "grid", label: "Cards", icon: <GridViewGlyph size={15} /> },
+                        { id: "list", label: "List", icon: <ListViewGlyph size={15} /> },
+                      ] as Array<{ id: LayoutMode; label: string; icon: React.ReactNode }>
+                    ).map((opt) => {
+                      const active = layoutMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => {
+                            onChangeLayoutMode(opt.id);
+                            flashSaved();
+                          }}
+                          className="ui-press flex min-h-[42px] cursor-pointer items-center justify-center gap-2 rounded-lg border text-[13px] font-semibold transition-colors hover:bg-[var(--surface-hover)]"
+                          style={{
+                            borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                            backgroundColor: active ? "var(--surface-selected)" : "var(--bg-canvas)",
+                            color: active ? "var(--accent)" : "var(--text-primary)",
+                          }}
+                        >
+                          <span aria-hidden="true">{opt.icon}</span>
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <p className="text-[12px] font-semibold text-[var(--text-secondary)]">Sort</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { id: "name", label: "Name", icon: <span className="font-mono text-[11px] font-bold">A-Z</span> },
+                        { id: "updated", label: "Recent", icon: <ClockGlyph size={14} /> },
+                      ] as Array<{ id: SortMode; label: string; icon: React.ReactNode }>
                     ).map((opt) => {
                       const active = sortMode === opt.id;
                       return (
@@ -913,42 +909,233 @@ export function SettingsView({
                             onChangeSortMode(opt.id);
                             updatePrefs({ sortMode: opt.id });
                           }}
-                          className="ui-press cursor-pointer rounded-lg border px-3 py-2.5 text-[13px] font-semibold transition-colors hover:bg-[var(--surface-hover)]"
+                          className="ui-press flex min-h-[42px] cursor-pointer items-center justify-center gap-2 rounded-lg border text-[13px] font-semibold transition-colors hover:bg-[var(--surface-hover)]"
                           style={{
                             borderColor: active ? "var(--accent)" : "var(--border-subtle)",
                             backgroundColor: active ? "var(--surface-selected)" : "var(--bg-canvas)",
                             color: active ? "var(--accent)" : "var(--text-primary)",
                           }}
                         >
-                          {opt.label}
+                          <span aria-hidden="true">{opt.icon}</span>
+                          <span>{opt.label}</span>
                         </button>
                       );
                     })}
                   </div>
                 </div>
               </div>
+
+              <div className="space-y-2 pt-1">
+                <p className="text-[12px] font-semibold text-[var(--text-secondary)]">
+                  Sidebar Panels
+                </p>
+                <div className="grid grid-cols-2 gap-2.5 sm:max-w-md">
+                  <IconToggleChip
+                    icon={<TimerGlyph size={15} />}
+                    label="Focus Timer"
+                    checked={prefs.showFocusTimer}
+                    onToggle={() => updatePrefs({ showFocusTimer: !prefs.showFocusTimer })}
+                  />
+                  <IconToggleChip
+                    icon={<PawGlyph size={15} />}
+                    label="Pet Companion"
+                    checked={prefs.showPugMeadow}
+                    onToggle={() => updatePrefs({ showPugMeadow: !prefs.showPugMeadow })}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === "editor" && (
+          <div className="space-y-6">
+            <div className="space-y-3">
+              <SectionHeading icon={<OutlineGlyph size={15} />} title="Toolbar Buttons" />
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <IconToggleChip
+                  icon={<OutlineGlyph size={15} />}
+                  label="Outline"
+                  checked={prefs.showOutlineBtn}
+                  onToggle={() => updatePrefs({ showOutlineBtn: !prefs.showOutlineBtn })}
+                />
+                <IconToggleChip
+                  icon={<SplitPaneGlyph size={15} />}
+                  label="Side-by-Side"
+                  checked={prefs.showSplitNoteBtn}
+                  onToggle={() => updatePrefs({ showSplitNoteBtn: !prefs.showSplitNoteBtn })}
+                />
+                <IconToggleChip
+                  icon={<FlashcardsGlyph size={15} />}
+                  label="Flashcards"
+                  checked={prefs.showFlashcardsBtn}
+                  onToggle={() => updatePrefs({ showFlashcardsBtn: !prefs.showFlashcardsBtn })}
+                />
+                <IconToggleChip
+                  icon={<TypeGlyph size={15} />}
+                  label="Stats Bar"
+                  checked={prefs.showWordCountBar}
+                  onToggle={() => updatePrefs({ showWordCountBar: !prefs.showWordCountBar })}
+                />
+              </div>
             </div>
 
-            <div
-              className="space-y-3 border-t pt-5"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              <h3 className="text-[16px] font-bold text-[var(--text-primary)]">
-                Smart Writing
-              </h3>
-              <p className="text-[13px] text-[var(--text-secondary)]">
-                Offline helpers that speed up typing and pasting without leaving the keyboard.
-              </p>
-              <div className="space-y-2.5 pt-1">
-                <ToggleRow
-                  label="Smart Typing Symbols"
-                  description="Convert ->, <-, =>, !=, <=, and >= into clean arrows and math symbols as you type."
+            <div className="space-y-4 border-t pt-5" style={{ borderColor: "var(--border-subtle)" }}>
+              <SectionHeading icon={<TypeGlyph size={15} />} title="Page Style" />
+
+              <div className="grid grid-cols-3 gap-2.5">
+                {FONT_OPTIONS.map((opt) => {
+                  const active = prefs.editorFont === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => updatePrefs({ editorFont: opt.id })}
+                      className="ui-press flex min-h-[62px] cursor-pointer flex-col items-center justify-center rounded-lg border px-3 py-2 transition-colors hover:bg-[var(--surface-hover)]"
+                      style={{
+                        borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                        backgroundColor: active ? "var(--surface-selected)" : "var(--bg-canvas)",
+                      }}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="text-[20px] font-bold leading-none"
+                        style={{
+                          fontFamily: opt.family,
+                          color: active ? "var(--accent)" : "var(--text-primary)",
+                        }}
+                      >
+                        Aa
+                      </span>
+                      <span
+                        className="mt-1 text-[12px] font-semibold"
+                        style={{ color: active ? "var(--accent)" : "var(--text-secondary)" }}
+                      >
+                        {opt.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <p className="text-[12px] font-semibold text-[var(--text-secondary)]">Width</p>
+                  <div className="grid grid-cols-3 gap-2">
+                    {WIDTH_OPTIONS.map((opt) => {
+                      const active = prefs.editorWidth === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => updatePrefs({ editorWidth: opt.id })}
+                          className="ui-press flex min-h-[48px] cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border px-2 py-2 transition-colors hover:bg-[var(--surface-hover)]"
+                          style={{
+                            borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                            backgroundColor: active ? "var(--surface-selected)" : "var(--bg-canvas)",
+                            color: active ? "var(--accent)" : "var(--text-primary)",
+                          }}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="flex h-2.5 w-8 flex-col items-center justify-center gap-[2px]"
+                          >
+                            <span
+                              className="h-[1.5px] rounded-full bg-current"
+                              style={{ width: opt.barPct }}
+                            />
+                            <span
+                              className="h-[1.5px] rounded-full bg-current opacity-65"
+                              style={{ width: opt.barPct }}
+                            />
+                          </span>
+                          <span className="text-[12px] font-semibold">{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <p className="text-[12px] font-semibold text-[var(--text-secondary)]">Paper</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {PAPER_OPTIONS.map((opt) => {
+                      const active = prefs.editorPaper === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => updatePrefs({ editorPaper: opt.id })}
+                          className="ui-press flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 transition-colors hover:bg-[var(--surface-hover)]"
+                          style={{
+                            borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                            backgroundColor: active ? "var(--surface-selected)" : "var(--bg-canvas)",
+                            color: active ? "var(--accent)" : "var(--text-primary)",
+                          }}
+                        >
+                          <svg width="16" height="18" viewBox="0 0 16 18" fill="none" aria-hidden="true">
+                            <rect x="1.5" y="1.5" width="13" height="15" rx="1.8" stroke="currentColor" strokeWidth="1.35" />
+                            {opt.id === "ruled" && (
+                              <path d="M4 6h8M4 9.2h8M4 12.4h5.5" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" opacity="0.7" />
+                            )}
+                          </svg>
+                          <span className="text-[13px] font-semibold">{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-[12px] font-semibold text-[var(--text-secondary)]">Zoom</p>
+                <div className="flex flex-wrap gap-2">
+                  {ZOOM_STEPS.map((z) => {
+                    const active = prefs.editorZoom === z;
+                    return (
+                      <button
+                        key={z}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => updatePrefs({ editorZoom: z })}
+                        className="ui-press min-h-[38px] cursor-pointer rounded-lg border px-3 text-[12.5px] font-semibold tabular-nums transition-colors hover:bg-[var(--surface-hover)]"
+                        style={{
+                          borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                          backgroundColor: active ? "var(--surface-selected)" : "var(--bg-canvas)",
+                          color: active ? "var(--accent)" : "var(--text-primary)",
+                        }}
+                      >
+                        {z}%
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-3 border-t pt-5" style={{ borderColor: "var(--border-subtle)" }}>
+              <SectionHeading icon={<PencilGlyph size={15} />} title="Typing" />
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <SwitchRow
+                  label="Auto Symbols"
+                  badge={
+                    <span
+                      aria-hidden="true"
+                      className="rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--text-secondary)]"
+                      style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-elevated)" }}
+                    >
+                      -&gt; &#8594;
+                    </span>
+                  }
                   checked={prefs.smartTypography}
                   onToggle={() => updatePrefs({ smartTypography: !prefs.smartTypography })}
                 />
-                <ToggleRow
-                  label="Smart Markdown Paste"
-                  description="Automatically convert pasted Markdown headings, nested lists, tables, and code blocks into formatted note blocks."
+                <SwitchRow
+                  label="Clean Paste"
+                  hint="Format pasted text"
                   checked={prefs.smartMarkdownPaste}
                   onToggle={() => updatePrefs({ smartMarkdownPaste: !prefs.smartMarkdownPaste })}
                 />
@@ -958,302 +1145,281 @@ export function SettingsView({
         )}
 
         {activeTab === "ai" && (
-          <div className="space-y-6">
-            <div>
-              <h3 className="text-[16px] font-bold text-[var(--text-primary)]">
-                AI Study Assistant
-              </h3>
-              <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
-                Use models already installed on your laptop via Ollama or LM Studio, or optionally add a free Gemini API key.
-              </p>
-            </div>
-
-            <ToggleRow
-              label="Enable AI Study Assistant"
-              description="Shows /ai slash commands and an AI button in the bottom selection bar when highlighting text."
+          <div className="space-y-5">
+            <SwitchRow
+              icon={<ChipGlyph size={15} />}
+              label="Enable AI"
+              hint="/ai commands and text menu"
               checked={prefs.aiEnabled}
               onToggle={() => updatePrefs({ aiEnabled: !prefs.aiEnabled })}
             />
 
-            <div
-              className={`space-y-4 rounded-lg border p-4 transition-opacity ${
-                prefs.aiEnabled ? "" : "opacity-55 pointer-events-none"
-              }`}
-              aria-disabled={!prefs.aiEnabled}
+            <fieldset
+              disabled={!prefs.aiEnabled}
+              className="min-w-0 space-y-4 rounded-xl border p-4 transition-opacity disabled:opacity-50"
               style={{
                 borderColor: "var(--border-subtle)",
                 backgroundColor: "var(--bg-canvas)",
               }}
             >
-              <div>
-                <p className="mb-2 text-[12.5px] font-semibold text-[var(--text-secondary)]">
-                  Provider
-                </p>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  {(
-                    [
-                      { id: "ollama", label: "Local Ollama", desc: "100% offline on port 11434" },
-                      { id: "openai-local", label: "LM Studio / Local API", desc: "OpenAI-compatible on port 1234" },
-                      { id: "gemini", label: "Gemini API", desc: "Optional free cloud key" },
-                    ] as Array<{ id: AiProviderId; label: string; desc: string }>
-                  ).map((opt) => {
-                    const active = prefs.aiProvider === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => {
-                          setAiStatusMsg(null);
-                          setAiModels(opt.id === "gemini" ? GEMINI_FREE_MODELS : []);
-                          const nextModel =
-                            opt.id === "gemini"
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {(
+                  [
+                    { id: "ollama", label: "Ollama", badge: "Offline" },
+                    { id: "openai-local", label: "LM Studio", badge: "Offline" },
+                    { id: "gemini", label: "Gemini", badge: "Cloud" },
+                  ] as Array<{ id: AiProviderId; label: string; badge: string }>
+                ).map((opt) => {
+                  const active = prefs.aiProvider === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setAiStatusMsg(null);
+                        setAiModels(opt.id === "gemini" ? GEMINI_FREE_MODELS : []);
+                        const nextModel =
+                          opt.id !== prefs.aiProvider
+                            ? opt.id === "gemini"
                               ? GEMINI_FREE_MODELS[0]
-                              : opt.id !== prefs.aiProvider
-                                ? ""
-                                : prefs.aiModel;
-                          if (opt.id === "gemini") {
-                            setGeminiModelDraft(nextModel);
-                          }
-                          updatePrefs({
-                            aiProvider: opt.id,
-                            aiBaseUrl:
-                              opt.id === "gemini"
-                                ? prefs.aiBaseUrl
-                                : defaultBaseUrlForProvider(opt.id),
-                            aiModel: nextModel,
-                          });
-                        }}
-                        className="ui-press cursor-pointer rounded-lg border px-3 py-3 text-left transition-colors hover:bg-[var(--surface-hover)]"
-                        style={{
-                          borderColor: active ? "var(--accent)" : "var(--border-subtle)",
-                          backgroundColor: active
-                            ? "var(--surface-selected)"
-                            : "var(--bg-elevated)",
-                        }}
+                              : ""
+                            : prefs.aiModel;
+                        if (opt.id === "gemini" && opt.id !== prefs.aiProvider) {
+                          setGeminiModelDraft(nextModel);
+                        }
+                        updatePrefs({
+                          aiProvider: opt.id,
+                          aiBaseUrl:
+                            opt.id === "gemini"
+                              ? prefs.aiBaseUrl
+                              : defaultBaseUrlForProvider(opt.id),
+                          aiModel: nextModel,
+                        });
+                      }}
+                      className="ui-press flex min-h-[50px] cursor-pointer items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
+                      style={{
+                        borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                        backgroundColor: active
+                          ? "var(--surface-selected)"
+                          : "var(--bg-elevated)",
+                      }}
+                    >
+                      <span
+                        className="text-[13.5px] font-semibold"
+                        style={{ color: active ? "var(--accent)" : "var(--text-primary)" }}
                       >
-                        <p
-                          className="text-[13.5px] font-semibold"
-                          style={{ color: active ? "var(--accent)" : "var(--text-primary)" }}
-                        >
-                          {opt.label}
-                        </p>
-                        <p className="mt-0.5 text-[11.5px] text-[var(--text-secondary)]">
-                          {opt.desc}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
+                        {opt.label}
+                      </span>
+                      <span
+                        className="rounded px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--text-secondary)]"
+                        style={{ backgroundColor: "var(--bg-chrome)" }}
+                      >
+                        {opt.badge}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
 
               {prefs.aiProvider !== "gemini" ? (
                 <div className="space-y-3">
-                  <div>
-                    <label
-                      htmlFor="ai-base-url-input"
-                      className="mb-1 block text-[12.5px] font-semibold text-[var(--text-secondary)]"
-                    >
-                      Local Server URL
-                    </label>
-                    <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-end gap-2">
+                    <div className="min-w-[200px] flex-1">
+                      <label
+                        htmlFor="ai-model-name-input"
+                        className="mb-1 block text-[12px] font-semibold text-[var(--text-secondary)]"
+                      >
+                        Model
+                      </label>
                       <input
-                        id="ai-base-url-input"
-                        type="url"
-                        value={prefs.aiBaseUrl}
-                        onChange={(e) => updatePrefs({ aiBaseUrl: e.target.value })}
-                        placeholder={defaultBaseUrlForProvider(prefs.aiProvider)}
-                        className="min-h-[40px] min-w-[220px] flex-1 rounded-lg border px-3 text-[13px] text-[var(--text-primary)]"
+                        id="ai-model-name-input"
+                        type="text"
+                        value={prefs.aiModel}
+                        onChange={(e) => updatePrefs({ aiModel: e.target.value })}
+                        placeholder={
+                          prefs.aiProvider === "openai-local"
+                            ? "llama-3.2-3b-instruct"
+                            : "llama3.2"
+                        }
+                        className="min-h-[40px] w-full rounded-lg border px-3 font-mono text-[13px] text-[var(--text-primary)]"
                         style={{
                           borderColor: "var(--border-control)",
                           backgroundColor: "var(--bg-elevated)",
                         }}
                       />
-                      <button
-                        type="button"
-                        disabled={aiModelsLoading}
-                        onClick={() => void handleDetectAiModels()}
-                        className="ui-press min-h-[40px] cursor-pointer rounded-lg border px-4 text-[13px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-60"
-                        style={{
-                          borderColor: "var(--accent)",
-                          backgroundColor: "var(--surface-selected)",
-                          color: "var(--accent)",
-                        }}
-                      >
-                        {aiModelsLoading ? "Checking..." : "Detect Models"}
-                      </button>
                     </div>
+                    <button
+                      type="button"
+                      disabled={aiModelsLoading}
+                      onClick={() => void handleDetectAiModels()}
+                      className="ui-press min-h-[40px] cursor-pointer rounded-lg border px-4 text-[13px] font-semibold hover:bg-[var(--surface-hover)] disabled:opacity-60"
+                      style={{
+                        borderColor: "var(--accent)",
+                        backgroundColor: "var(--surface-selected)",
+                        color: "var(--accent)",
+                      }}
+                    >
+                      {aiModelsLoading ? "Checking..." : "Detect Models"}
+                    </button>
                   </div>
 
                   {aiModels.length > 0 && (
-                    <div>
-                      <p className="mb-1.5 text-[12px] font-semibold text-[var(--text-secondary)]">
-                        Installed Models
-                      </p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {aiModels.map((modelName) => {
-                          const selected = prefs.aiModel === modelName;
-                          return (
-                            <button
-                              key={modelName}
-                              type="button"
-                              aria-pressed={selected}
-                              onClick={() => updatePrefs({ aiModel: modelName })}
-                              className="ui-press cursor-pointer rounded-md border px-2.5 py-1.5 font-mono text-[12px] font-medium transition-colors hover:bg-[var(--surface-hover)]"
-                              style={{
-                                borderColor: selected
-                                  ? "var(--accent)"
-                                  : "var(--border-subtle)",
-                                backgroundColor: selected
-                                  ? "var(--surface-selected)"
-                                  : "var(--bg-elevated)",
-                                color: selected
-                                  ? "var(--accent)"
-                                  : "var(--text-primary)",
-                              }}
-                            >
-                              {modelName}
-                            </button>
-                          );
-                        })}
-                      </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {aiModels.map((modelName) => {
+                        const selected = prefs.aiModel === modelName;
+                        return (
+                          <button
+                            key={modelName}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => updatePrefs({ aiModel: modelName })}
+                            className="ui-press cursor-pointer rounded-md border px-2.5 py-1.5 font-mono text-[12px] font-medium transition-colors hover:bg-[var(--surface-hover)]"
+                            style={{
+                              borderColor: selected ? "var(--accent)" : "var(--border-subtle)",
+                              backgroundColor: selected ? "var(--surface-selected)" : "var(--bg-elevated)",
+                              color: selected ? "var(--accent)" : "var(--text-primary)",
+                            }}
+                          >
+                            {modelName}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
-
-                  <div>
-                    <label
-                      htmlFor="ai-model-name-input"
-                      className="mb-1 block text-[12.5px] font-semibold text-[var(--text-secondary)]"
-                    >
-                      Active Model Name
-                    </label>
-                    <input
-                      id="ai-model-name-input"
-                      type="text"
-                      value={prefs.aiModel}
-                      onChange={(e) => updatePrefs({ aiModel: e.target.value })}
-                      placeholder={
-                        prefs.aiProvider === "openai-local"
-                          ? "e.g. llama-3.2-3b-instruct"
-                          : "e.g. llama3.2, qwen2.5, mistral"
-                      }
-                      className="min-h-[40px] w-full rounded-lg border px-3 font-mono text-[13px] text-[var(--text-primary)]"
-                      style={{
-                        borderColor: "var(--border-control)",
-                        backgroundColor: "var(--bg-elevated)",
-                      }}
-                    />
-                  </div>
                 </div>
               ) : (
                 <div className="space-y-3">
                   <div>
-                    <label
-                      htmlFor="ai-gemini-key-input"
-                      className="mb-1 block text-[12.5px] font-semibold text-[var(--text-secondary)]"
-                    >
-                      Gemini API Key
-                    </label>
-                    {geminiSecret?.hasGeminiKey && !editingGeminiKey ? (
-                      <div
-                        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2.5"
-                        style={{
-                          borderColor: "var(--border-control)",
-                          backgroundColor: "var(--bg-elevated)",
-                        }}
-                      >
-                        <div className="min-w-0 space-y-0.5">
-                          <p className="font-mono text-[13px] font-semibold text-[var(--text-primary)]">
-                            {geminiSecret.maskedKey || "Saved"}
-                          </p>
-                          <p className="text-[11.5px] text-[var(--text-secondary)]">
-                            {geminiSecret.storage === "windows-dpapi"
-                              ? "Saved securely with Windows DPAPI (excluded from backups)"
-                              : "Saved encrypted on this device (excluded from backups)"}
-                          </p>
+                    {geminiSecret === null ? (
+                      <>
+                        <p className="mb-1 text-[12px] font-semibold text-[var(--text-secondary)]">
+                          API Key
+                        </p>
+                        <div
+                          className="flex min-h-[42px] items-center rounded-lg border px-3 text-[12.5px] text-[var(--text-secondary)]"
+                          style={{
+                            borderColor: "var(--border-subtle)",
+                            backgroundColor: "var(--bg-elevated)",
+                          }}
+                        >
+                          Checking saved key...
                         </div>
-                        <div className="flex shrink-0 items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={geminiSecretBusy}
-                            onClick={() => {
-                              setEditingGeminiKey(true);
-                              setGeminiKeyDraft("");
-                              setAiStatusMsg(null);
-                            }}
-                            className="ui-press min-h-[34px] cursor-pointer rounded-md border px-3 text-[12px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-60"
-                            style={{ borderColor: "var(--border-control)" }}
-                          >
-                            Replace Key
-                          </button>
-                          <button
-                            type="button"
-                            disabled={geminiSecretBusy}
-                            onClick={() => void handleDeleteGeminiKey()}
-                            className="ui-press min-h-[34px] cursor-pointer rounded-md border px-3 text-[12px] font-semibold hover:bg-[var(--danger-hover-bg)] disabled:opacity-60"
-                            style={{
-                              borderColor: "var(--border-subtle)",
-                              color: "var(--danger)",
-                            }}
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          void handleSaveGeminiKey();
-                        }}
-                        className="flex flex-wrap items-center gap-2"
-                      >
-                        <input
-                          id="ai-gemini-key-input"
-                          type="password"
-                          autoComplete="off"
-                          spellCheck={false}
-                          value={geminiKeyDraft}
-                          onChange={(e) => setGeminiKeyDraft(e.target.value)}
-                          placeholder="Paste your Gemini API key"
-                          className="min-h-[40px] min-w-[220px] flex-1 rounded-lg border px-3 text-[13px] text-[var(--text-primary)]"
+                      </>
+                    ) : geminiSecret.hasGeminiKey && !editingGeminiKey ? (
+                      <>
+                        <p className="mb-1 text-[12px] font-semibold text-[var(--text-secondary)]">
+                          API Key
+                        </p>
+                        <div
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2.5"
                           style={{
                             borderColor: "var(--border-control)",
                             backgroundColor: "var(--bg-elevated)",
                           }}
-                        />
-                        <button
-                          type="submit"
-                          disabled={geminiSecretBusy || !geminiKeyDraft.trim()}
-                          className="ui-press min-h-[40px] cursor-pointer rounded-lg border px-4 text-[13px] font-semibold hover:bg-[var(--surface-hover)] disabled:opacity-50"
-                          style={{
-                            borderColor: "var(--accent)",
-                            backgroundColor: "var(--surface-selected)",
-                            color: "var(--accent)",
-                          }}
                         >
-                          {geminiSecretBusy ? "Saving..." : "Save Key"}
-                        </button>
-                        {geminiSecret?.hasGeminiKey && (
+                          <div className="min-w-0">
+                            <p className="font-mono text-[13px] font-semibold text-[var(--text-primary)]">
+                              {geminiSecret.maskedKey || "Saved"}
+                            </p>
+                            <p className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-[var(--text-secondary)]">
+                              <LockGlyph size={12} />
+                              <span>
+                                {geminiSecret.storage === "windows-dpapi"
+                                  ? "Saved with Windows DPAPI (not in backups)"
+                                  : "Saved privately on this PC (not in backups)"}
+                              </span>
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={aiActionBusy}
+                              onClick={() => {
+                                setEditingGeminiKey(true);
+                                setGeminiKeyDraft("");
+                                setAiStatusMsg(null);
+                              }}
+                              className="ui-press min-h-[34px] cursor-pointer rounded-md border px-3 text-[12px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-60"
+                              style={{ borderColor: "var(--border-control)" }}
+                            >
+                              Replace
+                            </button>
+                            <button
+                              type="button"
+                              disabled={aiActionBusy}
+                              onClick={() => void handleDeleteGeminiKey()}
+                              className="ui-press min-h-[34px] cursor-pointer rounded-md border px-3 text-[12px] font-semibold hover:bg-[var(--danger-hover-bg)] disabled:opacity-60"
+                              style={{
+                                borderColor: "var(--border-subtle)",
+                                color: "var(--danger)",
+                              }}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <label
+                          htmlFor="ai-gemini-key-input"
+                          className="mb-1 block text-[12px] font-semibold text-[var(--text-secondary)]"
+                        >
+                          API Key
+                        </label>
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleSaveGeminiKey();
+                          }}
+                          className="flex flex-wrap items-center gap-2"
+                        >
+                          <input
+                            id="ai-gemini-key-input"
+                            type="password"
+                            autoComplete="off"
+                            spellCheck={false}
+                            value={geminiKeyDraft}
+                            onChange={(e) => setGeminiKeyDraft(e.target.value)}
+                            placeholder="Paste Gemini API key"
+                            className="min-h-[40px] min-w-[200px] flex-1 rounded-lg border px-3 text-[13px] text-[var(--text-primary)]"
+                            style={{
+                              borderColor: "var(--border-control)",
+                              backgroundColor: "var(--bg-elevated)",
+                            }}
+                          />
                           <button
-                            type="button"
-                            onMouseDown={() => {
-                              geminiCancelRef.current = true;
+                            type="submit"
+                            disabled={aiActionBusy || !geminiKeyDraft.trim()}
+                            className="ui-press min-h-[40px] cursor-pointer rounded-lg border px-4 text-[13px] font-semibold hover:bg-[var(--surface-hover)] disabled:opacity-50"
+                            style={{
+                              borderColor: "var(--accent)",
+                              backgroundColor: "var(--surface-selected)",
+                              color: "var(--accent)",
                             }}
-                            onClick={() => {
-                              geminiCancelRef.current = false;
-                              setGeminiKeyDraft("");
-                              setEditingGeminiKey(false);
-                            }}
-                            className="ui-press min-h-[40px] cursor-pointer rounded-lg border px-3 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                            style={{ borderColor: "var(--border-subtle)" }}
                           >
-                            Cancel
+                            {geminiSecretBusy ? "Saving..." : "Save"}
                           </button>
-                        )}
-                      </form>
+                          {geminiSecret.hasGeminiKey && (
+                            <button
+                              type="button"
+                              disabled={aiActionBusy}
+                              onClick={() => {
+                                setGeminiKeyDraft("");
+                                setEditingGeminiKey(false);
+                              }}
+                              className="ui-press min-h-[40px] cursor-pointer rounded-lg border px-3 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                              style={{ borderColor: "var(--border-subtle)" }}
+                            >
+                              Cancel
+                            </button>
+                          )}
+                        </form>
+                      </>
                     )}
                   </div>
+
                   <div>
                     <p className="mb-1.5 text-[12px] font-semibold text-[var(--text-secondary)]">
                       Model
@@ -1272,15 +1438,9 @@ export function SettingsView({
                             }}
                             className="ui-press cursor-pointer rounded-md border px-3 py-1.5 font-mono text-[12px] font-medium"
                             style={{
-                              borderColor: selected
-                                ? "var(--accent)"
-                                : "var(--border-subtle)",
-                              backgroundColor: selected
-                                ? "var(--surface-selected)"
-                                : "var(--bg-elevated)",
-                              color: selected
-                                ? "var(--accent)"
-                                : "var(--text-primary)",
+                              borderColor: selected ? "var(--accent)" : "var(--border-subtle)",
+                              backgroundColor: selected ? "var(--surface-selected)" : "var(--bg-elevated)",
+                              color: selected ? "var(--accent)" : "var(--text-primary)",
                             }}
                           >
                             {m}
@@ -1289,38 +1449,85 @@ export function SettingsView({
                       })}
                     </div>
                   </div>
-                  <div>
-                    <label
-                      htmlFor="ai-gemini-model-input"
-                      className="mb-1 block text-[12.5px] font-semibold text-[var(--text-secondary)]"
-                    >
-                      Custom Gemini Model Name
-                    </label>
-                    <input
-                      id="ai-gemini-model-input"
-                      type="text"
-                      value={geminiModelDraft}
-                      onChange={(e) => setGeminiModelDraft(e.target.value)}
-                      onBlur={() => {
-                        const normalized = normalizeGeminiModel(geminiModelDraft);
-                        setGeminiModelDraft(normalized);
-                        updatePrefs({ aiModel: normalized });
-                      }}
-                      placeholder="gemini-3.5-flash-lite"
-                      className="min-h-[40px] w-full rounded-lg border px-3 font-mono text-[13px] text-[var(--text-primary)]"
-                      style={{
-                        borderColor: "var(--border-control)",
-                        backgroundColor: "var(--bg-elevated)",
-                      }}
-                    />
-                  </div>
                 </div>
               )}
+
+              {/* Collapsible Advanced Drawer */}
+              <div className="border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
+                <button
+                  type="button"
+                  aria-expanded={aiAdvancedOpen}
+                  aria-controls="ai-advanced-panel"
+                  onClick={() => setAiAdvancedOpen((prev) => !prev)}
+                  className="flex cursor-pointer items-center gap-1.5 text-[12px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  <ChevronDownGlyph
+                    size={13}
+                    className={`transition-transform duration-150 ${aiAdvancedOpen ? "rotate-180" : ""}`}
+                  />
+                  <span>Advanced</span>
+                </button>
+                {aiAdvancedOpen && (
+                  <div id="ai-advanced-panel" className="mt-3 space-y-2">
+                    {prefs.aiProvider !== "gemini" ? (
+                      <>
+                        <label
+                          htmlFor="ai-base-url-input"
+                          className="block text-[12px] font-semibold text-[var(--text-secondary)]"
+                        >
+                          Server URL
+                        </label>
+                        <input
+                          id="ai-base-url-input"
+                          type="url"
+                          value={prefs.aiBaseUrl}
+                          onChange={(e) => updatePrefs({ aiBaseUrl: e.target.value })}
+                          placeholder={defaultBaseUrlForProvider(prefs.aiProvider)}
+                          className="min-h-[38px] w-full rounded-lg border px-3 font-mono text-[12.5px] text-[var(--text-primary)]"
+                          style={{
+                            borderColor: "var(--border-control)",
+                            backgroundColor: "var(--bg-elevated)",
+                          }}
+                        />
+                        <p className="text-[11.5px] text-[var(--text-secondary)]">
+                          Local only (localhost / 127.0.0.1).
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <label
+                          htmlFor="ai-gemini-model-input"
+                          className="block text-[12px] font-semibold text-[var(--text-secondary)]"
+                        >
+                          Custom Model Name
+                        </label>
+                        <input
+                          id="ai-gemini-model-input"
+                          type="text"
+                          value={geminiModelDraft}
+                          onChange={(e) => setGeminiModelDraft(e.target.value)}
+                          onBlur={() => {
+                            const normalized = normalizeGeminiModel(geminiModelDraft);
+                            setGeminiModelDraft(normalized);
+                            updatePrefs({ aiModel: normalized });
+                          }}
+                          placeholder="gemini-3.5-flash-lite"
+                          className="min-h-[38px] w-full rounded-lg border px-3 font-mono text-[12.5px] text-[var(--text-primary)]"
+                          style={{
+                            borderColor: "var(--border-control)",
+                            backgroundColor: "var(--bg-elevated)",
+                          }}
+                        />
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <button
                   type="button"
-                  disabled={aiTestBusy}
+                  disabled={aiActionBusy}
                   onClick={() => void handleTestAiConnection()}
                   className="ui-press min-h-[40px] cursor-pointer rounded-lg px-4 text-[13px] font-semibold disabled:opacity-60"
                   style={{
@@ -1328,145 +1535,37 @@ export function SettingsView({
                     color: "var(--accent-fg)",
                   }}
                 >
-                  {aiTestBusy ? "Testing..." : "Test Connection"}
+                  {aiTestBusy ? "Testing..." : "Test"}
                 </button>
-                <span className="text-[12px] text-[var(--text-secondary)]">
-                  {prefs.aiProvider === "gemini"
-                    ? "Key is encrypted on this device and excluded from backups."
-                    : "Local servers are restricted to 127.0.0.1, localhost, or [::1]."}
-                </span>
+                {aiStatusMsg && (
+                  <span
+                    role="status"
+                    className="rounded-md border px-2.5 py-1 text-[12px] font-medium"
+                    style={{
+                      borderColor:
+                        aiStatusMsg.kind === "ok" ? "var(--accent)" : "var(--danger)",
+                      color:
+                        aiStatusMsg.kind === "ok" ? "var(--text-primary)" : "var(--danger)",
+                      backgroundColor:
+                        aiStatusMsg.kind === "ok"
+                          ? "var(--surface-selected)"
+                          : "var(--danger-hover-bg)",
+                    }}
+                  >
+                    {aiStatusMsg.text}
+                  </span>
+                )}
               </div>
-
-              {aiStatusMsg && (
-                <div
-                  role="status"
-                  className="rounded-md border px-3 py-2 text-[12.5px] font-medium"
-                  style={{
-                    borderColor:
-                      aiStatusMsg.kind === "ok" ? "var(--accent)" : "var(--danger)",
-                    color:
-                      aiStatusMsg.kind === "ok" ? "var(--text-primary)" : "var(--danger)",
-                    backgroundColor:
-                      aiStatusMsg.kind === "ok"
-                        ? "var(--surface-selected)"
-                        : "var(--danger-hover-bg)",
-                  }}
-                >
-                  {aiStatusMsg.text}
-                </div>
-              )}
-            </div>
+            </fieldset>
           </div>
         )}
 
-        {activeTab === "look" && (
+        {activeTab === "focus" && (
           <div className="space-y-6">
-            <div>
-              <h3 className="text-[16px] font-bold text-[var(--text-primary)]">
-                Color Theme
-              </h3>
-              <p className="mt-0.5 text-[13px] text-[var(--text-secondary)]">
-                Pick the paper look that feels easiest on your eyes.
-              </p>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                {THEME_SWATCHES.map((t) => {
-                  const active = theme === t.id;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={(e) => {
-                        spawnClickRipple(e);
-                        onApplyTheme(t.id);
-                        flashSaved();
-                      }}
-                      className="ui-press ui-ripple-host flex cursor-pointer items-center gap-3.5 rounded-lg border px-4 py-3.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
-                      style={{
-                        borderColor: active ? "var(--accent)" : "var(--border-subtle)",
-                        backgroundColor: active ? "var(--surface-selected)" : "var(--bg-canvas)",
-                      }}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border"
-                        style={{ backgroundColor: t.bg, borderColor: "var(--border-control)" }}
-                      >
-                        <span
-                          className="h-4 w-4 rounded-full"
-                          style={{ backgroundColor: t.accent }}
-                        />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[14px] font-semibold text-[var(--text-primary)]">
-                          {t.label}
-                        </p>
-                        <p className="text-[12px] text-[var(--text-secondary)]">{t.desc}</p>
-                      </div>
-                      {active && (
-                        <span style={{ color: "var(--accent)" }}>
-                          <CheckGlyph size={15} />
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div
-              className="border-t pt-5"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              <h3 className="text-[16px] font-bold text-[var(--text-primary)]">
-                Workspace Layout
-              </h3>
-              <p className="mt-0.5 text-[13px] text-[var(--text-secondary)]">
-                Switch between roomy cards or a compact list view.
-              </p>
-              <div className="mt-3 grid grid-cols-2 gap-3 sm:max-w-md">
-                {(
-                  [
-                    { id: "grid", label: "Grid Cards" },
-                    { id: "list", label: "Compact List" },
-                  ] as Array<{ id: LayoutMode; label: string }>
-                ).map((opt) => {
-                  const active = layoutMode === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => {
-                        onChangeLayoutMode(opt.id);
-                        flashSaved();
-                      }}
-                      className="ui-press cursor-pointer rounded-lg border px-4 py-3 text-[13.5px] font-semibold transition-colors hover:bg-[var(--surface-hover)]"
-                      style={{
-                        borderColor: active ? "var(--accent)" : "var(--border-subtle)",
-                        backgroundColor: active ? "var(--surface-selected)" : "var(--bg-canvas)",
-                        color: active ? "var(--accent)" : "var(--text-primary)",
-                      }}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {activeTab === "timer" && (
-          <div className="space-y-6">
-            <div>
-              <h3 className="text-[16px] font-bold text-[var(--text-primary)]">
-                Timer Presets
-              </h3>
-              <p className="mt-0.5 text-[13px] text-[var(--text-secondary)]">
-                Pick a study length that fits your day. Changes apply right away.
-              </p>
-              <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            {/* Focus Card */}
+            <div className="space-y-4">
+              <SectionHeading icon={<TimerGlyph size={15} />} title="Focus Timer" />
+              <div className="grid gap-2.5 sm:grid-cols-3">
                 {TIMER_PRESETS.map((p) => {
                   const active = focusMinutes === p.focus && breakMinutes === p.brk;
                   return (
@@ -1478,35 +1577,35 @@ export function SettingsView({
                         onUpdateDurations(p.focus, p.brk);
                         flashSaved();
                       }}
-                      className="ui-press cursor-pointer rounded-lg border px-4 py-3 text-left transition-colors hover:bg-[var(--surface-hover)]"
+                      className="ui-press flex min-h-[58px] cursor-pointer flex-col items-center justify-center rounded-lg border px-3 py-2 transition-colors hover:bg-[var(--surface-hover)]"
                       style={{
                         borderColor: active ? "var(--accent)" : "var(--border-subtle)",
                         backgroundColor: active ? "var(--surface-selected)" : "var(--bg-canvas)",
                       }}
                     >
-                      <p
-                        className="text-[15px] font-bold"
+                      <span
+                        className="text-[14px] font-bold"
                         style={{ color: active ? "var(--accent)" : "var(--text-primary)" }}
                       >
                         {p.title}
-                      </p>
-                      <p className="mt-0.5 text-[12px] text-[var(--text-secondary)] tabular-nums">
-                        {p.hint}
-                      </p>
+                      </span>
+                      <span className="text-[11.5px] font-medium tabular-nums text-[var(--text-secondary)]">
+                        {p.focus}m / {p.brk}m
+                      </span>
                     </button>
                   );
                 })}
               </div>
 
-              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div
-                  className="rounded-lg border p-3.5"
+                  className="flex items-center justify-between rounded-lg border px-3.5 py-2.5"
                   style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}
                 >
-                  <p className="text-[12.5px] font-semibold text-[var(--text-secondary)]">
-                    Focus Length (minutes)
-                  </p>
-                  <div className="mt-2 flex items-center justify-between gap-2">
+                  <span className="text-[12.5px] font-semibold text-[var(--text-secondary)]">
+                    Focus
+                  </span>
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       aria-label="Decrease focus minutes"
@@ -1514,13 +1613,13 @@ export function SettingsView({
                         onUpdateDurations(Math.max(1, focusMinutes - 1), breakMinutes);
                         flashSaved();
                       }}
-                      className="ui-press flex h-10 w-10 cursor-pointer items-center justify-center rounded-md border text-[16px] font-bold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                      className="ui-press flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border text-[15px] font-bold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                       style={{ borderColor: "var(--border-control)" }}
                     >
                       -
                     </button>
-                    <span className="text-[20px] font-bold tabular-nums text-[var(--text-primary)]">
-                      {focusMinutes} min
+                    <span className="w-12 text-center text-[14.5px] font-bold tabular-nums text-[var(--text-primary)]">
+                      {focusMinutes}m
                     </span>
                     <button
                       type="button"
@@ -1529,7 +1628,7 @@ export function SettingsView({
                         onUpdateDurations(Math.min(120, focusMinutes + 1), breakMinutes);
                         flashSaved();
                       }}
-                      className="ui-press flex h-10 w-10 cursor-pointer items-center justify-center rounded-md border text-[16px] font-bold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                      className="ui-press flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border text-[15px] font-bold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                       style={{ borderColor: "var(--border-control)" }}
                     >
                       +
@@ -1538,13 +1637,13 @@ export function SettingsView({
                 </div>
 
                 <div
-                  className="rounded-lg border p-3.5"
+                  className="flex items-center justify-between rounded-lg border px-3.5 py-2.5"
                   style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}
                 >
-                  <p className="text-[12.5px] font-semibold text-[var(--text-secondary)]">
-                    Break Length (minutes)
-                  </p>
-                  <div className="mt-2 flex items-center justify-between gap-2">
+                  <span className="text-[12.5px] font-semibold text-[var(--text-secondary)]">
+                    Break
+                  </span>
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       aria-label="Decrease break minutes"
@@ -1552,13 +1651,13 @@ export function SettingsView({
                         onUpdateDurations(focusMinutes, Math.max(1, breakMinutes - 1));
                         flashSaved();
                       }}
-                      className="ui-press flex h-10 w-10 cursor-pointer items-center justify-center rounded-md border text-[16px] font-bold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                      className="ui-press flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border text-[15px] font-bold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                       style={{ borderColor: "var(--border-control)" }}
                     >
                       -
                     </button>
-                    <span className="text-[20px] font-bold tabular-nums text-[var(--text-primary)]">
-                      {breakMinutes} min
+                    <span className="w-12 text-center text-[14.5px] font-bold tabular-nums text-[var(--text-primary)]">
+                      {breakMinutes}m
                     </span>
                     <button
                       type="button"
@@ -1567,7 +1666,7 @@ export function SettingsView({
                         onUpdateDurations(focusMinutes, Math.min(120, breakMinutes + 1));
                         flashSaved();
                       }}
-                      className="ui-press flex h-10 w-10 cursor-pointer items-center justify-center rounded-md border text-[16px] font-bold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                      className="ui-press flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border text-[15px] font-bold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                       style={{ borderColor: "var(--border-control)" }}
                     >
                       +
@@ -1575,39 +1674,42 @@ export function SettingsView({
                   </div>
                 </div>
               </div>
-            </div>
-
-            <div
-              className="space-y-3 border-t pt-5"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              <ToggleRow
-                label="Session Chime"
-                description="Play a gentle bell sound when a focus or break session ends."
-                checked={soundEnabled}
-                onToggle={() => {
-                  onToggleSound();
-                  flashSaved();
-                }}
-              />
 
               <div
-                className="rounded-lg border p-4"
+                className="space-y-3 rounded-lg border p-3.5"
                 style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}
               >
-                <p className="text-[13.5px] font-semibold text-[var(--text-primary)]">
-                  Background Sound
-                </p>
-                <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
-                  Plays gently during active Focus sessions.
-                </p>
-                <div className="mt-2.5 grid grid-cols-3 gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12.5px] font-semibold text-[var(--text-secondary)]">
+                    Focus Sound
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={soundEnabled}
+                    onClick={() => {
+                      onToggleSound();
+                      flashSaved();
+                    }}
+                    className="ui-press flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-semibold transition-colors"
+                    style={{
+                      borderColor: soundEnabled ? "var(--accent)" : "var(--border-subtle)",
+                      backgroundColor: soundEnabled ? "var(--surface-selected)" : "var(--bg-elevated)",
+                      color: soundEnabled ? "var(--accent)" : "var(--text-secondary)",
+                    }}
+                  >
+                    <BellGlyph size={13} />
+                    <span>End Chime: {soundEnabled ? "On" : "Off"}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
                   {(
                     [
-                      { id: "off", label: "Off" },
-                      { id: "rain", label: "Rain" },
-                      { id: "hum", label: "Warm" },
-                    ] as Array<{ id: AmbientSoundId; label: string }>
+                      { id: "off", label: "Off", icon: <VolumeOffGlyph size={14} /> },
+                      { id: "rain", label: "Rain", icon: <RainDropGlyph size={14} /> },
+                      { id: "hum", label: "Warm", icon: <SunGlyph size={14} /> },
+                    ] as Array<{ id: AmbientSoundId; label: string; icon: React.ReactNode }>
                   ).map((opt) => {
                     const active = ambientSound === opt.id;
                     return (
@@ -1626,14 +1728,15 @@ export function SettingsView({
                           color: active ? "var(--accent)" : "var(--text-primary)",
                         }}
                       >
-                        {opt.id === "hum" && <SunGlyph size={14} />}
+                        <span aria-hidden="true">{opt.icon}</span>
                         <span>{opt.label}</span>
                       </button>
                     );
                   })}
                 </div>
+
                 {ambientSound !== "off" && (
-                  <label className="mt-3 flex items-center gap-3 text-[12.5px] font-medium text-[var(--text-secondary)]">
+                  <label className="flex items-center gap-3 text-[12px] font-medium text-[var(--text-secondary)]">
                     <span>Volume</span>
                     <input
                       type="range"
@@ -1655,55 +1758,284 @@ export function SettingsView({
               </div>
             </div>
 
-            <div
-              className="space-y-3 border-t pt-5"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              <h3 className="text-[16px] font-bold text-[var(--text-primary)]">
-                Files & Backup
-              </h3>
-              <ToggleRow
-                label="Auto-Sync Notes to exports/"
-                description="Keeps plain Markdown copies updated in your exports folder whenever you edit or move a note."
-                checked={autoSyncExports}
-                onToggle={() => {
-                  if (syncBusy) return;
-                  setSyncBusy(true);
-                  void onToggleAutoSync(!autoSyncExports)
-                    .then(() => flashSaved())
-                    .catch(() => {
-                      // Error handled by workspace banner
-                    })
-                    .finally(() => setSyncBusy(false));
-                }}
-              />
+            {/* Data & App Card */}
+            <div className="space-y-3 border-t pt-5" style={{ borderColor: "var(--border-subtle)" }}>
+              <SectionHeading icon={<BackupGlyph size={15} />} title="Data & App" />
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="grid gap-2.5 sm:grid-cols-2">
                 <button
                   type="button"
                   onClick={(e) => {
                     spawnClickRipple(e);
                     onOpenBackup();
                   }}
-                  className="ui-press ui-ripple-host flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border px-4 text-[13.5px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                  className="ui-press ui-ripple-host flex min-h-[50px] cursor-pointer items-center gap-3 rounded-lg border px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
                   style={{
-                    borderColor: "var(--border-control)",
+                    borderColor: "var(--border-subtle)",
                     backgroundColor: "var(--bg-canvas)",
                   }}
                 >
-                  <BackupGlyph size={15} />
-                  <span>Open Backup &amp; Restore</span>
+                  <span
+                    aria-hidden="true"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md"
+                    style={{ backgroundColor: "var(--surface-selected)", color: "var(--accent)" }}
+                  >
+                    <BackupGlyph size={15} />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-[13.5px] font-semibold text-[var(--text-primary)]">
+                      Backup &amp; Restore
+                    </span>
+                    <span className="block text-[11.5px] text-[var(--text-secondary)]">
+                      Save or restore
+                    </span>
+                  </span>
                 </button>
+
+                <SwitchRow
+                  icon={<SyncGlyph size={15} />}
+                  label="Auto-Export"
+                  hint="Markdown copies"
+                  checked={autoSyncExports}
+                  onToggle={() => {
+                    if (syncBusy) return;
+                    setSyncBusy(true);
+                    void onToggleAutoSync(!autoSyncExports)
+                      .then(() => flashSaved())
+                      .catch(() => {
+                        // Error handled by workspace banner
+                      })
+                      .finally(() => setSyncBusy(false));
+                  }}
+                />
+              </div>
+
+              <div
+                className="space-y-3 rounded-lg border p-3.5"
+                style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <DownloadGlyph size={15} className="text-[var(--text-secondary)]" />
+                    <span className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                      Updates
+                    </span>
+                    <span
+                      className="rounded border px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--text-secondary)]"
+                      style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-elevated)" }}
+                    >
+                      v{updaterStatus?.currentVersion ?? "2.1.6"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {updaterStatus?.supported !== false && onCheckForUpdates && (
+                      <button
+                        type="button"
+                        disabled={
+                          updaterStatus?.state === "checking" ||
+                          updaterStatus?.state === "downloading" ||
+                          updaterStatus?.state === "installing"
+                        }
+                        onClick={(e) => {
+                          spawnClickRipple(e);
+                          void onCheckForUpdates();
+                        }}
+                        className="ui-press ui-ripple-host flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md border px-3 text-[12px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-60"
+                        style={{
+                          borderColor: "var(--border-control)",
+                          backgroundColor: "var(--bg-elevated)",
+                        }}
+                      >
+                        <DownloadGlyph size={13} />
+                        <span>
+                          {updaterStatus?.state === "checking" ? "Checking..." : "Check"}
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        spawnClickRipple(e);
+                        void openExternalUrl(APP_RELEASES_URL);
+                      }}
+                      className="ui-press ui-ripple-host flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md border px-3 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        backgroundColor: "var(--bg-elevated)",
+                      }}
+                    >
+                      <ExternalLinkGlyph size={13} />
+                      <span>Releases</span>
+                    </button>
+                  </div>
+                </div>
+
+                <SwitchRow
+                  label="Auto-check"
+                  hint="Check for updates automatically"
+                  checked={prefs.autoCheckUpdates !== false}
+                  onToggle={() => {
+                    updatePrefs({
+                      autoCheckUpdates: prefs.autoCheckUpdates === false,
+                    });
+                  }}
+                />
+
+                {updaterStatus?.supported && updaterStatus.state === "up-to-date" && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="flex items-center gap-2 rounded-md border px-3 py-2 text-[12.5px] font-medium text-[var(--text-primary)]"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      backgroundColor: "var(--bg-elevated)",
+                    }}
+                  >
+                    <CheckGlyph size={14} className="shrink-0 text-[var(--accent)]" />
+                    <span>Up to date (v{updaterStatus.currentVersion}).</span>
+                  </div>
+                )}
+
+                {updaterStatus?.supported && updaterStatus.state === "available" && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="space-y-2 rounded-md border p-3"
+                    style={{
+                      borderColor: "var(--accent)",
+                      backgroundColor: "var(--surface-selected)",
+                    }}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[13px] font-bold text-[var(--text-primary)]">
+                        v{updaterStatus.availableVersion} ready
+                      </p>
+                      {onInstallUpdate && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            spawnClickRipple(e);
+                            void onInstallUpdate();
+                          }}
+                          className="ui-press ui-ripple-host flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-md px-3 text-[12.5px] font-semibold"
+                          style={{
+                            backgroundColor: "var(--accent)",
+                            color: "var(--accent-fg)",
+                          }}
+                        >
+                          <DownloadGlyph size={13} />
+                          <span>Update &amp; Restart</span>
+                        </button>
+                      )}
+                    </div>
+                    {parseReleaseNotesLines(updaterStatus.notes).length > 0 && (
+                      <ul className="list-disc space-y-0.5 pl-5 text-[12px] text-[var(--text-secondary)]">
+                        {parseReleaseNotesLines(updaterStatus.notes).map((line, i) => (
+                          <li key={i}>{line}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+
+                {updaterStatus?.supported &&
+                  (updaterStatus.state === "downloading" ||
+                    updaterStatus.state === "installing") && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="space-y-2 rounded-md border p-3"
+                      style={{
+                        borderColor: "var(--accent)",
+                        backgroundColor: "var(--bg-elevated)",
+                      }}
+                    >
+                      <div className="flex items-center justify-between text-[12.5px] font-semibold text-[var(--text-primary)]">
+                        <span>
+                          {updaterStatus.state === "installing"
+                            ? "Installing..."
+                            : `Downloading v${updaterStatus.availableVersion}...`}
+                        </span>
+                        <span className="tabular-nums text-[var(--text-secondary)]">
+                          {updaterStatus.progressPercent ?? 0}%
+                        </span>
+                      </div>
+                      <div
+                        role="progressbar"
+                        aria-label="Update download progress"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={updaterStatus.progressPercent ?? 0}
+                        className="h-2 w-full overflow-hidden rounded-full"
+                        style={{ backgroundColor: "var(--bg-chrome)" }}
+                      >
+                        <div
+                          className="h-full w-full rounded-full transition-transform duration-150 ease-out"
+                          style={{
+                            transform: `scaleX(${(updaterStatus.progressPercent ?? 0) / 100})`,
+                            transformOrigin: "left center",
+                            backgroundColor: "var(--accent)",
+                          }}
+                        />
+                      </div>
+                      <p className="text-[11.5px] tabular-nums text-[var(--text-secondary)]">
+                        {updaterStatus.totalBytes
+                          ? `${formatBytes(updaterStatus.downloadedBytes)} / ${formatBytes(updaterStatus.totalBytes)}`
+                          : `${formatBytes(updaterStatus.downloadedBytes)} downloaded`}
+                      </p>
+                    </div>
+                  )}
+
+                {updaterStatus?.supported && updaterStatus.state === "error" && (
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-[12px]"
+                    style={{
+                      borderColor: "var(--danger)",
+                      backgroundColor: "var(--danger-hover-bg)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <span>{updaterStatus.error || "Update check failed."}</span>
+                    <div className="flex items-center gap-2">
+                      {onCheckForUpdates && (
+                        <button
+                          type="button"
+                          onClick={() => void onCheckForUpdates()}
+                          className="ui-press min-h-[32px] cursor-pointer rounded-md border px-2.5 text-[12px] font-semibold text-[var(--text-primary)]"
+                          style={{ borderColor: "var(--border-control)", backgroundColor: "var(--bg-elevated)" }}
+                        >
+                          Retry
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void openExternalUrl(APP_RELEASES_URL)}
+                        className="ui-press min-h-[32px] cursor-pointer rounded-md border px-2.5 text-[12px] font-medium text-[var(--text-primary)]"
+                        style={{ borderColor: "var(--border-control)", backgroundColor: "var(--bg-elevated)" }}
+                      >
+                        Download
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <span className="flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
+                  <LockGlyph size={12} />
+                  <span>Notes stay stored on this PC.</span>
+                </span>
 
                 {confirmResetOpen ? (
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[12px] font-medium text-[var(--text-secondary)]">
-                      Reset Quick Access, Writing &amp; AI provider defaults? (Gemini key stays saved.)
+                    <span className="text-[12px] text-[var(--text-secondary)]">
+                      Reset preferences? Notes &amp; API key stay saved.
                     </span>
                     <button
                       type="button"
                       onClick={() => setConfirmResetOpen(false)}
-                      className="ui-press min-h-[38px] cursor-pointer rounded-lg border px-3 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                      className="ui-press min-h-[36px] cursor-pointer rounded-md border px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                       style={{ borderColor: "var(--border-control)" }}
                     >
                       Cancel
@@ -1714,7 +2046,7 @@ export function SettingsView({
                         setConfirmResetOpen(false);
                         handleResetAll();
                       }}
-                      className="ui-press min-h-[38px] cursor-pointer rounded-lg px-3 text-[12.5px] font-semibold text-white"
+                      className="ui-press min-h-[36px] cursor-pointer rounded-md px-3 text-[12px] font-semibold text-white"
                       style={{ backgroundColor: "var(--danger)" }}
                     >
                       Confirm Reset
@@ -1727,256 +2059,17 @@ export function SettingsView({
                       spawnClickRipple(e);
                       setConfirmResetOpen(true);
                     }}
-                    className="ui-press ui-ripple-host flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border px-4 text-[13.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    className="ui-press ui-ripple-host flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-md border px-3 text-[12px] font-semibold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--danger)]"
                     style={{
                       borderColor: "var(--border-subtle)",
                       backgroundColor: "var(--bg-canvas)",
                     }}
                   >
-                    <ResetGlyph size={14} />
-                    <span>Reset Preferences</span>
+                    <ResetGlyph size={13} />
+                    <span>Reset Defaults</span>
                   </button>
                 )}
               </div>
-
-              <div className="flex items-center gap-2 pt-1 text-[12px] text-[var(--text-secondary)]">
-                <SyncGlyph size={13} />
-                <span>All notes stay stored locally on your computer.</span>
-              </div>
-            </div>
-
-            <div
-              className="space-y-3 border-t pt-5"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-[16px] font-bold text-[var(--text-primary)]">
-                  App Updates
-                </h3>
-                <span
-                  className="rounded-md border px-2.5 py-1 text-[12px] font-semibold tabular-nums text-[var(--text-secondary)]"
-                  style={{
-                    borderColor: "var(--border-subtle)",
-                    backgroundColor: "var(--bg-canvas)",
-                  }}
-                >
-                  Installed: v{updaterStatus?.currentVersion ?? "2.1.2"}
-                </span>
-              </div>
-
-              <ToggleRow
-                label="Check for updates automatically"
-                description="Checks GitHub Releases once a day when puggyNote opens. Fails silently when offline."
-                checked={prefs.autoCheckUpdates !== false}
-                onToggle={() => {
-                  updatePrefs({
-                    autoCheckUpdates: prefs.autoCheckUpdates === false,
-                  });
-                }}
-              />
-
-              <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                {updaterStatus?.supported !== false && onCheckForUpdates && (
-                  <button
-                    type="button"
-                    disabled={
-                      updaterStatus?.state === "checking" ||
-                      updaterStatus?.state === "downloading" ||
-                      updaterStatus?.state === "installing"
-                    }
-                    onClick={(e) => {
-                      spawnClickRipple(e);
-                      void onCheckForUpdates();
-                    }}
-                    className="ui-press ui-ripple-host flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border px-4 text-[13.5px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-60"
-                    style={{
-                      borderColor: "var(--border-control)",
-                      backgroundColor: "var(--bg-canvas)",
-                    }}
-                  >
-                    <DownloadGlyph size={15} />
-                    <span>
-                      {updaterStatus?.state === "checking"
-                        ? "Checking..."
-                        : "Check for Updates"}
-                    </span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    spawnClickRipple(e);
-                    void openExternalUrl(APP_RELEASES_URL);
-                  }}
-                  className="ui-press ui-ripple-host flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border px-4 text-[13.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                  style={{
-                    borderColor: "var(--border-subtle)",
-                    backgroundColor: "var(--bg-canvas)",
-                  }}
-                >
-                  <ExternalLinkGlyph size={14} />
-                  <span>Releases Page</span>
-                </button>
-              </div>
-
-              {updaterStatus && !updaterStatus.supported && (
-                <p
-                  className="rounded-lg border px-3.5 py-2.5 text-[12.5px] text-[var(--text-secondary)]"
-                  style={{
-                    borderColor: "var(--border-subtle)",
-                    backgroundColor: "var(--bg-canvas)",
-                  }}
-                >
-                  One-click updates run inside the Windows desktop app. You can download new versions from the Releases Page.
-                </p>
-              )}
-
-              {updaterStatus?.supported && updaterStatus.state === "up-to-date" && (
-                <div
-                  role="status"
-                  aria-live="polite"
-                  className="flex items-center gap-2 rounded-lg border px-3.5 py-2.5 text-[13px] font-medium text-[var(--text-primary)]"
-                  style={{
-                    borderColor: "var(--border-subtle)",
-                    backgroundColor: "var(--bg-canvas)",
-                  }}
-                >
-                  <CheckGlyph size={15} className="shrink-0 text-[var(--accent)]" />
-                  <span>
-                    puggyNote is up to date (v{updaterStatus.currentVersion}).
-                  </span>
-                </div>
-              )}
-
-              {updaterStatus?.supported && updaterStatus.state === "available" && (
-                <div
-                  role="status"
-                  aria-live="polite"
-                  className="space-y-2.5 rounded-lg border p-4"
-                  style={{
-                    borderColor: "var(--accent)",
-                    backgroundColor: "var(--surface-selected)",
-                  }}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-[14px] font-bold text-[var(--text-primary)]">
-                      Version v{updaterStatus.availableVersion} is ready
-                    </p>
-                    {onInstallUpdate && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          spawnClickRipple(e);
-                          void onInstallUpdate();
-                        }}
-                        className="ui-press ui-ripple-host flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg px-4 text-[13.5px] font-semibold"
-                        style={{
-                          backgroundColor: "var(--accent)",
-                          color: "var(--accent-fg)",
-                        }}
-                      >
-                        <DownloadGlyph size={15} />
-                        <span>Update &amp; Restart</span>
-                      </button>
-                    )}
-                  </div>
-                  {parseReleaseNotesLines(updaterStatus.notes).length > 0 && (
-                    <ul className="list-disc space-y-1 pl-5 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-                      {parseReleaseNotesLines(updaterStatus.notes).map((line, i) => (
-                        <li key={i}>{line}</li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-
-              {updaterStatus?.supported &&
-                (updaterStatus.state === "downloading" ||
-                  updaterStatus.state === "installing") && (
-                  <div
-                    role="status"
-                    aria-live="polite"
-                    className="space-y-2 rounded-lg border p-4"
-                    style={{
-                      borderColor: "var(--accent)",
-                      backgroundColor: "var(--bg-canvas)",
-                    }}
-                  >
-                    <div className="flex items-center justify-between gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
-                      <span>
-                        {updaterStatus.state === "installing"
-                          ? "Installing update and restarting..."
-                          : `Downloading v${updaterStatus.availableVersion}...`}
-                      </span>
-                      <span className="tabular-nums text-[var(--text-secondary)]">
-                        {updaterStatus.progressPercent ?? 0}%
-                      </span>
-                    </div>
-                    <div
-                      role="progressbar"
-                      aria-label="Update download progress"
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={updaterStatus.progressPercent ?? 0}
-                      className="h-2 w-full overflow-hidden rounded-full"
-                      style={{ backgroundColor: "var(--bg-chrome)" }}
-                    >
-                      <div
-                        className="h-full rounded-full transition-[width] duration-200"
-                        style={{
-                          width: `${updaterStatus.progressPercent ?? 0}%`,
-                          backgroundColor: "var(--accent)",
-                        }}
-                      />
-                    </div>
-                    <p className="text-[12px] tabular-nums text-[var(--text-secondary)]">
-                      {updaterStatus.totalBytes
-                        ? `${formatBytes(updaterStatus.downloadedBytes)} / ${formatBytes(updaterStatus.totalBytes)}`
-                        : `${formatBytes(updaterStatus.downloadedBytes)} downloaded`}
-                    </p>
-                  </div>
-                )}
-
-              {updaterStatus?.supported && updaterStatus.state === "error" && (
-                <div
-                  role="alert"
-                  className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border px-3.5 py-3 text-[12.5px]"
-                  style={{
-                    borderColor: "var(--danger)",
-                    backgroundColor: "var(--danger-hover-bg)",
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  <span>{updaterStatus.error || "Could not check for updates."}</span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {onCheckForUpdates && (
-                      <button
-                        type="button"
-                        onClick={() => void onCheckForUpdates()}
-                        className="ui-press min-h-[36px] cursor-pointer rounded-md border px-3 text-[12px] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                        style={{
-                          borderColor: "var(--border-control)",
-                          backgroundColor: "var(--bg-canvas)",
-                        }}
-                      >
-                        Retry
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void openExternalUrl(APP_RELEASES_URL)}
-                      className="ui-press min-h-[36px] cursor-pointer rounded-md border px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                      style={{
-                        borderColor: "var(--border-control)",
-                        backgroundColor: "var(--bg-canvas)",
-                      }}
-                    >
-                      Download Manually
-                    </button>
-                  </div>
-                </div>
-              )}
             </div>
           </div>
         )}

@@ -685,7 +685,7 @@ export const RichDocumentEditor = forwardRef<
                 error:
                   err instanceof Error
                     ? err.message
-                    : "Could not run AI assistant. Check Settings > AI Study.",
+                    : "Could not run AI assistant. Check Settings > AI.",
                 result: "",
               }
             : null
@@ -755,7 +755,7 @@ export const RichDocumentEditor = forwardRef<
                 error:
                   err instanceof Error
                     ? err.message
-                    : "Could not refine the draft. Check Settings > AI Study.",
+                    : "Could not refine the draft. Check Settings > AI.",
               }
             : null
         );
@@ -2274,7 +2274,7 @@ export const RichDocumentEditor = forwardRef<
               <div>
                 {editorPrefs.aiModel
                   ? `Model: ${editorPrefs.aiModel}`
-                  : "Select model in Settings > AI Study"}
+                  : "Select model in Settings > AI"}
               </div>
               {styleProfile.analyzedCount > 0 && (
                 <div>
