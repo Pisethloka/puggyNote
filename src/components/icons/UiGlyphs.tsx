@@ -869,3 +869,14 @@ export function ChipGlyph({ size = 15, className = "" }: GlyphProps) {
     </svg>
   );
 }
+
+export function WifiSyncGlyph({ size = 15, className = "" }: GlyphProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true" className={className}>
+      <path d="M2.6 7.1C6.2 3.8 11.8 3.8 15.4 7.1" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <path d="M5.1 9.8C7.3 7.8 10.7 7.8 12.9 9.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <path d="M7.6 12.5C8.4 11.8 9.6 11.8 10.4 12.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <path d="M9 14.6L9.1 14.7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  );
+}

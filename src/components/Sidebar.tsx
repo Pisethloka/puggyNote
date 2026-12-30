@@ -31,6 +31,7 @@ import {
   StarGlyph,
   TrashGlyph,
   UnlockGlyph,
+  WifiSyncGlyph,
 } from "@/components/icons/UiGlyphs";
 import { spawnClickRipple } from "@/lib/motion";
 import {
@@ -89,6 +90,7 @@ interface SidebarProps {
   onSelectFolder: (folderId: string) => void;
   onSelectTag: (tag: string) => void;
   onCreateFolder: (parentId: string | null) => void;
+  onOpenSync: () => void;
   onOpenBackup: () => void;
   onStartPointerDrag: (payload: DragPayload, startX: number, startY: number) => void;
   onFolderContextMenu: (folder: FolderItem, x: number, y: number) => void;
@@ -131,6 +133,7 @@ function SidebarInner({
   onSelectFolder,
   onSelectTag,
   onCreateFolder,
+  onOpenSync,
   onOpenBackup,
   onStartPointerDrag,
   onFolderContextMenu,
@@ -847,6 +850,21 @@ function SidebarInner({
           >
             <PlusGlyph size={15} />
             <span>New Folder</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              spawnClickRipple(e);
+              onOpenSync();
+              onCloseMobile();
+            }}
+            aria-label="Sync devices"
+            title="Sync devices"
+            className="ui-press ui-ripple-host flex h-11 w-11 shrink-0 items-center justify-center rounded-md border text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <WifiSyncGlyph size={16} />
           </button>
 
           <button

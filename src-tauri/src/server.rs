@@ -32,6 +32,23 @@ pub struct AppState {
     pub on_window_action:
         Option<Arc<dyn Fn(&str) -> Result<WindowControlState, String> + Send + Sync>>,
     pub updater: Option<Arc<crate::updater::DesktopUpdaterController>>,
+    pub sync: crate::sync::SyncSessionController,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncPeerBody {
+    peer_url: Option<String>,
+    pin: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CloudSyncProxyBody {
+    action: Option<String>,
+    url: Option<String>,
+    auth_header: Option<String>,
+    base64_body: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -245,6 +262,7 @@ pub fn build_router_with_callbacks(
         on_open_url,
         on_window_action,
         updater,
+        sync: crate::sync::SyncSessionController::default(),
     };
     Router::new()
         .route("/api/workspace", get(get_workspace))
@@ -302,6 +320,22 @@ pub fn build_router_with_callbacks(
             get(get_auto_backups).post(create_auto_backup),
         )
         .route("/api/backup/auto/restore", post(restore_auto_backup))
+        .route(
+            "/api/sync/session",
+            get(get_sync_session)
+                .post(start_sync_session)
+                .delete(stop_sync_session),
+        )
+        .route("/api/sync/peer", post(sync_with_peer_route))
+        .route("/api/sync/export", get(download_backup))
+        .route(
+            "/api/sync/merge",
+            post(merge_sync_zip_route).layer(DefaultBodyLimit::max(55 * 1024 * 1024)),
+        )
+        .route(
+            "/api/sync/cloud",
+            post(cloud_sync_proxy_route).layer(DefaultBodyLimit::max(75 * 1024 * 1024)),
+        )
         .route(
             "/api/notes/{id}/attachments",
             post(upload_attachment).layer(DefaultBodyLimit::max(28 * 1024 * 1024)),
@@ -1204,6 +1238,133 @@ async fn restore_backup(State(state): State<AppState>, mut multipart: Multipart)
 
     match state.db.restore_backup_zip(&bytes) {
         Ok(ws) => (StatusCode::OK, Json(ws)).into_response(),
+        Err(err) => error_response(err),
+    }
+}
+
+async fn get_sync_session(State(state): State<AppState>) -> Response {
+    (StatusCode::OK, Json(state.sync.status())).into_response()
+}
+
+async fn start_sync_session(State(state): State<AppState>) -> Response {
+    match state.sync.start(state.db.clone()).await {
+        Ok(info) => (StatusCode::OK, Json(info)).into_response(),
+        Err(err) => error_response(err),
+    }
+}
+
+async fn stop_sync_session(State(state): State<AppState>) -> Response {
+    (StatusCode::OK, Json(state.sync.stop())).into_response()
+}
+
+async fn sync_with_peer_route(
+    State(state): State<AppState>,
+    body: Result<Json<SyncPeerBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Json(payload) = match body {
+        Ok(val) => val,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "Invalid JSON body for peer sync." })),
+            )
+                .into_response();
+        }
+    };
+    let peer_url = payload.peer_url.unwrap_or_default();
+    let pin = payload.pin.unwrap_or_default();
+    let db = state.db.clone();
+    match tokio::task::spawn_blocking(move || crate::sync::sync_with_peer(&db, &peer_url, &pin))
+        .await
+    {
+        Ok(Ok(stats)) => (StatusCode::OK, Json(stats)).into_response(),
+        Ok(Err(err)) => error_response(err),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Peer sync worker failed: {err}") })),
+        )
+            .into_response(),
+    }
+}
+
+async fn merge_sync_zip_route(
+    State(state): State<AppState>,
+    mut multipart: Multipart,
+) -> Response {
+    let mut zip_bytes: Option<Vec<u8>> = None;
+
+    loop {
+        match multipart.next_field().await {
+            Ok(Some(field)) => {
+                if field.name().unwrap_or("") == "file" {
+                    match field.bytes().await {
+                        Ok(bytes) => zip_bytes = Some(bytes.to_vec()),
+                        Err(err) => {
+                            return (
+                                StatusCode::BAD_REQUEST,
+                                Json(json!({ "error": format!("Invalid upload stream: {err}") })),
+                            )
+                                .into_response();
+                        }
+                    }
+                }
+            }
+            Ok(None) => break,
+            Err(err) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": format!("Invalid multipart form data: {err}") })),
+                )
+                    .into_response();
+            }
+        }
+    }
+
+    let Some(bytes) = zip_bytes else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Sync ZIP file is required." })),
+        )
+            .into_response();
+    };
+
+    let db = state.db.clone();
+    match tokio::task::spawn_blocking(move || db.merge_sync_zip(&bytes)).await {
+        Ok(Ok(stats)) => (StatusCode::OK, Json(stats)).into_response(),
+        Ok(Err(err)) => error_response(err),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Sync merge worker failed: {err}") })),
+        )
+            .into_response(),
+    }
+}
+
+async fn cloud_sync_proxy_route(
+    body: Result<Json<CloudSyncProxyBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Json(payload) = match body {
+        Ok(val) => val,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "Invalid JSON body for cloud sync." })),
+            )
+                .into_response();
+        }
+    };
+    let action = payload.action.unwrap_or_default();
+    let url = payload.url.unwrap_or_default();
+    let auth_header = payload.auth_header.unwrap_or_default();
+    match crate::sync::cloud_webdav_proxy(
+        action.trim(),
+        url.trim(),
+        auth_header.trim(),
+        payload.base64_body.as_deref(),
+    )
+    .await
+    {
+        Ok(val) => (StatusCode::OK, Json(val)).into_response(),
         Err(err) => error_response(err),
     }
 }
@@ -3416,6 +3577,75 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(install_res.status(), StatusCode::BAD_REQUEST);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn sync_session_starts_and_stops_and_cloud_blocks_ssrf() {
+        let dir = std::env::temp_dir().join(format!("notes_sync_srv_{}", Uuid::new_v4()));
+        let db = DbState::open(&dir).expect("open db");
+        let app = build_router(db);
+
+        let start_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/sync/session")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(start_res.status(), StatusCode::OK);
+        let started: serde_json::Value = serde_json::from_slice(
+            &to_bytes(start_res.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(started["active"], json!(true));
+        assert_eq!(started["pin"].as_str().unwrap_or("").len(), 6);
+
+        let stop_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/api/sync/session")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stop_res.status(), StatusCode::OK);
+        let stopped: serde_json::Value = serde_json::from_slice(
+            &to_bytes(stop_res.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(stopped["active"], json!(false));
+
+        for bad_url in ["http://169.254.169.254/latest/meta-data", "file:///etc/passwd"] {
+            let cloud_res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/sync/cloud")
+                        .header("content-type", "application/json")
+                        .body(Body::from(
+                            json!({ "action": "download", "url": bad_url }).to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert!(
+                cloud_res.status() == StatusCode::FORBIDDEN
+                    || cloud_res.status() == StatusCode::BAD_REQUEST,
+                "expected rejection for {bad_url}, got {}",
+                cloud_res.status()
+            );
+        }
 
         let _ = std::fs::remove_dir_all(dir);
     }

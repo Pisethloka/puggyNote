@@ -66,6 +66,7 @@ import {
   TimerGlyph,
   TypeGlyph,
   VolumeOffGlyph,
+  WifiSyncGlyph,
 } from "@/components/icons/UiGlyphs";
 
 type SettingsTabId = "appearance" | "editor" | "ai" | "focus";
@@ -89,6 +90,7 @@ interface SettingsViewProps {
   onChangeLayoutMode: (mode: LayoutMode) => void;
   onChangeSortMode: (mode: SortMode) => void;
   onToggleAutoSync: (next: boolean) => Promise<void>;
+  onOpenSync: () => void;
   onOpenBackup: () => void;
   onUpdateDurations: (focusMins: number, breakMins: number) => void;
   onToggleSound: () => void;
@@ -351,6 +353,7 @@ export function SettingsView({
   onChangeLayoutMode,
   onChangeSortMode,
   onToggleAutoSync,
+  onOpenSync,
   onOpenBackup,
   onUpdateDurations,
   onToggleSound,
@@ -1763,6 +1766,35 @@ export function SettingsView({
               <SectionHeading icon={<BackupGlyph size={15} />} title="Data & App" />
 
               <div className="grid gap-2.5 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    spawnClickRipple(e);
+                    onOpenSync();
+                  }}
+                  className="ui-press ui-ripple-host flex min-h-[50px] cursor-pointer items-center gap-3 rounded-lg border px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-canvas)",
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md"
+                    style={{ backgroundColor: "var(--surface-selected)", color: "var(--accent)" }}
+                  >
+                    <WifiSyncGlyph size={15} />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-[13.5px] font-semibold text-[var(--text-primary)]">
+                      Sync Devices
+                    </span>
+                    <span className="block text-[11.5px] text-[var(--text-secondary)]">
+                      Wi-Fi &amp; cloud sync
+                    </span>
+                  </span>
+                </button>
+
                 <button
                   type="button"
                   onClick={(e) => {

@@ -189,6 +189,17 @@ pub struct AutoSyncSettingsResult {
     pub export_dir: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncMergeStats {
+    pub imported_folders: usize,
+    pub imported_notes: usize,
+    pub updated_notes: usize,
+    pub imported_tasks: usize,
+    pub imported_attachments: usize,
+    pub workspace: WorkspaceData,
+}
+
 #[derive(Debug)]
 pub enum DbError {
     BadRequest(String),
@@ -2126,6 +2137,483 @@ impl DbState {
         }
 
         self.list_auto_backups()
+    }
+
+    pub fn merge_sync_zip(&self, bytes: &[u8]) -> Result<SyncMergeStats, DbError> {
+        const MAX_SYNC_ZIP_BYTES: usize = 55 * 1024 * 1024;
+        const MAX_SYNC_ENTRIES: usize = 4096;
+        const MAX_SYNC_ENTRY_BYTES: u64 = 55 * 1024 * 1024;
+        const MAX_SYNC_TOTAL_BYTES: u64 = 120 * 1024 * 1024;
+
+        fn is_safe_upload_filename(rel: &str) -> bool {
+            if rel.is_empty()
+                || rel.contains('/')
+                || rel.contains('\\')
+                || rel.contains(':')
+                || rel.contains('\0')
+                || rel == "."
+                || rel == ".."
+            {
+                return false;
+            }
+            let mut comps = Path::new(rel).components();
+            matches!(comps.next(), Some(std::path::Component::Normal(_))) && comps.next().is_none()
+        }
+
+        fn is_newer_rfc3339(remote: &str, local: &str) -> bool {
+            match (
+                chrono::DateTime::parse_from_rfc3339(remote),
+                chrono::DateTime::parse_from_rfc3339(local),
+            ) {
+                (Ok(r), Ok(l)) => r > l,
+                _ => false,
+            }
+        }
+
+        if bytes.is_empty() || bytes.len() > MAX_SYNC_ZIP_BYTES {
+            return Err(DbError::BadRequest(
+                "Sync archive must be between 1 byte and 55 MB.".to_string(),
+            ));
+        }
+
+        let temp_dir = std::env::temp_dir().join(format!("notes-sync-{}", Uuid::new_v4()));
+        let temp_db_path = temp_dir.join("notes.db");
+        let temp_uploads_dir = temp_dir.join("uploads");
+
+        let res = (|| {
+            fs::create_dir_all(&temp_uploads_dir).map_err(|e| {
+                DbError::Internal(format!("Failed to prepare temp sync dir: {e}"))
+            })?;
+
+            let mut archive = ZipArchive::new(Cursor::new(bytes))
+                .map_err(|e| DbError::BadRequest(format!("Invalid sync ZIP archive: {e}")))?;
+
+            if archive.len() > MAX_SYNC_ENTRIES {
+                return Err(DbError::BadRequest(
+                    "Sync archive contains too many entries.".to_string(),
+                ));
+            }
+
+            let mut found_db = false;
+            let mut total_extracted: u64 = 0;
+            for i in 0..archive.len() {
+                let file = archive
+                    .by_index(i)
+                    .map_err(|e| DbError::BadRequest(format!("Malformed ZIP entry: {e}")))?;
+                if file.is_dir() {
+                    continue;
+                }
+                let Some(enclosed) = file.enclosed_name().map(|p| p.to_path_buf()) else {
+                    return Err(DbError::BadRequest(
+                        "Sync archive contains an unsafe file path.".to_string(),
+                    ));
+                };
+                let name = enclosed.to_string_lossy().replace('\\', "/");
+                if name == "notes.db" {
+                    let mut buf = Vec::new();
+                    let remaining = MAX_SYNC_TOTAL_BYTES.saturating_sub(total_extracted);
+                    let cap = MAX_SYNC_ENTRY_BYTES.min(remaining);
+                    file.take(cap.saturating_add(1))
+                        .read_to_end(&mut buf)
+                        .map_err(|e| DbError::BadRequest(format!("Could not read notes.db: {e}")))?;
+                    if (buf.len() as u64) > cap {
+                        return Err(DbError::BadRequest(
+                            "Sync database exceeds maximum allowed uncompressed size.".to_string(),
+                        ));
+                    }
+                    total_extracted = total_extracted.saturating_add(buf.len() as u64);
+                    fs::write(&temp_db_path, &buf)
+                        .map_err(|e| DbError::Internal(e.to_string()))?;
+                    found_db = true;
+                } else if let Some(rel) = name.strip_prefix("uploads/") {
+                    if !is_safe_upload_filename(rel) {
+                        return Err(DbError::BadRequest(
+                            "Sync archive contains an invalid upload filename.".to_string(),
+                        ));
+                    }
+                    let mut buf = Vec::new();
+                    let remaining = MAX_SYNC_TOTAL_BYTES.saturating_sub(total_extracted);
+                    let cap = MAX_SYNC_ENTRY_BYTES.min(remaining);
+                    file.take(cap.saturating_add(1))
+                        .read_to_end(&mut buf)
+                        .map_err(|e| {
+                            DbError::BadRequest(format!("Could not read upload entry: {e}"))
+                        })?;
+                    if (buf.len() as u64) > cap {
+                        return Err(DbError::BadRequest(
+                            "Sync upload exceeds maximum allowed uncompressed size.".to_string(),
+                        ));
+                    }
+                    total_extracted = total_extracted.saturating_add(buf.len() as u64);
+                    fs::write(temp_uploads_dir.join(rel), &buf)
+                        .map_err(|e| DbError::Internal(e.to_string()))?;
+                }
+            }
+
+            if !found_db || !temp_db_path.exists() {
+                return Err(DbError::BadRequest(
+                    "Sync archive does not contain notes.db.".to_string(),
+                ));
+            }
+
+            let mut db_header = [0u8; 16];
+            {
+                let mut f = fs::File::open(&temp_db_path).map_err(|e| {
+                    DbError::BadRequest(format!("Failed to open extracted database: {e}"))
+                })?;
+                if f.read_exact(&mut db_header).is_err() || &db_header != b"SQLite format 3\0" {
+                    return Err(DbError::BadRequest(
+                        "Sync archive does not contain a valid SQLite database.".to_string(),
+                    ));
+                }
+            }
+
+            let src_conn = Connection::open(&temp_db_path)
+                .map_err(|e| DbError::BadRequest(format!("Invalid SQLite sync file: {e}")))?;
+            let table_count: i64 = src_conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('folders', 'notes')",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|e| DbError::BadRequest(format!("Unreadable sync schema: {e}")))?;
+            if table_count < 2 {
+                return Err(DbError::BadRequest(
+                    "Sync database is missing required notes tables.".to_string(),
+                ));
+            }
+
+            let stats = self.with_conn(|dst_conn| {
+                let mut imported_folders = 0usize;
+                let mut imported_notes = 0usize;
+                let mut updated_notes = 0usize;
+                let mut imported_tasks = 0usize;
+                let mut imported_attachments = 0usize;
+
+                dst_conn
+                    .execute_batch("PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE;")
+                    .map_err(|e| DbError::Internal(e.to_string()))?;
+
+                let merge_res: Result<(), DbError> = (|| {
+                    // 1. Folders
+                    {
+                        let mut stmt = src_conn
+                            .prepare(
+                                "SELECT id, name, parent_id, tab_color, cover_stamp, lock_hash, deleted_at, created_at, updated_at FROM folders",
+                            )
+                            .map_err(|e| DbError::Internal(e.to_string()))?;
+                        let rows = stmt
+                            .query_map([], |row| {
+                                Ok((
+                                    row.get::<_, String>(0)?,
+                                    row.get::<_, String>(1)?,
+                                    row.get::<_, Option<String>>(2)?,
+                                    row.get::<_, String>(3)?,
+                                    row.get::<_, Option<String>>(4)?,
+                                    row.get::<_, Option<String>>(5)?,
+                                    row.get::<_, Option<String>>(6)?,
+                                    row.get::<_, String>(7)?,
+                                    row.get::<_, String>(8)?,
+                                ))
+                            })
+                            .map_err(|e| DbError::Internal(e.to_string()))?;
+
+                        for row in rows.flatten() {
+                            let (id, name, parent_id, tab_color, cover_stamp, lock_hash, deleted_at, created_at, updated_at) = row;
+                            let existing_upd: Option<String> = dst_conn
+                                .query_row(
+                                    "SELECT updated_at FROM folders WHERE id = ?1",
+                                    params![id],
+                                    |r| r.get(0),
+                                )
+                                .optional()
+                                .map_err(|e| DbError::Internal(e.to_string()))?;
+
+                            match existing_upd {
+                                None => {
+                                    dst_conn
+                                        .execute(
+                                            "INSERT INTO folders (id, name, parent_id, tab_color, cover_stamp, lock_hash, deleted_at, created_at, updated_at)
+                                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                                            params![id, name, parent_id, tab_color, cover_stamp, lock_hash, deleted_at, created_at, updated_at],
+                                        )
+                                        .map_err(|e| DbError::Internal(e.to_string()))?;
+                                    imported_folders += 1;
+                                }
+                                Some(cur_upd) if is_newer_rfc3339(&updated_at, &cur_upd) => {
+                                    dst_conn
+                                        .execute(
+                                            "UPDATE folders SET name = ?2, parent_id = ?3, tab_color = ?4, cover_stamp = ?5, lock_hash = ?6, deleted_at = ?7, updated_at = ?8 WHERE id = ?1",
+                                            params![id, name, parent_id, tab_color, cover_stamp, lock_hash, deleted_at, updated_at],
+                                        )
+                                        .map_err(|e| DbError::Internal(e.to_string()))?;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+
+                    // 2. Notes
+                    {
+                        let mut stmt = src_conn
+                            .prepare(
+                                "SELECT id, title, content, folder_id, is_favorite, is_pinned, tags, scheduled_date, cover_stamp, lock_hash, deleted_at, created_at, updated_at FROM notes",
+                            )
+                            .map_err(|e| DbError::Internal(e.to_string()))?;
+                        let rows = stmt
+                            .query_map([], |row| {
+                                Ok((
+                                    row.get::<_, String>(0)?,
+                                    row.get::<_, String>(1)?,
+                                    row.get::<_, String>(2)?,
+                                    row.get::<_, Option<String>>(3)?,
+                                    row.get::<_, i64>(4)?,
+                                    row.get::<_, i64>(5)?,
+                                    row.get::<_, String>(6)?,
+                                    row.get::<_, Option<String>>(7)?,
+                                    row.get::<_, Option<String>>(8)?,
+                                    row.get::<_, Option<String>>(9)?,
+                                    row.get::<_, Option<String>>(10)?,
+                                    row.get::<_, String>(11)?,
+                                    row.get::<_, String>(12)?,
+                                ))
+                            })
+                            .map_err(|e| DbError::Internal(e.to_string()))?;
+
+                        for row in rows.flatten() {
+                            let (id, title, content, folder_id, is_fav, is_pin, tags, sched, cover, lock_h, del_at, created_at, updated_at) = row;
+                            let existing_upd: Option<String> = dst_conn
+                                .query_row(
+                                    "SELECT updated_at FROM notes WHERE id = ?1",
+                                    params![id],
+                                    |r| r.get(0),
+                                )
+                                .optional()
+                                .map_err(|e| DbError::Internal(e.to_string()))?;
+
+                            match existing_upd {
+                                None => {
+                                    dst_conn
+                                        .execute(
+                                            "INSERT INTO notes (id, title, content, folder_id, is_favorite, is_pinned, tags, scheduled_date, cover_stamp, lock_hash, deleted_at, created_at, updated_at)
+                                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                                            params![id, title, content, folder_id, is_fav, is_pin, tags, sched, cover, lock_h, del_at, created_at, updated_at],
+                                        )
+                                        .map_err(|e| DbError::Internal(e.to_string()))?;
+                                    imported_notes += 1;
+                                }
+                                Some(cur_upd) if is_newer_rfc3339(&updated_at, &cur_upd) => {
+                                    dst_conn
+                                        .execute(
+                                            "UPDATE notes SET title = ?2, content = ?3, folder_id = ?4, is_favorite = ?5, is_pinned = ?6, tags = ?7, scheduled_date = ?8, cover_stamp = ?9, lock_hash = ?10, deleted_at = ?11, updated_at = ?12 WHERE id = ?1",
+                                            params![id, title, content, folder_id, is_fav, is_pin, tags, sched, cover, lock_h, del_at, updated_at],
+                                        )
+                                        .map_err(|e| DbError::Internal(e.to_string()))?;
+                                    updated_notes += 1;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+
+                    // 3. Calendar Tasks
+                    if let Ok(mut stmt) = src_conn.prepare(
+                        "SELECT id, title, due_date, category, completed, note_id, recurrence, completed_dates, created_at, updated_at FROM calendar_tasks",
+                    ) {
+                        if let Ok(rows) = stmt.query_map([], |row| {
+                            Ok((
+                                row.get::<_, String>(0)?,
+                                row.get::<_, String>(1)?,
+                                row.get::<_, String>(2)?,
+                                row.get::<_, String>(3)?,
+                                row.get::<_, i64>(4)?,
+                                row.get::<_, Option<String>>(5)?,
+                                row.get::<_, String>(6)?,
+                                row.get::<_, String>(7)?,
+                                row.get::<_, String>(8)?,
+                                row.get::<_, String>(9)?,
+                            ))
+                        }) {
+                            for row in rows.flatten() {
+                                let (id, title, due_date, category, completed, note_id, recurrence, completed_dates, created_at, updated_at) = row;
+                                let existing_upd: Option<String> = dst_conn
+                                    .query_row(
+                                        "SELECT updated_at FROM calendar_tasks WHERE id = ?1",
+                                        params![id],
+                                        |r| r.get(0),
+                                    )
+                                    .optional()
+                                    .map_err(|e| DbError::Internal(e.to_string()))?;
+                                match existing_upd {
+                                    None => {
+                                        let changed = dst_conn
+                                            .execute(
+                                                "INSERT INTO calendar_tasks (id, title, due_date, category, completed, note_id, recurrence, completed_dates, created_at, updated_at)
+                                                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                                                params![id, title, due_date, category, completed, note_id, recurrence, completed_dates, created_at, updated_at],
+                                            )
+                                            .map_err(|e| DbError::Internal(e.to_string()))?;
+                                        imported_tasks += changed;
+                                    }
+                                    Some(cur_upd) if is_newer_rfc3339(&updated_at, &cur_upd) => {
+                                        dst_conn
+                                            .execute(
+                                                "UPDATE calendar_tasks SET title = ?2, due_date = ?3, category = ?4, completed = ?5, note_id = ?6, recurrence = ?7, completed_dates = ?8, updated_at = ?9 WHERE id = ?1",
+                                                params![id, title, due_date, category, completed, note_id, recurrence, completed_dates, updated_at],
+                                            )
+                                            .map_err(|e| DbError::Internal(e.to_string()))?;
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+
+                    // 4. Attachments & Focus Sessions
+                    if let Ok(mut stmt) = src_conn.prepare(
+                        "SELECT id, note_id, filename, stored_name, mime_type, size_bytes, width, height, created_at FROM attachments",
+                    ) {
+                        if let Ok(rows) = stmt.query_map([], |row| {
+                            Ok((
+                                row.get::<_, String>(0)?,
+                                row.get::<_, String>(1)?,
+                                row.get::<_, String>(2)?,
+                                row.get::<_, String>(3)?,
+                                row.get::<_, String>(4)?,
+                                row.get::<_, i64>(5)?,
+                                row.get::<_, Option<i64>>(6)?,
+                                row.get::<_, Option<i64>>(7)?,
+                                row.get::<_, String>(8)?,
+                            ))
+                        }) {
+                            for row in rows.flatten() {
+                                let (id, note_id, filename, stored_name, mime_type, size_bytes, width, height, created_at) = row;
+                                if !is_safe_upload_filename(&stored_name) {
+                                    continue;
+                                }
+                                let changed = dst_conn
+                                    .execute(
+                                        "INSERT OR IGNORE INTO attachments (id, note_id, filename, stored_name, mime_type, size_bytes, width, height, created_at)
+                                         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE EXISTS (SELECT 1 FROM notes WHERE id = ?2)",
+                                        params![id, note_id, filename, stored_name, mime_type, size_bytes, width, height, created_at],
+                                    )
+                                    .map_err(|e| DbError::Internal(e.to_string()))?;
+                                imported_attachments += changed;
+                            }
+                        }
+                    }
+
+                    if let Ok(mut stmt) = src_conn.prepare(
+                        "SELECT id, date_key, duration_minutes, completed_at FROM focus_sessions",
+                    ) {
+                        if let Ok(rows) = stmt.query_map([], |row| {
+                            Ok((
+                                row.get::<_, String>(0)?,
+                                row.get::<_, String>(1)?,
+                                row.get::<_, i64>(2)?,
+                                row.get::<_, String>(3)?,
+                            ))
+                        }) {
+                            for row in rows.flatten() {
+                                let (id, date_key, dur, completed_at) = row;
+                                dst_conn
+                                    .execute(
+                                        "INSERT OR IGNORE INTO focus_sessions (id, date_key, duration_minutes, completed_at) VALUES (?1, ?2, ?3, ?4)",
+                                        params![id, date_key, dur, completed_at],
+                                    )
+                                    .map_err(|e| DbError::Internal(e.to_string()))?;
+                            }
+                        }
+                    }
+
+                    // Clean orphaned foreign keys and break any folder parent_id cycles
+                    dst_conn
+                        .execute_batch(
+                            "UPDATE folders SET parent_id = NULL WHERE parent_id IS NOT NULL AND parent_id NOT IN (SELECT id FROM folders);
+                             UPDATE folders SET parent_id = NULL WHERE parent_id = id;
+                             UPDATE notes SET folder_id = NULL WHERE folder_id IS NOT NULL AND folder_id NOT IN (SELECT id FROM folders);",
+                        )
+                        .map_err(|e| DbError::Internal(e.to_string()))?;
+
+                    let mut parent_map: HashMap<String, Option<String>> = HashMap::new();
+                    {
+                        let mut stmt = dst_conn
+                            .prepare("SELECT id, parent_id FROM folders")
+                            .map_err(|e| DbError::Internal(e.to_string()))?;
+                        let rows = stmt
+                            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)))
+                            .map_err(|e| DbError::Internal(e.to_string()))?;
+                        for (fid, pid) in rows.flatten() {
+                            parent_map.insert(fid, pid);
+                        }
+                    }
+                    let mut cycle_breakers: Vec<String> = Vec::new();
+                    for fid in parent_map.keys() {
+                        let mut seen = HashSet::new();
+                        let mut cur = Some(fid.clone());
+                        while let Some(node) = cur {
+                            if !seen.insert(node.clone()) {
+                                cycle_breakers.push(fid.clone());
+                                break;
+                            }
+                            cur = parent_map.get(&node).and_then(|p| p.clone());
+                        }
+                    }
+                    for fid in cycle_breakers {
+                        let _ = dst_conn.execute(
+                            "UPDATE folders SET parent_id = NULL WHERE id = ?1",
+                            params![fid],
+                        );
+                    }
+
+                    Ok(())
+                })();
+
+                if let Err(err) = merge_res {
+                    let _ = dst_conn.execute_batch("ROLLBACK;");
+                    let _ = dst_conn.execute_batch("PRAGMA foreign_keys = ON;");
+                    return Err(err);
+                }
+
+                let commit_res = dst_conn.execute_batch("COMMIT;");
+                let _ = dst_conn.execute_batch("PRAGMA foreign_keys = ON;");
+                commit_res.map_err(|e| DbError::Internal(e.to_string()))?;
+
+                let workspace = get_workspace_data_conn(dst_conn)?;
+                Ok(SyncMergeStats {
+                    imported_folders,
+                    imported_notes,
+                    updated_notes,
+                    imported_tasks,
+                    imported_attachments,
+                    workspace,
+                })
+            })?;
+
+            // Copy upload blobs only after DB merge has committed successfully
+            fs::create_dir_all(&self.uploads_dir)
+                .map_err(|e| DbError::Internal(e.to_string()))?;
+            if let Ok(incoming_files) = fs::read_dir(&temp_uploads_dir) {
+                for entry in incoming_files.flatten() {
+                    let p = entry.path();
+                    if p.is_file() {
+                        if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                            if is_safe_upload_filename(name) {
+                                let dest = self.uploads_dir.join(name);
+                                if !dest.exists() {
+                                    let _ = fs::copy(&p, &dest);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Ok(stats)
+        })();
+
+        let _ = fs::remove_dir_all(&temp_dir);
+        res
     }
 
     pub fn ensure_auto_backup(&self, min_interval_minutes: i64) -> Result<Vec<AutoBackupItem>, DbError> {
@@ -4625,6 +5113,82 @@ mod tests {
         assert_eq!(stored_files.len(), 1);
         assert!(db.get_attachment_with_path(&att.id).expect("get att").is_some());
 
+        db.shrink_memory();
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn merge_sync_zip_inserts_new_and_respects_newer_timestamps() {
+        let (local_db, local_dir) = temp_db();
+        let (remote_db, remote_dir) = temp_db();
+
+        let shared = local_db
+            .create_note(Some("Shared"), Some("local newer"), None, false, false, None, None)
+            .expect("local shared");
+        let stale = local_db
+            .create_note(Some("Stale"), Some("local older"), None, false, false, None, None)
+            .expect("local stale");
+        let folder = remote_db
+            .create_folder("Tablet Notes", None, Some("sage"))
+            .expect("remote folder");
+        let remote_only = remote_db
+            .create_note(Some("Class 1"), Some("ink"), Some(&folder.id), false, false, None, None)
+            .expect("remote only");
+        remote_db
+            .add_attachment(&remote_only.id, b"pngdata", "pic.png", "image/png", None, None)
+            .expect("remote att");
+
+        // Inject shared (older) and stale (newer) into remote DB directly
+        remote_db
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO notes (id, title, content, folder_id, is_favorite, is_pinned, tags, scheduled_date, cover_stamp, lock_hash, deleted_at, created_at, updated_at)
+                     VALUES (?1, 'Shared', 'remote older', NULL, 0, 0, '[]', NULL, NULL, NULL, NULL, '2020-01-01T00:00:00.000Z', '2020-01-01T00:00:00.000Z')",
+                    params![shared.id],
+                ).map_err(|e| DbError::Internal(e.to_string()))?;
+                conn.execute(
+                    "INSERT INTO notes (id, title, content, folder_id, is_favorite, is_pinned, tags, scheduled_date, cover_stamp, lock_hash, deleted_at, created_at, updated_at)
+                     VALUES (?1, 'Stale', 'remote newer', NULL, 0, 0, '[]', NULL, NULL, NULL, NULL, '2020-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z')",
+                    params![stale.id],
+                ).map_err(|e| DbError::Internal(e.to_string()))?;
+                Ok(())
+            })
+            .expect("seed remote");
+
+        let zip = remote_db.create_backup_zip().expect("zip");
+        let stats = local_db.merge_sync_zip(&zip).expect("merge");
+        // remote_db also has its own UUID-seeded default folders/notes
+        assert!(stats.imported_folders >= 1);
+        assert!(stats.workspace.folders.iter().any(|f| f.id == folder.id));
+        assert!(stats.imported_notes >= 1);
+        assert_eq!(stats.updated_notes, 1);
+        assert_eq!(stats.imported_attachments, 1);
+
+        let local_shared = local_db.get_note_by_id(&shared.id).unwrap().unwrap();
+        assert_eq!(local_shared.content, "local newer");
+        let local_stale = local_db.get_note_by_id(&stale.id).unwrap().unwrap();
+        assert_eq!(local_stale.content, "remote newer");
+        let local_remote = local_db.get_note_by_id(&remote_only.id).unwrap().unwrap();
+        assert_eq!(local_remote.title, "Class 1");
+
+        local_db.shrink_memory();
+        remote_db.shrink_memory();
+        let _ = fs::remove_dir_all(local_dir);
+        let _ = fs::remove_dir_all(remote_dir);
+    }
+
+    #[test]
+    fn merge_sync_zip_rejects_drive_relative_upload_escape() {
+        let (db, dir) = temp_db();
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut zip = ZipWriter::new(&mut cursor);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            zip.start_file("uploads/D:evil.png", opts).expect("start");
+            zip.write_all(b"bad").expect("write");
+            zip.finish().expect("finish");
+        }
+        assert!(db.merge_sync_zip(&cursor.into_inner()).is_err());
         db.shrink_memory();
         let _ = fs::remove_dir_all(dir);
     }

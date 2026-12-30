@@ -2,6 +2,7 @@ mod db;
 mod lock;
 mod secrets;
 mod server;
+mod sync;
 mod updater;
 
 use serde::{Deserialize, Serialize};

@@ -1,11 +1,11 @@
 {
-  "version": "2.1.6",
-  "notes": "Streamlined PC Settings into 4 icon-led tabs (Appearance, Editor, AI, Focus & Data) with clearer labels, visual pickers, compact toolbar chips, a slimmer Study Level banner, a collapsed Advanced AI drawer, and unified Focus Sound naming.",
-  "pub_date": "2026-12-30T07:15:56Z",
+  "version": "2.1.7",
+  "notes": "Added PC Wi-Fi and WebDAV cloud sync with read-only mobile handwritten note preview, open note tabs, and Back/Forward note history (Alt+Left / Alt+Right).",
+  "pub_date": "2026-12-30T08:34:32Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdVJLWFVkZlZFcHBCc04vR0NyWUZ4WVBGekV1dDNKTVN2OVJXNXl0OFAxb1c4R0dCTjFBMjdCelViSWJrK1BZajgxbnlmQnlXTGlLTWlvVjc0bHg3dWZKcHgyQ3ErbkFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NjE0OTQyCWZpbGU6cHVnZ3lOb3RlXzIuMS42X3g2NC1zZXR1cC5leGUJdmVyc2lvbjoyLjEuNgp3MFNKeWlJUVhoSiswSkk0UmRrLzhMbGdQYUtsczVOUWUrbFhlbzMzMjY2OXlKdmljeUx5OHUvdnhGQWh4Ti9uc2tXUjRPRDlvY1ZIVzBvdDhudGNBZz09Cg==",
-      "url": "https://github.com/Pisethloka/puggyNote/releases/download/v2.1.6/puggyNote_2.1.6_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdVJLWFVkZlZFcGlENlBYRS9FR1ZrcUNvQWovSVNuTEp3Ujh6d1prZ20yV0dTS1doTXE0S2hKcjNSbk1Db0VJZWIzc1Voa2NMTit4Y2RlWi9lUlB4VmIrbTEwWExleEE4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NjE5NjcyCWZpbGU6cHVnZ3lOb3RlXzIuMS43X3g2NC1zZXR1cC5leGUJdmVyc2lvbjoyLjEuNwpYMUcvaVJ6MzBoREZDT015Qk04QUliSWsyN0NBU0RUTktSeFRlTmJzNTR2MGtySGN4dU9ERS8xc0l5bmZyamJET2pQQTM1eDNGSnByUFpZcFpteEVDdz09Cg==",
+      "url": "https://github.com/Pisethloka/puggyNote/releases/download/v2.1.7/puggyNote_2.1.7_x64-setup.exe"
     }
   }
 }

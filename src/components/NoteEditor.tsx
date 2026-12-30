@@ -64,6 +64,7 @@ import {
 import { FolderIcon } from "@/components/icons/FolderIcon";
 import { NoteIcon } from "@/components/icons/NoteIcon";
 import type { RichDocumentHandle } from "@/components/RichDocumentEditor";
+import { isPenNoteContent, parsePenNotePreview } from "@/lib/pen-preview";
 import {
   AlertGlyph,
   AllNotesGlyph,
@@ -366,6 +367,13 @@ function NoteEditorInner({
 }: NoteEditorProps) {
   const [title, setTitle] = useState(note.title);
   const [content, setContent] = useState(note.content);
+  const isPenNote = useMemo(() => isPenNoteContent(note.content), [note.content]);
+  const penPreviewDoc = useMemo(
+    () => (isPenNote ? parsePenNotePreview(note.content) : null),
+    [isPenNote, note.content]
+  );
+  const isPenNoteRef = useRef(isPenNote);
+  const [failedSlideIds, setFailedSlideIds] = useState<Set<string>>(() => new Set());
   const [rawMarkdownMode, setRawMarkdownMode] = useState(false);
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -588,8 +596,16 @@ function NoteEditorInner({
     contentRef.current = content;
   }, [content]);
 
+  useEffect(() => {
+    isPenNoteRef.current = isPenNote;
+    if (isPenNote) {
+      contentRef.current = note.content;
+      lastSavedRef.current.content = note.content;
+    }
+  }, [isPenNote, note.content]);
+
   const flushSave = useCallback(async () => {
-    if (!rawMarkdownMode && richEditorRef.current) {
+    if (!isPenNote && !rawMarkdownMode && richEditorRef.current) {
       skipScheduleDuringFlushRef.current = true;
       try {
         contentRef.current = richEditorRef.current.flushMarkdown();
@@ -603,7 +619,7 @@ function NoteEditorInner({
     }
 
     const nextTitle = titleRef.current.trim() || "Untitled Note";
-    const nextContent = contentRef.current;
+    const nextContent = isPenNote ? lastSavedRef.current.content : contentRef.current;
 
     if (
       nextTitle === lastSavedRef.current.title &&
@@ -620,12 +636,15 @@ function NoteEditorInner({
     setSaveState("saving");
     setSaveError(null);
     try {
-      await onSaveNote(note.id, { title: nextTitle, content: nextContent });
+      const payload = isPenNote
+        ? { title: nextTitle }
+        : { title: nextTitle, content: nextContent };
+      await onSaveNote(note.id, payload);
       if (seq === saveSeqRef.current) {
         lastSavedRef.current = { title: nextTitle, content: nextContent };
         if (mountedRef.current) {
           const latestTitle = titleRef.current.trim() || "Untitled Note";
-          const latestContent = contentRef.current;
+          const latestContent = isPenNote ? lastSavedRef.current.content : contentRef.current;
           if (latestTitle === nextTitle && latestContent === nextContent) {
             setSaveState("saved");
           } else {
@@ -643,7 +662,7 @@ function NoteEditorInner({
         isFlushingRef.current = false;
       }
     }
-  }, [note.id, onSaveNote, rawMarkdownMode]);
+  }, [isPenNote, note.id, onSaveNote, rawMarkdownMode]);
 
   const scheduleSave = useCallback(() => {
     if (skipScheduleDuringFlushRef.current) return;
@@ -659,7 +678,7 @@ function NoteEditorInner({
   useEffect(() => {
     mountedRef.current = true;
     const handleBeforeUnload = () => {
-      if (richEditorRef.current) {
+      if (!isPenNoteRef.current && richEditorRef.current) {
         skipScheduleDuringFlushRef.current = true;
         try {
           contentRef.current = richEditorRef.current.flushMarkdown();
@@ -668,16 +687,19 @@ function NoteEditorInner({
         }
       }
       const nextTitle = titleRef.current.trim() || "Untitled Note";
-      const nextContent = contentRef.current;
+      const nextContent = isPenNoteRef.current ? lastSavedRef.current.content : contentRef.current;
       if (
         nextTitle !== lastSavedRef.current.title ||
         nextContent !== lastSavedRef.current.content
       ) {
+        const body = isPenNoteRef.current
+          ? { title: nextTitle }
+          : { title: nextTitle, content: nextContent };
         try {
           void fetch(`/api/notes/${encodeURIComponent(noteIdRef.current)}`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ title: nextTitle, content: nextContent }),
+            body: JSON.stringify(body),
             keepalive: true,
           });
         } catch {
@@ -698,16 +720,18 @@ function NoteEditorInner({
         exportFeedbackTimerRef.current = null;
       }
       const nextTitle = titleRef.current.trim() || "Untitled Note";
-      const nextContent = contentRef.current;
+      const nextContent = isPenNoteRef.current ? lastSavedRef.current.content : contentRef.current;
       if (
         nextTitle !== lastSavedRef.current.title ||
         nextContent !== lastSavedRef.current.content
       ) {
         lastSavedRef.current = { title: nextTitle, content: nextContent };
-        void onSaveNoteRef.current(noteIdRef.current, {
-          title: nextTitle,
-          content: nextContent,
-        });
+        void onSaveNoteRef.current(
+          noteIdRef.current,
+          isPenNoteRef.current
+            ? { title: nextTitle }
+            : { title: nextTitle, content: nextContent }
+        );
       }
     };
   }, []);
@@ -1313,6 +1337,7 @@ function NoteEditorInner({
         return;
       }
 
+      if (isPenNoteRef.current) return;
       setUploading(true);
       setUploadError(null);
       try {
@@ -1353,6 +1378,7 @@ function NoteEditorInner({
   );
 
   async function handleRemoveAttachment(att: AttachmentItem) {
+    if (isPenNoteRef.current) return;
     const cleaned = removeMarkdownAttachmentReferences(
       contentRef.current,
       att.url
@@ -2736,6 +2762,7 @@ function NoteEditorInner({
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
+                  if (isPenNoteRef.current) return;
                   if (rawMarkdownMode) rawTextareaRef.current?.focus();
                   else richEditorRef.current?.focus();
                 }
@@ -2976,7 +3003,182 @@ function NoteEditorInner({
               )}
 
               <div className="min-w-0 flex-1">
-                {rawMarkdownMode ? (
+                {isPenNote && penPreviewDoc ? (
+                  <div className="space-y-4">
+                    <div
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-[12.5px]"
+                      style={{
+                        borderColor: "var(--accent)",
+                        backgroundColor: "var(--surface-selected)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      <span role="status" className="font-medium">
+                        Handwritten note synced from mobile (read-only on PC). Title, tags, and folder changes save normally.
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-label="Zoom out handwritten note"
+                          onClick={() => applyContentZoom(contentZoomRef.current - 0.15)}
+                          className="flex h-9 w-9 cursor-pointer items-center justify-center rounded border text-sm font-semibold"
+                          style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}
+                        >
+                          -
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => applyContentZoom(1)}
+                          aria-label="Reset zoom"
+                          className="min-h-[36px] cursor-pointer rounded border px-2 text-xs font-semibold tabular-nums"
+                          style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}
+                        >
+                          {Math.round(contentZoom * 100)}%
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Zoom in handwritten note"
+                          onClick={() => applyContentZoom(contentZoomRef.current + 0.15)}
+                          className="flex h-9 w-9 cursor-pointer items-center justify-center rounded border text-sm font-semibold"
+                          style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                    {penPreviewDoc.pages.length === 0 ? (
+                      <p
+                        className="rounded-lg border p-6 text-center text-sm"
+                        style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
+                      >
+                        No pages found in this handwritten note.
+                      </p>
+                    ) : (
+                      <div className="flex flex-col items-center gap-5 overflow-x-auto pb-4">
+                        {penPreviewDoc.pages.map((pg, pageIdx) => {
+                          const scale = Math.max(0.5, Math.min(2, contentZoom));
+                          const displayW = Math.round(Math.min(760, pg.width) * scale);
+                          const ratio = displayW / pg.width;
+                          const displayH = Math.round(pg.height * ratio);
+                          const slideFailed = Boolean(pg.pdfBgAttId && failedSlideIds.has(pg.pdfBgAttId));
+                          return (
+                            <div key={`${pg.id}-${pageIdx}`} className="space-y-1.5">
+                              <div className="flex items-center justify-between px-1 text-[11.5px] text-[var(--text-secondary)]">
+                                <span>
+                                  Page {pageIdx + 1} of {penPreviewDoc.pages.length}
+                                  {pg.bookmarkLabel ? ` (${pg.bookmarkLabel})` : ""}
+                                </span>
+                              </div>
+                              <div
+                                className="relative overflow-hidden rounded-lg border shadow-md"
+                                style={{
+                                  width: `${displayW}px`,
+                                  height: `${displayH}px`,
+                                  backgroundColor: pg.paperColor,
+                                  borderColor: "var(--border-subtle)",
+                                }}
+                              >
+                                <div
+                                  className="relative origin-top-left"
+                                  style={{
+                                    width: `${pg.width}px`,
+                                    height: `${pg.height}px`,
+                                    transform: `scale(${ratio})`,
+                                  }}
+                                >
+                                  {pg.pdfBgAttId && !slideFailed && (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img
+                                      src={`/api/attachments/${encodeURIComponent(pg.pdfBgAttId)}`}
+                                      alt={`Slide ${pageIdx + 1}`}
+                                      onError={() => {
+                                        const attId = pg.pdfBgAttId;
+                                        if (!attId) return;
+                                        setFailedSlideIds((prev) => {
+                                          const next = new Set(prev);
+                                          next.add(attId);
+                                          return next;
+                                        });
+                                      }}
+                                      className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+                                    />
+                                  )}
+                                  {slideFailed && (
+                                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6 text-center text-2xl font-medium opacity-55">
+                                      Slide image not synced yet
+                                    </div>
+                                  )}
+                                  <svg
+                                    viewBox={`0 0 ${pg.width} ${pg.height}`}
+                                    className="pointer-events-none absolute inset-0 h-full w-full"
+                                    aria-hidden="true"
+                                  >
+                                    {pg.paths.map((p, sIdx) => (
+                                      <path
+                                        key={sIdx}
+                                        d={p.d}
+                                        fill="none"
+                                        stroke={p.color}
+                                        strokeWidth={p.width}
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        opacity={p.isHighlighter ? 0.35 : 0.96}
+                                      />
+                                    ))}
+                                  </svg>
+                                  {pg.texts.map((t, tIdx) => (
+                                    <div
+                                      key={`${t.id}-${tIdx}`}
+                                      className="pointer-events-none absolute whitespace-pre-wrap break-words"
+                                      style={{
+                                        left: `${t.x}px`,
+                                        top: `${t.y}px`,
+                                        width: `${t.w}px`,
+                                        fontSize: `${t.fontSize}px`,
+                                        lineHeight: 1.35,
+                                        color: t.color,
+                                        fontWeight: t.bold ? 700 : 400,
+                                        fontStyle: t.italic ? "italic" : "normal",
+                                        textDecoration: t.underline ? "underline" : "none",
+                                        textAlign: t.align,
+                                      }}
+                                    >
+                                      {t.text}
+                                    </div>
+                                  ))}
+                                  {pg.stickies.map((sn, snIdx) => (
+                                    <div
+                                      key={`${sn.id}-${snIdx}`}
+                                      className="pointer-events-none absolute overflow-hidden rounded border p-2 shadow-sm"
+                                      style={{
+                                        left: `${sn.x}px`,
+                                        top: `${sn.y}px`,
+                                        width: sn.collapsed ? "auto" : `${sn.w}px`,
+                                        height: sn.collapsed ? "auto" : `${sn.h}px`,
+                                        backgroundColor: sn.bg,
+                                        borderColor: sn.border,
+                                        color: sn.ink,
+                                        fontSize: "14px",
+                                      }}
+                                    >
+                                      {sn.collapsed ? (
+                                        <span className="font-semibold">Sticky note</span>
+                                      ) : (
+                                        <div className="whitespace-pre-wrap break-words leading-snug">
+                                          {sn.text || "Sticky note"}
+                                        </div>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : rawMarkdownMode ? (
                   <div className="relative flex flex-col">
                     <div
                       className="sticky top-0 z-30 mb-3 flex flex-col gap-2 py-1.5"

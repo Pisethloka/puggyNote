@@ -1,6 +1,6 @@
 "use client";
 
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import type {
   FolderItem,
   LayoutMode,
@@ -11,6 +11,7 @@ import type {
 import type { DragPayload } from "@/components/Sidebar";
 import { FolderIcon } from "@/components/icons/FolderIcon";
 import { NoteIcon } from "@/components/icons/NoteIcon";
+import { extractPenNoteSummaryText, isPenNoteContent } from "@/lib/pen-preview";
 import {
   AlertGlyph,
   ArrowLeftGlyph,
@@ -117,6 +118,16 @@ function FileGridInner({
     }
     return { type, id, label, items: [{ type, id }] };
   }
+
+  const penSummaries = useMemo(() => {
+    const map = new Map<string, { pageCount: number; snippet: string }>();
+    for (const note of notes) {
+      if (isPenNoteContent(note.content)) {
+        map.set(note.id, extractPenNoteSummaryText(note.content));
+      }
+    }
+    return map;
+  }, [notes]);
 
   const trimmedQuery = searchQuery.trim();
   const showParentBar =
@@ -509,8 +520,16 @@ function FileGridInner({
         {notes.map((note) => {
           const isSelected = isSelectedItem("note", note.id);
           const isDraggingSelf = isBeingDragged("note", note.id);
+          const penSummary = penSummaries.get(note.id) ?? null;
           const detailsParts: string[] = [];
           if (note.isPinned) detailsParts.push("Pinned");
+          if (penSummary) {
+            detailsParts.push(
+              penSummary.snippet
+                ? `Handwritten (${penSummary.pageCount}p) - ${penSummary.snippet}`
+                : `Handwritten (${penSummary.pageCount}p)`
+            );
+          }
           if (note.attachmentCount > 0) {
             const hasFiles = note.attachments.some(
               (a) => !a.mimeType.toLowerCase().startsWith("image/")
@@ -801,7 +820,11 @@ function FileGridInner({
                   data-item-type="note"
                   data-item-id={note.id}
                   aria-pressed={isSelected}
-                  aria-label={`Note ${note.title}${note.isPinned ? ", pinned" : ""}${
+                  aria-label={`Note ${note.title}${
+                    penSummaries.has(note.id)
+                      ? `, handwritten (${penSummaries.get(note.id)!.pageCount} pages)`
+                      : ""
+                  }${note.isPinned ? ", pinned" : ""}${
                     note.isFavorite ? ", favorite" : ""
                   }${note.attachmentCount > 0 ? ", has images" : ""}`}
                   onPointerDown={(e) => {
@@ -895,6 +918,11 @@ function FileGridInner({
                   <span className="mt-1.5 w-full clamp-2 text-[13px] font-semibold leading-[1.3] text-[var(--text-primary)]">
                     {note.title}
                   </span>
+                  {penSummaries.has(note.id) && (
+                    <span className="mt-0.5 max-w-full truncate text-[11px] text-[var(--text-secondary)]">
+                      Handwritten ({penSummaries.get(note.id)!.pageCount}p)
+                    </span>
+                  )}
                   {note.tags.length > 0 && (
                     <span className="mt-0.5 max-w-full truncate text-[11px] text-[var(--text-secondary)]">
                       {note.tags

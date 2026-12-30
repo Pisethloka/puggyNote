@@ -50,6 +50,8 @@ import {
 } from "@/lib/app-updater";
 import { openExternalUrl } from "@/lib/external-links";
 import { UpdateModal } from "@/components/UpdateModal";
+import { SyncDialog } from "@/components/SyncDialog";
+import { loadCloudSyncConfig, runCloudSyncNow } from "@/lib/cloud-sync";
 import { StyledSelect, type StyledSelectOption } from "@/components/StyledSelect";
 import { Sidebar, type DragPayload } from "@/components/Sidebar";
 import { DesktopTitlebar } from "@/components/DesktopTitlebar";
@@ -89,6 +91,7 @@ import { FolderIcon } from "@/components/icons/FolderIcon";
 import { NoteIcon } from "@/components/icons/NoteIcon";
 import {
   ArrowLeftGlyph,
+  ChevronLeftGlyph,
   ChevronRightGlyph,
   CloseGlyph,
   CommandGlyph,
@@ -131,6 +134,7 @@ type DialogState =
   | { kind: "templates" }
   | { kind: "save-template"; note: NoteItem }
   | { kind: "backup" }
+  | { kind: "sync" }
   | { kind: "shortcuts" }
   | {
       kind: "passcode";
@@ -199,7 +203,34 @@ export function NotesWorkspace() {
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
+  const [openTabIds, setOpenTabIds] = useState<string[]>([]);
+  const [noteHistory, setNoteHistory] = useState<{ stack: string[]; index: number }>({
+    stack: [],
+    index: -1,
+  });
+  const lastAutoSyncAtRef = useRef(0);
+  const autoSyncInFlightRef = useRef(false);
   const [selectedItems, setSelectedItems] = useState<SelectionEntry[]>([]);
+
+  const trackOpenNoteId = useCallback((noteId: string, pushHistory = true) => {
+    setActiveNoteId(noteId);
+    setOpenTabIds((prev) => {
+      if (prev.includes(noteId)) return prev;
+      return [...prev, noteId].slice(-6);
+    });
+    if (!pushHistory) return;
+    setNoteHistory((prev) => {
+      if (prev.index >= 0 && prev.stack[prev.index] === noteId) {
+        return prev;
+      }
+      const nextStack = [...prev.stack.slice(0, prev.index + 1), noteId];
+      if (nextStack.length > 40) {
+        const trimmed = nextStack.slice(-40);
+        return { stack: trimmed, index: trimmed.length - 1 };
+      }
+      return { stack: nextStack, index: nextStack.length - 1 };
+    });
+  }, []);
   const [anchorKey, setAnchorKey] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>(() => loadDesktopPrefs().sortMode);
@@ -995,7 +1026,7 @@ export function NotesWorkspace() {
         if (viewMode === "trash") {
           setViewMode("browse");
         }
-        setActiveNoteId(payload.id);
+        trackOpenNoteId(payload.id);
         announce("Created new note");
       } catch (err) {
         setActionError(
@@ -1003,7 +1034,7 @@ export function NotesWorkspace() {
         );
       }
     },
-    [announce, refreshWorkspaceSilent, viewMode]
+    [announce, refreshWorkspaceSilent, trackOpenNoteId, viewMode]
   );
 
   const handleSaveNote = useCallback(
@@ -1551,6 +1582,116 @@ export function NotesWorkspace() {
     [folderMap, unlockedFolderIds, unlockedNoteIds]
   );
 
+  const openTabNotes = useMemo(() => {
+    const noteMap = new Map(notes.map((n) => [n.id, n]));
+    const visible: NoteItem[] = [];
+    const seen = new Set<string>();
+    const isUnlocked = (n: NoteItem) =>
+      !getLockGateForNote(n, unlockedFolderIds, unlockedNoteIds);
+
+    for (const id of openTabIds) {
+      if (seen.has(id)) continue;
+      const found = noteMap.get(id);
+      if (found && !found.deletedAt && isUnlocked(found)) {
+        seen.add(id);
+        visible.push(found);
+      }
+    }
+    return visible.slice(-6);
+  }, [getLockGateForNote, notes, openTabIds, unlockedFolderIds, unlockedNoteIds]);
+
+  const canGoBackNote = useMemo(() => {
+    const noteMap = new Map(notes.map((n) => [n.id, n]));
+    for (let i = noteHistory.index - 1; i >= 0; i -= 1) {
+      const candidate = noteMap.get(noteHistory.stack[i]);
+      if (
+        candidate &&
+        !candidate.deletedAt &&
+        !getLockGateForNote(candidate, unlockedFolderIds, unlockedNoteIds)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }, [getLockGateForNote, noteHistory, notes, unlockedFolderIds, unlockedNoteIds]);
+
+  const canGoForwardNote = useMemo(() => {
+    const noteMap = new Map(notes.map((n) => [n.id, n]));
+    for (let i = noteHistory.index + 1; i < noteHistory.stack.length; i += 1) {
+      const candidate = noteMap.get(noteHistory.stack[i]);
+      if (
+        candidate &&
+        !candidate.deletedAt &&
+        !getLockGateForNote(candidate, unlockedFolderIds, unlockedNoteIds)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }, [getLockGateForNote, noteHistory, notes, unlockedFolderIds, unlockedNoteIds]);
+
+  const goBackNote = useCallback(() => {
+    const noteMap = new Map(notes.map((n) => [n.id, n]));
+    for (let i = noteHistory.index - 1; i >= 0; i -= 1) {
+      const target = noteMap.get(noteHistory.stack[i]);
+      if (
+        target &&
+        !target.deletedAt &&
+        !getLockGateForNote(target, unlockedFolderIds, unlockedNoteIds)
+      ) {
+        setNoteHistory((prev) => ({ ...prev, index: i }));
+        trackOpenNoteId(target.id, false);
+        return;
+      }
+    }
+  }, [getLockGateForNote, noteHistory, notes, trackOpenNoteId, unlockedFolderIds, unlockedNoteIds]);
+
+  const goForwardNote = useCallback(() => {
+    const noteMap = new Map(notes.map((n) => [n.id, n]));
+    for (let i = noteHistory.index + 1; i < noteHistory.stack.length; i += 1) {
+      const target = noteMap.get(noteHistory.stack[i]);
+      if (
+        target &&
+        !target.deletedAt &&
+        !getLockGateForNote(target, unlockedFolderIds, unlockedNoteIds)
+      ) {
+        setNoteHistory((prev) => ({ ...prev, index: i }));
+        trackOpenNoteId(target.id, false);
+        return;
+      }
+    }
+  }, [getLockGateForNote, noteHistory, notes, trackOpenNoteId, unlockedFolderIds, unlockedNoteIds]);
+
+  const closeNoteTab = useCallback(
+    (noteId: string) => {
+      const visibleIds = openTabNotes.map((n) => n.id);
+      const idx = visibleIds.indexOf(noteId);
+      const remainingVisible = visibleIds.filter((id) => id !== noteId);
+      setOpenTabIds((prev) => prev.filter((id) => id !== noteId));
+      if (activeNoteId === noteId) {
+        const fallback =
+          remainingVisible.length > 0
+            ? remainingVisible[Math.min(Math.max(0, idx - 1), remainingVisible.length - 1)]
+            : null;
+        if (fallback) {
+          const fallbackNote = notes.find((n) => n.id === fallback);
+          if (
+            fallbackNote &&
+            !fallbackNote.deletedAt &&
+            !getLockGateForNote(fallbackNote, unlockedFolderIds, unlockedNoteIds)
+          ) {
+            trackOpenNoteId(fallbackNote.id, true);
+          } else {
+            setActiveNoteId(null);
+          }
+        } else {
+          setActiveNoteId(null);
+        }
+      }
+    },
+    [activeNoteId, getLockGateForNote, notes, openTabNotes, trackOpenNoteId, unlockedFolderIds, unlockedNoteIds]
+  );
+
   const openFolder = useCallback((folder: FolderItem) => {
     setViewMode("browse");
     setSearchQuery("");
@@ -1618,18 +1759,18 @@ export function NotesWorkspace() {
                 entityType: "note",
                 entityId: note.id,
                 entityName: note.title,
-                onVerified: () => setActiveNoteId(note.id),
+                onVerified: () => trackOpenNoteId(note.id),
               });
               return;
             }
-            setActiveNoteId(note.id);
+            trackOpenNoteId(note.id);
           },
         });
         return;
       }
-      setActiveNoteId(note.id);
+      trackOpenNoteId(note.id);
     },
-    [getLockGateForNote, unlockedFolderIds, unlockedNoteIds]
+    [getLockGateForNote, trackOpenNoteId, unlockedFolderIds, unlockedNoteIds]
   );
 
   const attemptOpenNoteById = useCallback(
@@ -1878,10 +2019,10 @@ export function NotesWorkspace() {
       }
       const created = payload as NoteItem;
       await refreshWorkspaceSilent();
-      setActiveNoteId(created.id);
+      trackOpenNoteId(created.id);
       announce(`Created linked note ${created.title}`);
     },
-    [activeNote?.folderId, announce, currentFolderId, refreshWorkspaceSilent, viewMode]
+    [activeNote?.folderId, announce, currentFolderId, refreshWorkspaceSilent, trackOpenNoteId, viewMode]
   );
 
   // Global keyboard shortcuts for desktop file manager navigation
@@ -1904,6 +2045,23 @@ export function NotesWorkspace() {
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement ||
         Boolean(target?.isContentEditable);
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !isEditingText) {
+        if (e.key === "ArrowLeft") {
+          if (canGoBackNote) {
+            e.preventDefault();
+            goBackNote();
+          }
+          return;
+        }
+        if (e.key === "ArrowRight") {
+          if (canGoForwardNote) {
+            e.preventDefault();
+            goForwardNote();
+          }
+          return;
+        }
+      }
 
       if (isEditingText) {
         if (
@@ -2077,10 +2235,14 @@ export function NotesWorkspace() {
     activeNoteId,
     attemptOpenFolder,
     attemptOpenNote,
+    canGoBackNote,
+    canGoForwardNote,
     compactMoreOpen,
     contextTarget,
     currentFolderId,
     dialogState,
+    goBackNote,
+    goForwardNote,
     handleCreateNote,
     mobileMenuOpen,
     orderedGridItems,
@@ -2089,6 +2251,31 @@ export function NotesWorkspace() {
     selectedNoteObj,
     viewMode,
   ]);
+
+  // Quiet background sync when returning to puggyNote (if enabled & not editing)
+  useEffect(() => {
+    const onFocus = () => {
+      if (autoSyncInFlightRef.current || activeNoteId || dialogState) return;
+      const now = Date.now();
+      if (now - lastAutoSyncAtRef.current < 180_000) return;
+      const cfg = loadCloudSyncConfig();
+      if (!cfg.enabled || !cfg.autoOnResume) return;
+      autoSyncInFlightRef.current = true;
+      lastAutoSyncAtRef.current = now;
+      void runCloudSyncNow(cfg)
+        .then((res) => {
+          if (res.workspace) applyWorkspace(res.workspace);
+        })
+        .catch(() => {
+          // Silent background failure; manual Sync shows details
+        })
+        .finally(() => {
+          autoSyncInFlightRef.current = false;
+        });
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [activeNoteId, applyWorkspace, dialogState]);
 
   useEffect(() => {
     const resolveDropTarget = (
@@ -2456,6 +2643,7 @@ export function NotesWorkspace() {
         onCreateFolder={(parentId) =>
           setDialogState({ kind: "create-folder", parentId })
         }
+        onOpenSync={() => setDialogState({ kind: "sync" })}
         onOpenBackup={() => setDialogState({ kind: "backup" })}
         onStartPointerDrag={handleStartPointerDrag}
         onFolderContextMenu={(folder, x, y) =>
@@ -3591,7 +3779,109 @@ export function NotesWorkspace() {
           className="smooth-scroll-pane flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden focus:outline-none"
         >
           {activeNote ? (
-            <Suspense
+            <>
+              {(openTabNotes.length > 0 || canGoBackNote || canGoForwardNote) && (
+                <div
+                  className="sticky top-0 z-20 flex h-10 shrink-0 items-center gap-1 border-b px-2"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-chrome)",
+                  }}
+                >
+                  <button
+                    type="button"
+                    disabled={!canGoBackNote}
+                    onClick={goBackNote}
+                    aria-label="Previous note (Alt+Left)"
+                    title="Previous note (Alt+Left)"
+                    className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-35"
+                  >
+                    <ChevronLeftGlyph size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canGoForwardNote}
+                    onClick={goForwardNote}
+                    aria-label="Next note (Alt+Right)"
+                    title="Next note (Alt+Right)"
+                    className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-35"
+                  >
+                    <ChevronRightGlyph size={14} />
+                  </button>
+                  <div
+                    role="tablist"
+                    aria-label="Open notes"
+                    className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pl-1"
+                  >
+                    {openTabNotes.map((tabNote, idx) => {
+                      const isSelected = tabNote.id === activeNote.id;
+                      return (
+                        <button
+                          key={tabNote.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={isSelected}
+                          tabIndex={isSelected ? 0 : -1}
+                          onClick={() => attemptOpenNote(tabNote)}
+                          onAuxClick={(e) => {
+                            if (e.button === 1) {
+                              e.preventDefault();
+                              closeNoteTab(tabNote.id);
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "ArrowRight") {
+                              e.preventDefault();
+                              const next = openTabNotes[(idx + 1) % openTabNotes.length];
+                              if (next) attemptOpenNote(next);
+                            } else if (e.key === "ArrowLeft") {
+                              e.preventDefault();
+                              const prev =
+                                openTabNotes[(idx - 1 + openTabNotes.length) % openTabNotes.length];
+                              if (prev) attemptOpenNote(prev);
+                            } else if (e.key === "Delete" || e.key === "Backspace") {
+                              e.preventDefault();
+                              closeNoteTab(tabNote.id);
+                            }
+                          }}
+                          title={`${tabNote.title} (middle-click to close)`}
+                          className="h-8 max-w-[180px] shrink-0 cursor-pointer truncate rounded-md border px-2.5 text-[12px] font-medium transition-colors"
+                          style={{
+                            borderColor: isSelected ? "var(--accent)" : "var(--border-subtle)",
+                            backgroundColor: isSelected
+                              ? "var(--surface-selected)"
+                              : "var(--bg-elevated)",
+                            color: isSelected ? "var(--accent)" : "var(--text-primary)",
+                          }}
+                        >
+                          {tabNote.title}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => closeNoteTab(activeNote.id)}
+                    aria-label={`Close current tab ${activeNote.title}`}
+                    title="Close current tab"
+                    className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md border text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    <CloseGlyph size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCreateNote(currentFolderId)}
+                    aria-label="New note tab"
+                    title="New note"
+                    className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md border text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    <PlusGlyph size={13} />
+                  </button>
+                </div>
+              )}
+              <Suspense
               fallback={
                 <div
                   aria-busy="true"
@@ -3641,6 +3931,7 @@ export function NotesWorkspace() {
                 onFlashcardDeckComplete={handleEditorFlashcardComplete}
               />
             </Suspense>
+            </>
           ) : viewMode === "settings" ? (
             <Suspense
               fallback={
@@ -3678,7 +3969,8 @@ export function NotesWorkspace() {
                 onChangeLayoutMode={changeLayoutMode}
                 onChangeSortMode={changeSortMode}
                 onToggleAutoSync={handleToggleAutoSync}
-                onOpenBackup={() => setDialogState({ kind: "backup" })}
+                onOpenSync={() => setDialogState({ kind: "sync" })}
+        onOpenBackup={() => setDialogState({ kind: "backup" })}
                 onUpdateDurations={focusTimer.updateDurations}
                 onToggleSound={focusTimer.toggleSound}
                 onChangeAmbientSound={focusTimer.updateAmbientSound}
@@ -4132,6 +4424,16 @@ export function NotesWorkspace() {
               dialogState.note.tags
             )
           }
+          onClose={() => setDialogState(null)}
+        />
+      )}
+
+      {dialogState?.kind === "sync" && (
+        <SyncDialog
+          onMerged={(ws) => {
+            applyWorkspace(ws);
+            announce("Notes synced across devices");
+          }}
           onClose={() => setDialogState(null)}
         />
       )}
